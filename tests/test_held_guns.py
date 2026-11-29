@@ -14,7 +14,7 @@ import pytest
 import map_editor
 import net
 from character import VIEWS
-from game import held_sprite
+from game import HELD_KICK, Inputs, held_sprite
 from make_held import GUNS, HAND, held_tiles
 from mapfile import Gun, Level, level_text, parse_level
 from physics import Player
@@ -87,6 +87,36 @@ def test_the_end_on_picture_falls_back_to_the_side_one():
     assert held_sprite(facing(0.0), gun, -math.pi / 2)[4] == SIDE
 
 
+def test_a_shot_kicks_the_gun_back_and_up_and_it_settles():
+    body = facing(math.pi / 2)                                  # in profile, aiming at the viewer's left (west)
+    still = seen(body)
+    kicked = held_sprite(body, RIFLE, -math.pi / 2, HELD_KICK)
+    assert kicked[0] > still[0] and kicked[2] > still[2]        # back (east) and up
+    half = held_sprite(body, RIFLE, -math.pi / 2, HELD_KICK / 2)
+    assert still[0] < half[0] < kicked[0]
+    assert held_sprite(body, RIFLE, -math.pi / 2, -1.0) == still
+
+
+def test_a_swing_jabs_a_melee_weapon_forward():
+    knife = Gun(name="Knife", shot="melee", held_tile=SIDE)
+    body = facing(math.pi / 2)
+    still, jab = held_sprite(body, knife, -math.pi / 2), held_sprite(body, knife, -math.pi / 2, HELD_KICK)
+    assert jab[0] < still[0] and jab[2] == still[2]             # forward (west), not up
+
+
+def test_firing_kicks_the_players_held_gun_for_a_moment():
+    game = new_game(guns=[RIFLE])
+    game.add_player(0)
+    game.add_player(1)
+    game.players[1].inventory.give_gun(RIFLE)
+    before = game.held_sprites(viewer=0)
+    game.tick({1: Inputs(fire=True)}, 1 / 60)
+    assert game.players[1].kick > 0.0 and game.held_sprites(viewer=0) != before
+    for _ in range(round(HELD_KICK * 60) + 2):
+        game.tick({}, 1 / 60)
+    assert game.players[1].kick == 0.0 and game.held_sprites(viewer=0) == before
+
+
 def test_the_game_draws_the_others_guns_but_not_the_viewers_own():
     game = new_game(guns=[RIFLE])
     game.add_player(0)
@@ -154,6 +184,9 @@ def test_a_joiner_sees_the_gun_in_the_hosts_hands():
         assert not any(s[4] in (SIDE, END) for s in client.sprites())
         host.game.players[0].inventory.give_gun(RIFLE)
         run([host, client], until=lambda: any(s[4] in (SIDE, END) for s in client.sprites()))
+        host.step(Inputs(fire=True), 1 / 60)                    # a shot: the joiner sees it kick
+        assert host.game.players[0].kick > 0.0
+        run([host, client], until=lambda: 0 in client.kicks)
         host.game.players[0].inventory.equip(0)                 # put away
         run([host, client], until=lambda: not any(s[4] in (SIDE, END) for s in client.sprites()))
     finally:

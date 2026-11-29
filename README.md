@@ -212,7 +212,8 @@ The other players see the gun you have out in your hands. Its two **Held** pictu
 of the character pictures (a 32 pixel tile is a whole player) with the grip at the tile's middle: the gun seen from the
 side with its muzzle to the left, and seen along the barrel. The side picture is shown as you turn (mirrored when you
 face the other way, narrower when you turn toward or away from the viewer), the end-on one when you face the viewer
-or face away (then it is behind your body). `python make_held.py` painted the stock guns' pictures into
+or face away (then it is behind your body). Each shot kicks it back and up for a moment, and each swing of a melee
+weapon jabs it forward. `python make_held.py` painted the stock guns' pictures into
 `textures.png` (rows 11 and 12, the same columns as their first-person pictures); repaint them in any image editor,
 keeping the grip at the middle of the tile.
 

@@ -32,6 +32,9 @@ PIXEL = PLAYER_HEIGHT / 32      # one pixel of the character pictures (a 32 pixe
 HAND_STANDING = (8, 1, 12)      # where a player's gun hand is, in those pixels: out to their right (seen from the
 HAND_CROUCHED = (7, 9, 9)       # front), ahead of them (seen in profile) and above their feet
 HELD_NUDGE = 0.04               # cells a held gun is moved toward the viewer (in front of the body) or away (behind it)
+HELD_KICK = 0.1                 # seconds a held gun shows kicked after a shot (or jabbed forward after a swing)
+KICK_BACK, KICK_RISE = 3, 1.5   # how far a shot throws the held gun back and up, in character pixels
+JAB = 4                         # how far a swing pushes a held melee weapon forward, in character pixels
 
 
 @dataclass
@@ -168,18 +171,24 @@ def character_sprite(body, first_tile, player_id, viewer_angle=None, hit=0.0):
     return sprite if tint is None else sprite + (0.0, 1.0, 0.0, tint)
 
 
-def held_sprite(body, gun, viewer_angle=None):
+def held_sprite(body, gun, viewer_angle=None, kick=0.0):
     """The sprite of `gun` in the hand of a player (`body`) seen by someone looking along `viewer_angle`, or None
     when the gun has no held picture. It follows the character picture shown (see character_view): seen from the
     front or the back it is the gun's end-on picture, otherwise its side picture turned with the player (narrowed
     and mirrored as the sprite's spin does), muzzle the way they face. It is moved a little toward the viewer so
-    it is drawn over the body, or away (behind it) when the player faces away."""
+    it is drawn over the body, or away (behind it) when the player faces away. `kick` (seconds of HELD_KICK left
+    after a shot) throws it back and up, or for a melee weapon pushes it forward, settling back as kick runs out."""
     if gun is None or gun.held_tile < 0:
         return None
     view = 0 if viewer_angle is None else character_view(viewer_angle, body.angle)
     turn = view * math.tau / VIEWS                              # 0 facing the viewer, a quarter turn facing their left
     side, front = math.sin(turn), math.cos(turn)
     out, ahead, up = HAND_CROUCHED if body.crouched else HAND_STANDING
+    k = max(0.0, min(1.0, kick / HELD_KICK))
+    if gun.melee:
+        ahead += JAB * k
+    else:
+        ahead, up = ahead - KICK_BACK * k, up + KICK_RISE * k
     across = -(out * front + ahead * side) * PIXEL             # to the viewer's right, on the screen
     toward = HELD_NUDGE if front > -0.5 else -HELD_NUDGE
     look_x, look_y = math.cos(viewer_angle or 0.0), math.sin(viewer_angle or 0.0)
@@ -253,6 +262,7 @@ class PlayerState:
     stats: PlayerStats = field(default_factory=PlayerStats)
     inventory: Inventory = field(default_factory=Inventory)
     hit: float = 0.0
+    kick: float = 0.0               # seconds the gun in their hands shows kicked from their last shot (HELD_KICK)
     name: str = ""
     team: int = NO_TEAM
     alive: bool = True
@@ -441,6 +451,8 @@ class Game:
         move_body(self.world.for_team(state.team), body, wish, dt,     # (through their own team's barriers only)
                   speed_of(self.round, player_id))
         fired = inventory.update(dt, wish.fire, wish.reload)
+        if fired:
+            state.kick = HELD_KICK
         for gun in fired:
             if gun.melee:
                 hit = melee_strike(self.world.for_team(state.team), body, gun, self.level.ammo_for(gun), self.targets(),
@@ -553,6 +565,7 @@ class Game:
         self.clock += dt
         for state in self.players.values():
             state.hit = max(0.0, state.hit - dt)
+            state.kick = max(0.0, state.kick - dt)
         for hit in self.projectiles.update(self.world, dt, self.targets()):
             self.strike(hit)
         self.items.advance(dt)
@@ -611,7 +624,7 @@ class Game:
         for pid, state in self.players.items():
             if pid not in (viewer, hide) and state.alive:
                 current = state.inventory.current()
-                sprite = held_sprite(state.body, current.gun if current is not None else None, looking)
+                sprite = held_sprite(state.body, current.gun if current is not None else None, looking, state.kick)
                 if sprite is not None:
                     sprites.append(sprite)
         return sprites

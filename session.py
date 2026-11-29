@@ -245,8 +245,8 @@ class HostSession(LocalSession):
         return queue[-1][0] if queue else self.acked[peer]
 
     def send_snapshots(self):
-        players = {str(pid): body_fields(state.body) + [round(state.hit, 3), held_name(state)]
-                   for pid, state in self.game.players.items()}     # (+ the red flash left and the gun in hand)
+        players = {str(pid): body_fields(state.body) + [round(state.hit, 3), held_name(state), round(state.kick, 3)]
+                   for pid, state in self.game.players.items()}     # (+ the red flash left, the gun in hand, its kick)
         fx = [list(e) for e in self.fx_out[-MAX_FX:]]
         flashes = [list(f) for f in self.flashes_out[-MAX_FX:]]
         common = {
@@ -324,6 +324,7 @@ class ClientSession:
         self.history = {}                       # other player id -> [(game time, x, y, z, angle)], oldest first
         self.hits = {}                          # other player id -> (game time, red flash it had left then)
         self.held = {}                          # other player id -> the name of the gun in their hands ("" for none)
+        self.kicks = {}                         # other player id -> (game time, kick of that gun it had left then)
         self.name = clean_name(name)            # what we want to be called (told to the host on joining)
         self.names = {}                         # player id -> (name, team), from the snapshots
         self.game_time = None                   # our estimate of the host's game time
@@ -505,6 +506,9 @@ class ClientSession:
                 self.hits[pid] = (now, float(hit) if isinstance(hit, (int, float)) else 0.0)
                 held = fields[len(BODY_FIELDS) + 1] if len(fields) > len(BODY_FIELDS) + 1 else ""
                 self.held[pid] = held if isinstance(held, str) else ""
+                kick = fields[len(BODY_FIELDS) + 2] if len(fields) > len(BODY_FIELDS) + 2 else 0.0
+                if isinstance(kick, (int, float)) and not isinstance(kick, bool) and kick > 0.0:
+                    self.kicks[pid] = (now, float(kick))
         self.bullets, self.bullet_age = message["bullets"], 0.0
         for item, present in zip(self.items.items, message["items"]):
             item.present = present == "1"
@@ -576,7 +580,8 @@ class ClientSession:
                 sprite = character_sprite(body, self.character_tile, pid, hit=hit - max(0.0, shown_at - since))
                 sprites.append(sprite[:4] + (tile,) + sprite[5:])
                 gun = next((g for g in self.level.guns if g.name == self.held.get(pid)), None)
-                held = held_sprite(body, gun, self.me.body.angle)
+                since, kick = self.kicks.get(pid, (shown_at, 0.0))
+                held = held_sprite(body, gun, self.me.body.angle, kick - max(0.0, shown_at - since))
                 if held is not None:
                     sprites.append(held)
         if self.particles is not None:
