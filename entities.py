@@ -5,6 +5,7 @@ it knows which are present, when the ones that respawn come back, and applies wh
 the player (PlayerStats). No pygame: main.py draws the sprites and the HUD.
 """
 import math
+import random
 from dataclasses import dataclass, field
 
 from constants import PLAYER_HEIGHT
@@ -13,6 +14,9 @@ from mapfile import wall_facing
 TOUCH_RADIUS = 0.45             # how close (in cells, on the map) the player must get to an item
 BUY_REACH = 1.0                 # how close they must be to buy one that is for sale (it may hang on a wall)
 MAX_HEALTH = 100.0
+BOX_GUN_SIZE = PLAYER_HEIGHT    # a mystery box's gun is drawn at the scale of the players (its Held (side) picture)
+BOX_RISE = 0.15                 # how far above the box's top the middle of its gun rises while it spins
+BOX_FLIPS = 12.0                # pictures a second a spinning box goes through at first (slowing to a fifth of it)
 
 
 @dataclass
@@ -32,6 +36,14 @@ class Item:
     present: bool = True
     back_at: float = None       # clock time a respawning item comes back
     touching: set = field(default_factory=set)   # who is on it (a persistent item waits for them to step off)
+    box_gun: str = ""           # a mystery box: the gun it chose ("" while it is not spinning or showing one)
+    box_owner: object = None    # ... who paid for the spin (only they may take the gun)
+    box_ready_at: float = 0.0   # ... clock time it stops spinning and shows box_gun
+    box_gone_at: float = 0.0    # ... clock time box_gun is gone if nobody took it
+
+    def box_ready(self, clock):
+        """A mystery box showing the gun it chose, waiting for it to be taken."""
+        return bool(self.box_gun) and clock >= self.box_ready_at
 
 
 def describe(entity):
@@ -65,6 +77,7 @@ class Entities:
         self.items = []
         self.picked = []                                    # (who, Entity) picked up or bought, until taken
         self.guns = {g.name: g for g in level.guns}          # what a "gun" or "ammo" pickup refers to
+        self.random = random.Random()                        # what a mystery box chooses
         for e in level.entities:
             cx, cy = math.floor(e.x), math.floor(e.y)
             if e.span >= world.floors or not (0 <= cx < world.width and 0 <= cy < world.height):
@@ -78,7 +91,8 @@ class Entities:
     def sprites(self):
         """(x, y, z, size, tile, spin, alpha, glow) of every item that is there, for the renderer. Animations are
         applied here: a float adds a bob to the height, a rotate sets the spin angle in radians. An item hung on
-        a wall also carries the way it faces (and None for its colors), so it is drawn flat against the wall."""
+        a wall also carries the way it faces (and None for its colors), so it is drawn flat against the wall, and
+        one whose picture is several atlas tiles carries (across, down) after that."""
         out = []
         for item in self.items:
             if not item.present or not item.entity.shown:
@@ -94,8 +108,40 @@ class Entities:
                 elif a.kind == "rotate":
                     spin += t
             sprite = (e.x, e.y, z, e.size, e.tile, spin, 1.0, 1.0 if e.light else 0.0)   # (an item with a light glows)
-            out.append(sprite + (None, wall_facing(e.wall)) if e.wall else sprite)
+            if e.wall or (e.tiles_across, e.tiles_down) != (1, 1):
+                sprite += (None, wall_facing(e.wall) if e.wall else None)
+            if (e.tiles_across, e.tiles_down) != (1, 1):
+                sprite += ((e.tiles_across, e.tiles_down),)
+            out.append(sprite)
+        for item in self.items:
+            if item.present and item.box_gun:
+                out += self.box_sprite(item)
         return out
+
+    def box_choices(self, entity):
+        """The names of the guns a mystery box can give, as far as the map has them."""
+        return [name for name in (entity.box_guns or self.guns) if name in self.guns]
+
+    def box_sprite(self, item):
+        """[] or [sprite] of the gun above a mystery box: while it spins the pictures of the guns it can give, one
+        after another and slowing down, rising out of the box; then the gun it chose, bobbing until it is taken."""
+        e = item.entity
+        spin_time = max(e.box_spin, 1e-6)
+        elapsed = spin_time - max(0.0, item.box_ready_at - self.clock)
+        if item.box_ready(self.clock):
+            name = item.box_gun
+            rise = BOX_RISE * (1.0 + 0.3 * math.sin(self.clock * math.tau * 0.5))
+        else:
+            choices = self.box_choices(e) or [item.box_gun]
+            flips = BOX_FLIPS * (elapsed - 0.4 * elapsed * elapsed / spin_time)    # (12 a second down to 2.4)
+            name = choices[int(flips) % len(choices)]
+            rise = BOX_RISE * min(1.0, elapsed / spin_time)
+        gun = self.guns.get(name)
+        if gun is None:
+            return []
+        tile = gun.held_tile if gun.held_tile >= 0 else gun.tile
+        top = item.z + e.size
+        return [(e.x, e.y, top + rise - BOX_GUN_SIZE / 2, BOX_GUN_SIZE, tile, 0.0, 1.0, 1.0)]
 
     @staticmethod
     def _touched(item, player, reach=TOUCH_RADIUS):
@@ -105,19 +151,40 @@ class Entities:
         top = player.z + getattr(player, "height", PLAYER_HEIGHT)
         return player.z < item.z + e.size and top > item.z      # the heights overlap
 
-    def offer(self, player):
-        """The nearest item for sale that `player` stands close enough to buy, or None."""
-        near = [item for item in self.items if item.present and item.entity.price > 0
-                and item.entity.mode != "scenery" and self._touched(item, player, BUY_REACH)]
+    def usable(self, item, who=None):
+        """Whether `who` can use `item` with the use key: buy it (for sale), spin it (a mystery box that is not
+        spinning or showing a gun) or take the gun it shows (theirs, after they paid for the spin)."""
+        e = item.entity
+        if not item.present or e.mode == "scenery":
+            return False
+        if e.effect == "box":
+            return not item.box_gun or (item.box_ready(self.clock) and item.box_owner == who)
+        return e.price > 0
+
+    def offer(self, player, who=None):
+        """The nearest item `player` (`who`) stands close enough to use with the use key (see usable), or None."""
+        near = [item for item in self.items if self.usable(item, who) and self._touched(item, player, BUY_REACH)]
         return min(near, key=lambda i: math.hypot(player.x - i.entity.x, player.y - i.entity.y), default=None)
 
+    def offer_line(self, item):
+        """(what pressing the use key by `item` does, what it costs) for the HUD: "E: take Shotgun", "E: buy ..." """
+        e = item.entity
+        if e.effect == "box" and item.box_gun:
+            return f"E: take {item.box_gun}", 0.0
+        if e.effect == "box":
+            return "E: spin the mystery box" + (f" for ${e.price:g}" if e.price > 0 else ""), e.price
+        return f"E: buy {offer_text(e)} for ${e.price:g}", e.price
+
     def buy(self, player, stats, inventory=None, who=None):
-        """`player` (`who`) pressed the use key: buy the item for sale beside them, if they have the money. Returns
-        the message to show them (None when nothing is for sale there)."""
-        item = self.offer(player)
+        """`player` (`who`) pressed the use key: buy the item for sale beside them if they have the money, spin the
+        mystery box beside them or take the gun it shows them. Returns the message to show them (None when there
+        is nothing to use there)."""
+        item = self.offer(player, who)
         if item is None:
             return None
         e = item.entity
+        if e.effect == "box":
+            return self._use_box(item, stats, inventory, who)
         if stats.money < e.price:
             return f"Not enough money for {offer_text(e)} (${e.price:g})"
         stats.money -= e.price
@@ -129,12 +196,58 @@ class Entities:
             item.present, item.back_at = False, self.clock + e.respawn
         return f"Bought {offer_text(e)} for ${e.price:g}"
 
+    def _use_box(self, item, stats, inventory, who):
+        """The use key by a mystery box: take the gun it shows, or pay for a spin and choose the gun."""
+        e = item.entity
+        if item.box_gun:
+            gun = self.guns.get(item.box_gun)
+            item.box_gun, item.box_owner = "", None
+            if gun is None or inventory is None:
+                return None
+            state = inventory.give_gun(gun)
+            inventory.equipped = inventory.guns.index(state)        # (in their hands at once)
+            return f"Took {gun.name}"
+        choices = self.box_choices(e)
+        if not choices:
+            return "The mystery box has no guns to give"
+        if stats.money < e.price:
+            return f"Not enough money to spin the mystery box (${e.price:g})"
+        stats.money -= e.price
+        new = [name for name in choices if inventory is None or inventory.find_gun(name) is None]
+        item.box_gun, item.box_owner = self.random.choice(new or choices), who
+        item.box_ready_at = self.clock + e.box_spin
+        item.box_gone_at = item.box_ready_at + e.box_wait
+        self.picked.append((who, e))
+        return "Spinning the mystery box" + (f" for ${e.price:g}" if e.price > 0 else "")
+
+    def box_states(self):
+        """{item index: [gun, seconds until it stops spinning, seconds until the gun is gone, owner]} of the mystery
+        boxes spinning or showing a gun, for a host to send its joiners (whose clocks are not its own)."""
+        return {str(i): [item.box_gun, round(max(0.0, item.box_ready_at - self.clock), 3),
+                         round(max(0.0, item.box_gone_at - self.clock), 3), item.box_owner]
+                for i, item in enumerate(self.items) if item.box_gun}
+
+    def set_box_states(self, states):
+        """A joiner: the mystery boxes as the host's box_states() says they are (any box left out is idle)."""
+        states = states if isinstance(states, dict) else {}
+        for i, item in enumerate(self.items):
+            entry = states.get(str(i))
+            if (isinstance(entry, list) and len(entry) == 4 and isinstance(entry[0], str)
+                    and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in entry[1:3])):
+                item.box_gun, item.box_owner = entry[0], entry[3]
+                item.box_ready_at, item.box_gone_at = self.clock + entry[1], self.clock + entry[2]
+            else:
+                item.box_gun, item.box_owner = "", None
+
     def advance(self, dt):
-        """Move the clock on dt seconds and bring back the respawning items whose time is up."""
+        """Move the clock on dt seconds, bring back the respawning items whose time is up and take away the guns
+        mystery boxes showed that nobody took in time."""
         self.clock += dt
         for item in self.items:
             if not item.present and item.back_at is not None and self.clock >= item.back_at:
                 item.present, item.back_at = True, None
+            if item.box_gun and self.clock >= item.box_gone_at:
+                item.box_gun, item.box_owner = "", None
 
     def touch(self, player, stats, inventory=None, who=None):
         """Pick up what `player` touches. `who` tells players apart (a persistent item counts again for
@@ -143,8 +256,9 @@ class Entities:
         they are still picked up but give nothing."""
         messages = []
         for item in self.items:
-            if not item.present or item.entity.mode == "scenery" or item.entity.price > 0:
-                continue                                # (one for sale is bought with the use key: see buy)
+            if (not item.present or item.entity.mode == "scenery" or item.entity.price > 0
+                    or item.entity.effect == "box"):
+                continue                                # (one for sale, or a box, is used with the use key: see buy)
             e = item.entity
             touching = self._touched(item, player)
             if touching and who not in item.touching:

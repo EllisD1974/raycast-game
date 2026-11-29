@@ -113,7 +113,8 @@ def test_add_select_and_delete_guns(ed):
 def test_the_pane_lists_every_gun_setting_and_hides_the_magazine_for_single_shot(ed):
     add_gun(ed)
     assert keys(ed) == ["name", "tile", "size", "mode", "shot", "damage", "fire_rate", "mag_size", "start_ammo",
-                        "reload_time", "spread", "bullet_offset_x", "bullet_offset_y", "bullet_offset_z", "ammo", "muzzle", "flash"]
+                        "reload_time", "spread", "bullet_offset_x", "bullet_offset_y", "bullet_offset_z", "ammo", "muzzle", "flash",
+                        "held_tile", "held_end_tile"]
     choose(ed, "mode", "single")
     assert "mag_size" not in keys(ed) and ed.level.guns[0].mode == "single"
     choose(ed, "mode", "auto")
@@ -216,14 +217,14 @@ def test_the_effect_list_offers_inventory_items_guns_and_ammo(ed):
     select_new_item(ed)
     r = row(ed, "effect")
     click(ed, details.menu_anchor(r).center)
-    assert [c for _r, c in details.menu_rects(r)] == ["none", "score", "health", "item", "gun", "ammo"]
+    assert [c for _r, c in details.menu_rects(r)] == ["none", "score", "health", "item", "gun", "ammo", "box"]
 
 
 def test_an_item_that_goes_in_the_inventory_has_a_name_and_a_count(ed):
     e = select_new_item(ed)
     choose(ed, "effect", "item")
     assert e.effect == "item" and e.amount == 1.0
-    assert keys(ed)[3:8] == ["tile", "mode", "effect", "item", "amount"]           # (after the "This copy only" group)
+    assert keys(ed)[3:10] == ["tile", "tiles_across", "tiles_down", "mode", "effect", "item", "amount"]           # (after the "This copy only" group)
     click(ed, row(ed, "item").value.center)
     for _ in range(10):
         key(ed, pygame.K_BACKSPACE)
@@ -407,3 +408,32 @@ def test_an_ammo_type_that_explodes_shows_its_explosion_rows(ed):
     assert ammo.knockback == 8.0
     ed.set_ammo("explodes", False)
     assert keys(ed)[-1] == "explodes"
+
+
+# ------------------------------------------------------------------ mystery boxes
+
+def test_a_mystery_box_lists_the_guns_it_gives_with_a_row_to_add_another(ed):
+    ed.level.guns = [Gun(name="Pistol"), Gun(name="Shotgun")]
+    item = select_new_item(ed)
+    choose(ed, "effect", "box")
+    assert item.mode == "persistent" and item.price == 950.0
+    keys = [r.field.key for r in ed.details_rows()]
+    assert "mode" not in keys and "box_spin" in keys and "box_wait" in keys
+    choose(ed, "box_guns.0", "Shotgun")
+    choose(ed, "box_guns.1", "Pistol")
+    assert item.box_guns == ("Shotgun", "Pistol")
+    choose(ed, "box_guns.0", "")                        # (none) takes it out
+    assert item.box_guns == ("Pistol",)
+    ed.do("undo")
+    assert ed.level.entities[-1].box_guns == ("Shotgun", "Pistol")
+
+
+def test_renaming_or_deleting_a_gun_follows_into_mystery_boxes(ed):
+    ed.level.guns = [Gun(name="Pistol"), Gun(name="Shotgun")]
+    ed.level.entities.append(Entity(2.5, 2.5, effect="box", box_guns=("Pistol", "Shotgun")))
+    ed.level.prefabs.append(Entity(0, 0, name="Box", effect="box", box_guns=("Shotgun",)))
+    ed.guns_mode, ed.gun_selected = True, 1
+    ed.set_gun("name", "Boomstick")
+    assert ed.level.entities[0].box_guns == ("Pistol", "Boomstick") and ed.level.prefabs[0].box_guns == ("Boomstick",)
+    ed.delete_gun()
+    assert ed.level.entities[0].box_guns == ("Pistol",) and ed.level.prefabs[0].box_guns == ()

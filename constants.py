@@ -4,6 +4,7 @@ World units: one grid cell is 1 x 1. Default rooms are 1.0 tall (floor 0, ceilin
 which matches how walls looked before heights existed.
 """
 TILE = 32                       # texture size in pixels
+ATLAS_COLUMNS = 16              # tiles in one row of the texture atlas (assets/textures.png is 512 pixels wide)
 
 # view
 WIDTH, HEIGHT = 640, 360        # internal render resolution (16:9)

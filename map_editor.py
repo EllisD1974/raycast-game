@@ -131,6 +131,19 @@ follows it: change the prefab and every copy changes. Selecting a placed copy le
 another prefab or choose (none) to detach it, which keeps its settings and makes it editable on its
 own. A plain item's pane has "Save as a new prefab" to turn it into one.
 
+An item's picture can take in more than one atlas tile: its Sprite is the top left tile, and Tiles
+across and Tiles down say how many tiles to its right and below it are part of the picture (a box
+painted over two tiles side by side is 2 across, 1 down). Size stays its height; it is as much wider
+as it has more tiles across than down.
+
+A mystery box is an item (or better, a prefab) whose effect is Mystery box: give it a box picture as
+its sprite and a Price ($0 makes it free). In the game E by it pays and spins it: the pictures of
+the guns it can give flash by above it for its Spin time, then it stops on one chosen at random,
+which the player who paid takes with E within its Gun waits time (after that it is gone). Nobody can
+spin it again until the gun is taken or gone. Its Box gun rows list the guns it can give: pick a
+gun on the empty last row to add one, (none) on a row to take it out; with none listed it gives any
+gun of the map. A gun shows above the box as its Held (side) picture (its own picture without one).
+
 The Guns section (G or the Guns button) replaces the map with the list of the map's guns: add one
 with "+ Add gun", click one to edit it in the Details pane (name, picture and its size, fire mode,
 damage, fire rate, magazine, spare ammunition, reload time, spread and its ammo type). Ammunition
@@ -148,7 +161,9 @@ its bullets come from (in cells from the usual muzzle point in front
 of the eye; a gun held low and to the right is about 0, 0.3, -0.25), and its muzzle effect and flash come from there
 too; the bullets still fly along the aim. A gun's Muzzle effect, an ammo type's Trail effect and an item's Emits each have a "Start offset" row: leave it on
 "Effect's own", or choose "Override" to say where that effect starts for this gun, ammo type or item (a gun's and an
-ammo type's are ahead, to the right and up of the muzzle or bullet; an item's are east, south and up). Click a Sprite row and then a tile in the atlas to set that picture. Hand a gun
+ammo type's are ahead, to the right and up of the muzzle or bullet; an item's are east, south and up). Click a Sprite row and then a tile in the atlas to set that picture. A gun's "Held (side)"
+and "Held (end on)" rows are the pictures of it in other players' hands (at the character pictures' scale, grip at
+the tile's middle: see make_held.py), set the same way; "none" draws nothing in their hands. Hand a gun
 out with an item whose effect is "Give a gun" (or "Give ammo"); an "Inventory item" effect puts a
 named thing in the player's inventory instead. Choosing a map tool goes back to the map.
 
@@ -213,7 +228,7 @@ from constants import FOV_DEG, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIGHT, TILE, W
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -254,6 +269,8 @@ ATLAS_X, ATLAS_Y = 8, TOOLBAR_H + 8
 PANEL_W = 512 + 2 * 8
 ATLAS_ZOOMS = (1.0, 1.5, 2.0, 3.0, 4.0)        # how far the atlas panel zooms in (the wheel over it)
 DEFAULT_SHOW_PREVIEW = True                     # the live 3D view opens with the editor (V toggles it)
+HELD_LABELS = {"held_tile": "Held picture (side)",      # a gun's tile fields other than its sprite, which atlas
+               "held_end_tile": "Held picture (end on)"}  # clicks set once their row is clicked
 PREVIEW_MIN_W, PREVIEW_MAX_W = 240, 640         # width of the 3D view's column, at the window's right
 PREVIEW_TITLE_H = 24
 CAMERA = (80, 220, 240)                         # the 3D view's camera marker on the map
@@ -944,10 +961,15 @@ class Editor(LogicEditor):
                   *self.placement_fields(e),
                   Field("from_prefab", "This item (set by its prefab)", "header", None, None),
                   info("where", "Where", f"cell {math.floor(e.x)}, {math.floor(e.y)} on {self.level.names[e.span]}"),
-                  info("sprite", "Sprite", f"#{e.tile + 1}" + ("" if e.shown else "  (hidden)")),
-                  info("mode", "Mode", MODE_LABELS[e.mode]),
+                  info("sprite", "Sprite", f"#{e.tile + 1}"
+                       + (f"  ({e.tiles_across} x {e.tiles_down} tiles)" if (e.tiles_across, e.tiles_down) != (1, 1) else "")
+                       + ("" if e.shown else "  (hidden)")),
+                  *([] if e.effect == "box" else [info("mode", "Mode", MODE_LABELS[e.mode])]),
                   info("effect", "Effect", self.effect_text(e))]
-        if e.mode == "respawn":
+        if e.effect == "box":
+            fields += [info("box_spin", "Spins for", f"{e.box_spin:g} s"),
+                       info("box_wait", "Gun waits", f"{e.box_wait:g} s")]
+        if e.mode == "respawn" and e.effect != "box":
             fields.append(info("respawn", "Respawns after", f"{e.respawn:g} s"))
         if e.price > 0 and e.mode != "scenery":
             fields.append(info("price", "Price", f"${e.price:g}, bought with E"))
@@ -964,7 +986,8 @@ class Editor(LogicEditor):
         label = EFFECT_LABELS[e.effect]
         detail = {"score": f"+{e.amount:g}", "health": f"+{e.amount:g}", "item": f"{e.amount:g} x {e.item or 'Item'}",
                   "gun": e.gun or "(no gun)", "ammo": f"{e.amount:g} {e.ammo or 'default'} rounds",
-                  "counter": f"{e.counter or '(none)'} {e.amount:+g}"}.get(e.effect)
+                  "counter": f"{e.counter or '(none)'} {e.amount:+g}",
+                  "box": ", ".join(e.box_guns) or "every gun"}.get(e.effect)
         return f"{label}: {detail}" if detail else label
 
     def edit_prefab(self, name):
@@ -987,7 +1010,10 @@ class Editor(LogicEditor):
 
         fields = [field("name", "Name", "text")] if is_prefab else             self.placement_fields(e) + [Field("item_settings", "Item settings", "header", None, None)]
         fields += [field("tile", "Icon" if is_prefab else "Sprite", "tile", low=0, high=len(self.tiles) - 1),
-                   field("mode", "Mode", "enum", choices=ENTITY_MODES, labels=MODE_LABELS),
+                   field("tiles_across", "Tiles across", "num", step=1.0, low=1.0, high=float(MAX_SPRITE_TILES)),
+                   field("tiles_down", "Tiles down", "num", step=1.0, low=1.0, high=float(MAX_SPRITE_TILES)),
+                   *([] if e.effect == "box" else       # (a mystery box is never picked up)
+                     [field("mode", "Mode", "enum", choices=ENTITY_MODES, labels=MODE_LABELS)]),
                    field("effect", "Effect", "enum", labels=EFFECT_LABELS,
                          choices=tuple(k for k in ENTITY_EFFECTS          # (counters: on maps that have them)
                                        if k != "counter" or self.level.counters or e.effect == "counter"))]
@@ -1007,11 +1033,15 @@ class Editor(LogicEditor):
                 counters += (e.counter,)
             fields.append(field("counter", "Counter", "enum", choices=counters,
                                 labels={"": "(none: add one in Triggers, Y)", **{n: n for n in counters if n}}))
+        if e.effect == "box":
+            fields += self.box_gun_fields(e)
+            fields += [field("box_spin", "Spin time", "num", step=0.5, low=BOX_SPIN[0], high=BOX_SPIN[1], unit="s"),
+                       field("box_wait", "Gun waits", "num", step=1.0, low=BOX_WAIT[0], high=BOX_WAIT[1], unit="s")]
         if e.effect in ("score", "health", "item", "ammo", "counter"):
             step = {"score": 5.0, "health": 5.0, "item": 1.0, "ammo": 6.0, "counter": 1.0}[e.effect]
             fields.append(field("amount", "Amount" if e.effect != "ammo" else "Rounds", "num", step=step,
                                 low=-1000.0 if e.effect == "counter" else 0.0, high=1000.0))
-        if e.mode == "respawn":
+        if e.mode == "respawn" and e.effect != "box":
             fields.append(field("respawn", "Respawn", "num", step=1.0, low=0.0, high=600.0, unit="s"))
         if e.mode != "scenery":
             fields.append(field("price", "Price ($)", "num", step=50.0, low=0.0, high=MAX_MONEY))
@@ -1041,6 +1071,36 @@ class Editor(LogicEditor):
             fields.append(Field("make_prefab", "Save as prefab", "button", None, None,
                                 action=self.make_prefab, text_override="Save as a new prefab"))
         return fields
+
+    def box_gun_fields(self, e):
+        """A mystery box's guns: one dropdown for each gun it can give, then one more, empty, to add another.
+        Choosing (none) on a row takes that gun out; with no guns listed it gives any gun of the map."""
+        names = self.gun_names()
+        choices = ("",) + tuple(names) + tuple(n for n in e.box_guns if n not in names)
+        rows = len(e.box_guns) + (1 if len(e.box_guns) < MAX_BOX_GUNS else 0)
+        return [Field(f"box_guns.{i}", f"Box gun {i + 1}", "enum",
+                      (lambda i=i: e.box_guns[i] if i < len(e.box_guns) else ""),
+                      (lambda v, i=i: self.set_box_gun(i, v)), choices=choices,
+                      labels={"": "(none)" if i < len(e.box_guns) else
+                              ("(add a gun: every gun now)" if not e.box_guns else "(add a gun)"),
+                              **{n: n for n in choices if n}})
+                for i in range(rows)]
+
+    def set_box_gun(self, index, value):
+        """Set entry `index` of the selected mystery box's guns (one past the end adds one; "" removes it)."""
+        e = self.editing_entity()
+        if e is None:
+            return
+        names = list(e.box_guns)
+        if not value:
+            if index >= len(names):
+                return
+            del names[index]
+        elif index < len(names):
+            names[index] = value
+        elif len(names) < MAX_BOX_GUNS:
+            names.append(value)
+        self.set_entity("box_guns", tuple(names))
 
     def gun_fields(self, g):
         """The settings of one gun, for the Details pane in the Guns section."""
@@ -1077,6 +1137,8 @@ class Editor(LogicEditor):
                             labels=self.effect_labels()))
         fields += self.offset_fields(field, "muzzle", ("Offset ahead", "Offset right", "Offset up")) if g.muzzle else []
         fields.append(field("flash", "Muzzle light", "enum", choices=self.light_choices(), labels=self.light_labels()))
+        fields += [field("held_tile", "Held (side)", "tile", int, low=-1, high=len(self.tiles) - 1),
+                   field("held_end_tile", "Held (end on)", "tile", int, low=-1, high=len(self.tiles) - 1)]
         return fields
 
     def ammo_fields(self, a):
@@ -1154,6 +1216,8 @@ class Editor(LogicEditor):
         if e is None:
             return
         is_prefab = e is self.selected_prefab()
+        if name in ("tiles_across", "tiles_down"):
+            value = max(1, min(MAX_SPRITE_TILES, int(round(value))))
         if name == "name" and is_prefab:
             value = self.new_prefab_name(str(value).strip()[:MAX_NAME], skip=self.prefab_selected) \
                 if str(value).strip() else e.name
@@ -1169,6 +1233,8 @@ class Editor(LogicEditor):
                             "counter": 1.0}.get(value, t.amount)
                 if value == "counter" and not t.counter and self.level.counters:
                     t.counter = self.level.counters[0].name
+                if value == "box":                              # (it stays, and is paid for unless made free)
+                    t.mode, t.price = "persistent", t.price or 950.0
             if name == "item":
                 t.item = str(value).strip()[:MAX_NAME]
         if is_prefab:
@@ -1213,6 +1279,8 @@ class Editor(LogicEditor):
             for e in self.level.entities + self.level.prefabs + self.level.settings.buy_items:
                 if e.gun == g.name:
                     e.gun = value
+            for e in self.level.entities + self.level.prefabs:
+                e.box_guns = tuple(value if n == g.name else n for n in e.box_guns)
             for entry in self.level.settings.start_items:
                 if entry.kind == "gun" and entry.name == g.name:
                     entry.name = value
@@ -1282,6 +1350,8 @@ class Editor(LogicEditor):
             settings = self.level.settings              # it is no longer handed out at the start or sold
             settings.start_items = [i for i in settings.start_items if not (i.kind == "gun" and i.name == g.name)]
             settings.buy_items = [b for b in settings.buy_items if not (b.kind == "gun" and b.gun == g.name)]
+            for e in self.level.entities + self.level.prefabs:  # (and no mystery box gives it)
+                e.box_guns = tuple(n for n in e.box_guns if n != g.name)
             self.gun_selected = None
 
     def add_animation(self, kind):
@@ -3661,8 +3731,9 @@ class Editor(LogicEditor):
             return
         if self.guns_mode:                              # the Guns section: the picture of the gun or its bullet
             if self.selected_gun() is not None:
-                self.set_gun("tile", min(picked))
-                self.say(f"Gun sprite: tile {min(picked) + 1}")
+                target = self.tile_target if self.tile_target in HELD_LABELS else "tile"
+                self.set_gun(target, min(picked))
+                self.say(f"{HELD_LABELS.get(target, 'Gun sprite')}: tile {min(picked) + 1}")
             elif self.selected_ammo() is not None:
                 self.set_ammo("tile", min(picked))
                 self.say(f"Bullet sprite: tile {min(picked) + 1}")

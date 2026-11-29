@@ -173,6 +173,25 @@ it, so editing the prefab updates every copy in the map. Select a placed copy to
 prefab, or choose (none) to detach it, which keeps its settings so you can edit it on its own. A
 plain item's pane also has "Save as a new prefab".
 
+### Mystery box
+
+A mystery box is a prefab (or a single item) with the **Mystery box** effect. Give it a box picture
+as its icon and a Price ($0 makes it free). A picture painted over several atlas tiles works: set the
+icon to its top left tile and **Tiles across** / **Tiles down** to how many tiles it covers (the stock
+box at #35 and #36 is 2 across, 1 down); any item can do this. Its other settings are:
+
+| Setting | |
+|---|---|
+| Box gun 1, 2... | the guns it can give: pick a gun on the empty last row to add one, (none) on a row to remove it. With none listed it gives any gun in the map |
+| Spin time | seconds it spins before it shows the gun it chose |
+| Gun waits | seconds that gun floats above the box waiting to be taken before it is gone |
+
+Playing: press `E` by the box to pay and spin it. The pictures of its guns flash by above it, slowing
+down, then it stops on one chosen at random (a gun you don't already carry if it has one). Only you,
+the player who paid, can take it, with `E`, and it goes straight into your hands. Nobody can spin the
+box again until the gun is taken or gone. A gun shows above the box as its Held (side) picture, or
+its own picture if it has none.
+
 ## Inventory and guns
 
 Some items are kept instead of used up. Give an item the **Inventory item** effect (a name and a
@@ -197,6 +216,7 @@ the Details pane:
 | Rounds / mag, Spare rounds, Reload time | magazine size (not used by single shot), spare rounds of its ammo type given with the gun, seconds to reload |
 | Spread | random aim error in degrees |
 | Reach, Swing arc | melee only: how far a swing reaches (cells from the eye to the target's body) and how wide it is (degrees across) |
+| Held (side), Held (end on) | the gun in your hands as the other players see it (see below); *none* shows nothing |
 
 A **melee** weapon (Shot type *Melee (swing)*) fires no bullet. Each swing strikes the nearest player or enemy whose
 body is within its Reach and Swing arc in front of you (up and down it reaches the whole body), as long as no wall
@@ -206,6 +226,15 @@ Semi-auto swings once per click, Full auto keeps swinging while held, both at Sw
 row borrows an ammo type's hit effects and lights, damage multiplier and explosion for its strikes, without using any
 of its rounds; the Muzzle effect and light play with every swing. In your hands it sweeps across to the left instead of
 kicking back.
+
+The other players see the gun you have out in your hands. Its two **Held** pictures are atlas tiles drawn at the scale
+of the character pictures (a 32 pixel tile is a whole player) with the grip at the tile's middle: the gun seen from the
+side with its muzzle to the left, and seen along the barrel. The side picture is shown as you turn (mirrored when you
+face the other way, narrower when you turn toward or away from the viewer), the end-on one when you face the viewer
+or face away (then it is behind your body). Each shot kicks it back and up for a moment, and each swing of a melee
+weapon jabs it forward. `python make_held.py` painted the stock guns' pictures into
+`textures.png` (rows 11 and 12, the same columns as their first-person pictures); repaint them in any image editor,
+keeping the grip at the middle of the tile.
 
 **Ammunition** is defined in the same section (the Ammunition list under the guns). An ammo type has
 the bullet's sprite, size, speed and range and a damage multiplier (an armour-piercing round might be
@@ -337,7 +366,8 @@ room. Barriers only work on the ground floor (floor 1); they fill its room from 
 ## Layout
 
     main.py, map_editor.py, ...   game and editor source
-    assets/                       textures.png (the texture atlas), character.png (other players' pictures: make_character.py)
+    assets/                       textures.png (the texture atlas), character.png (other players' pictures: make_character.py; the pictures of guns
+                                  in their hands in textures.png: make_held.py)
     maps/                         map.json (default map) and the other maps the game lists
     maps/tests/                   maps made for testing, which the game and editor do not list (items.json has
                                   pickups, guns.json guns, an inventory item and prefabs)

@@ -173,7 +173,7 @@ def test_add_select_and_delete_prefabs_with_unique_names(ed):
     assert second.name == "Prefab 2" and ed.selected_prefab() is second
     click(ed, ed.prefab_rows()[0][0][0].center)
     assert ed.selected_prefab() is first
-    assert keys(ed)[:5] == ["name", "tile", "mode", "effect", "amount"]
+    assert keys(ed)[:7] == ["name", "tile", "tiles_across", "tiles_down", "mode", "effect", "amount"]
     assert row(ed, "tile").field.label == "Icon"
     click(ed, details.button_rect(ed.details_rect(), ed.details_rows()).center)       # Delete prefab
     assert ed.level.prefabs == [second] and ed.details_rect() is None

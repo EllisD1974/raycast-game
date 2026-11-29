@@ -82,13 +82,17 @@ _UPPER_DEFAULTS = {"floor_tex": 3, "ceil_tex": 6, "floor_h": 0.0, "ceil_h": 0.0,
 
 
 ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
-PREFAB_FIELDS = ("tile", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
+PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
-                 "counter")
-ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter")
+                 "counter", "box_guns", "box_spin", "box_wait")
+ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box")
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
 EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "item": "Inventory item",
-                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter"}
+                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "box": "Mystery box"}
+MAX_SPRITE_TILES = 8                            # most atlas tiles an item's picture may be across or down
+MAX_BOX_GUNS = 32                               # guns a mystery box may choose from
+BOX_SPIN = (0.5, 60.0)                          # a mystery box's spin time, seconds: (lowest, highest)
+BOX_WAIT = (1.0, 600.0)                         # ... and how long its gun waits to be taken
 GUN_MODES = ("single", "semi", "auto")
 GUN_MODE_LABELS = {"single": "Single shot", "semi": "Semi-auto", "auto": "Full auto"}
 SHOT_TYPES = ("single", "multi", "projectile", "melee")
@@ -952,7 +956,12 @@ class Gun:
                 true: the muzzle effect starts at this offset from the muzzle (x ahead along the aim, y to the
                 right, z up, in cells) instead of the effect's own start offset
     reach       melee: how far a swing reaches, in cells from the eye to the target's body
-    arc         melee: how wide a swing is, in degrees across (a target whose body is partly inside it is struck)"""
+    arc         melee: how wide a swing is, in degrees across (a target whose body is partly inside it is struck)
+    held_tile, held_end_tile
+                atlas tiles of the gun in the hands of a player seen by someone else, at the scale of the character
+                pictures with the grip at the tile's middle (see make_held.py): seen from the side, muzzle to the
+                left, and seen along the barrel (held by someone facing the viewer or facing away). -1: not drawn
+                (an end-on tile of -1 uses the side tile)"""
     name: str = "Pistol"
     tile: int = 16
     size: float = 5.0
@@ -977,6 +986,8 @@ class Gun:
     muzzle_offset_z: float = 0.0
     reach: float = 1.5
     arc: float = 60.0
+    held_tile: int = -1
+    held_end_tile: int = -1
 
     @property
     def melee(self):
@@ -1010,7 +1021,8 @@ class Gun:
                    flash=str(data.get("flash", ""))[:MAX_NAME], muzzle_override=bool(data.get("muzzle_override", False)),
                    muzzle_offset_x=number("muzzle_offset_x", -10.0, 10.0), muzzle_offset_y=number("muzzle_offset_y", -10.0, 10.0),
                    muzzle_offset_z=number("muzzle_offset_z", -10.0, 10.0), reach=number("reach", 0.2, 10.0),
-                   arc=number("arc", 0.0, 180.0))
+                   arc=number("arc", 0.0, 180.0), held_tile=number("held_tile", -1, 255, int),
+                   held_end_tile=number("held_end_tile", -1, 255, int))
 
 
 @dataclass
@@ -1038,6 +1050,10 @@ class Entity:
     x, y     position on the map, in cells (cell center = .5)
     span     the floor it stands on
     tile     0-based atlas tile drawn as its sprite (tiles with transparent pixels work best)
+    tiles_across, tiles_down
+             how many atlas tiles the sprite is: tile is its top left one, and it takes in the tiles to its right
+             and below (a box painted over two tiles side by side is 2 across, 1 down). It is `size` high and
+             tiles_across / tiles_down times that wide
     mode     what touching it does to the item itself:
              once        picked up and gone for good
              respawn     picked up and gone, back after `respawn` seconds
@@ -1069,11 +1085,20 @@ class Entity:
              wall: see mounted_position), at `lift` above the floor
     elevation  how much higher (or, below 0, lower) this placed item is than its settings put it. It belongs to
              the place, like x and y: a prefab never sets it, so each copy of a prefab can sit at its own height
+    box_guns, box_spin, box_wait
+             effect "box", a mystery box: pressing the use key (E) by it pays its price (nothing when it is 0) and
+             it spins, showing the pictures of the guns it can give one after another for box_spin seconds, then
+             stops on one chosen at random from box_guns (every gun in the map when empty; one the player does not
+             already carry when there is such a gun). That gun floats above the box for box_wait seconds for the
+             player who paid to take with E, then is gone; until then nobody can spin the box again. A box is
+             never picked up: its mode does not matter (but a scenery one cannot be used)
     A "scenery" item cannot be touched or picked up: it is only there to look at (a torch, a vent)."""
     x: float
     y: float
     span: int = 0
     tile: int = 10
+    tiles_across: int = 1           # the sprite is this many atlas tiles wide (tile is the top left one)...
+    tiles_down: int = 1             # ... and this many high
     mode: str = "once"
     effect: str = "score"
     amount: float = 10.0
@@ -1093,6 +1118,9 @@ class Entity:
     emits_offset_z: float = 0.0
     light: str = ""                 # the light it gives off
     counter: str = ""               # effect "counter" (zombies): the Counter it adds amount to (negative: takes)
+    box_guns: tuple = ()            # effect "box": the guns it can give (empty: every gun in the map)
+    box_spin: float = 4.0           # effect "box": seconds it spins before showing the gun it chose
+    box_wait: float = 10.0          # effect "box": seconds that gun waits to be taken before it is gone
     name: str = ""                  # a prefab's name (an item placed in the map has none)
     prefab: str = ""                # the prefab this item is an instance of ("" for a plain item)
     wall: str = ""                  # the side of its cell whose wall it hangs on ("" for none)
@@ -1110,6 +1138,8 @@ class Entity:
         return replace(base,
                        span=max(0, int(data.get("span", 0))),
                        tile=max(0, int(data.get("tile", base.tile))),
+                       tiles_across=max(1, min(MAX_SPRITE_TILES, int(data.get("tiles_across", 1)))),
+                       tiles_down=max(1, min(MAX_SPRITE_TILES, int(data.get("tiles_down", 1)))),
                        mode=data.get("mode") if data.get("mode") in ENTITY_MODES else base.mode,
                        effect=data.get("effect") if data.get("effect") in ENTITY_EFFECTS else base.effect,
                        amount=float(data.get("amount", base.amount)),
@@ -1122,6 +1152,11 @@ class Entity:
                        ammo=str(data.get("ammo", ""))[:MAX_NAME],
                        price=max(0.0, min(MAX_MONEY, float(data.get("price", 0.0)))),
                        counter=str(data.get("counter", ""))[:MAX_NAME],
+                       box_guns=tuple(str(n)[:MAX_NAME] for n in data.get("box_guns", ())
+                                      if isinstance(n, str) and n)[:MAX_BOX_GUNS]
+                       if isinstance(data.get("box_guns"), list) else (),
+                       box_spin=max(BOX_SPIN[0], min(BOX_SPIN[1], float(data.get("box_spin", base.box_spin)))),
+                       box_wait=max(BOX_WAIT[0], min(BOX_WAIT[1], float(data.get("box_wait", base.box_wait)))),
                        shown=bool(data.get("shown", base.shown)), emits=str(data.get("emits", ""))[:MAX_NAME],
                        emits_override=bool(data.get("emits_override", False)),
                        emits_offset_x=float(data.get("emits_offset_x", 0.0)),
@@ -2556,7 +2591,8 @@ REFERENCES = {                                              # the fields of each
                    ("player_hit_lights", "lights"), ("world_hit_effects", "effects"), ("world_hit_lights", "lights"),
                    ("explosion_effects", "effects"), ("explosion_lights", "lights")),
     "guns": (("ammo", "ammo_types"), ("muzzle", "effects"), ("flash", "lights")),
-    "prefabs": (("light", "lights"), ("emits", "effects"), ("gun", "guns"), ("ammo", "ammo_types")),
+    "prefabs": (("light", "lights"), ("emits", "effects"), ("gun", "guns"), ("ammo", "ammo_types"),
+                ("box_guns", "guns")),
     "barricade_kinds": (),
     "door_kinds": (),
 }
