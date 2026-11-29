@@ -148,7 +148,9 @@ its bullets come from (in cells from the usual muzzle point in front
 of the eye; a gun held low and to the right is about 0, 0.3, -0.25), and its muzzle effect and flash come from there
 too; the bullets still fly along the aim. A gun's Muzzle effect, an ammo type's Trail effect and an item's Emits each have a "Start offset" row: leave it on
 "Effect's own", or choose "Override" to say where that effect starts for this gun, ammo type or item (a gun's and an
-ammo type's are ahead, to the right and up of the muzzle or bullet; an item's are east, south and up). Click a Sprite row and then a tile in the atlas to set that picture. Hand a gun
+ammo type's are ahead, to the right and up of the muzzle or bullet; an item's are east, south and up). Click a Sprite row and then a tile in the atlas to set that picture. A gun's "Held (side)"
+and "Held (end on)" rows are the pictures of it in other players' hands (at the character pictures' scale, grip at
+the tile's middle: see make_held.py), set the same way; "none" draws nothing in their hands. Hand a gun
 out with an item whose effect is "Give a gun" (or "Give ammo"); an "Inventory item" effect puts a
 named thing in the player's inventory instead. Choosing a map tool goes back to the map.
 
@@ -254,6 +256,8 @@ ATLAS_X, ATLAS_Y = 8, TOOLBAR_H + 8
 PANEL_W = 512 + 2 * 8
 ATLAS_ZOOMS = (1.0, 1.5, 2.0, 3.0, 4.0)        # how far the atlas panel zooms in (the wheel over it)
 DEFAULT_SHOW_PREVIEW = True                     # the live 3D view opens with the editor (V toggles it)
+HELD_LABELS = {"held_tile": "Held picture (side)",      # a gun's tile fields other than its sprite, which atlas
+               "held_end_tile": "Held picture (end on)"}  # clicks set once their row is clicked
 PREVIEW_MIN_W, PREVIEW_MAX_W = 240, 640         # width of the 3D view's column, at the window's right
 PREVIEW_TITLE_H = 24
 CAMERA = (80, 220, 240)                         # the 3D view's camera marker on the map
@@ -1077,6 +1081,8 @@ class Editor(LogicEditor):
                             labels=self.effect_labels()))
         fields += self.offset_fields(field, "muzzle", ("Offset ahead", "Offset right", "Offset up")) if g.muzzle else []
         fields.append(field("flash", "Muzzle light", "enum", choices=self.light_choices(), labels=self.light_labels()))
+        fields += [field("held_tile", "Held (side)", "tile", int, low=-1, high=len(self.tiles) - 1),
+                   field("held_end_tile", "Held (end on)", "tile", int, low=-1, high=len(self.tiles) - 1)]
         return fields
 
     def ammo_fields(self, a):
@@ -3661,8 +3667,9 @@ class Editor(LogicEditor):
             return
         if self.guns_mode:                              # the Guns section: the picture of the gun or its bullet
             if self.selected_gun() is not None:
-                self.set_gun("tile", min(picked))
-                self.say(f"Gun sprite: tile {min(picked) + 1}")
+                target = self.tile_target if self.tile_target in HELD_LABELS else "tile"
+                self.set_gun(target, min(picked))
+                self.say(f"{HELD_LABELS.get(target, 'Gun sprite')}: tile {min(picked) + 1}")
             elif self.selected_ammo() is not None:
                 self.set_ammo("tile", min(picked))
                 self.say(f"Bullet sprite: tile {min(picked) + 1}")

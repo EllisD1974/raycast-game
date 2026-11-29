@@ -952,7 +952,12 @@ class Gun:
                 true: the muzzle effect starts at this offset from the muzzle (x ahead along the aim, y to the
                 right, z up, in cells) instead of the effect's own start offset
     reach       melee: how far a swing reaches, in cells from the eye to the target's body
-    arc         melee: how wide a swing is, in degrees across (a target whose body is partly inside it is struck)"""
+    arc         melee: how wide a swing is, in degrees across (a target whose body is partly inside it is struck)
+    held_tile, held_end_tile
+                atlas tiles of the gun in the hands of a player seen by someone else, at the scale of the character
+                pictures with the grip at the tile's middle (see make_held.py): seen from the side, muzzle to the
+                left, and seen along the barrel (held by someone facing the viewer or facing away). -1: not drawn
+                (an end-on tile of -1 uses the side tile)"""
     name: str = "Pistol"
     tile: int = 16
     size: float = 5.0
@@ -977,6 +982,8 @@ class Gun:
     muzzle_offset_z: float = 0.0
     reach: float = 1.5
     arc: float = 60.0
+    held_tile: int = -1
+    held_end_tile: int = -1
 
     @property
     def melee(self):
@@ -1010,7 +1017,8 @@ class Gun:
                    flash=str(data.get("flash", ""))[:MAX_NAME], muzzle_override=bool(data.get("muzzle_override", False)),
                    muzzle_offset_x=number("muzzle_offset_x", -10.0, 10.0), muzzle_offset_y=number("muzzle_offset_y", -10.0, 10.0),
                    muzzle_offset_z=number("muzzle_offset_z", -10.0, 10.0), reach=number("reach", 0.2, 10.0),
-                   arc=number("arc", 0.0, 180.0))
+                   arc=number("arc", 0.0, 180.0), held_tile=number("held_tile", -1, 255, int),
+                   held_end_tile=number("held_end_tile", -1, 255, int))
 
 
 @dataclass

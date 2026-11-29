@@ -28,6 +28,10 @@ HIT_TINT = (1.0, 0.45, 0.45, 0.0, 0.35, 0.0, 0.0, 0.0, 0.35)   # the color matri
 IDENTITY = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 MAX_PLAYER_NAME = 16            # characters in a player's name
 NO_TEAM = 0                     # a player on no team: everyone else is an opponent
+PIXEL = PLAYER_HEIGHT / 32      # one pixel of the character pictures (a 32 pixel tile is a whole player), in cells
+HAND_STANDING = (8, 1, 12)      # where a player's gun hand is, in those pixels: out to their right (seen from the
+HAND_CROUCHED = (7, 9, 9)       # front), ahead of them (seen in profile) and above their feet
+HELD_NUDGE = 0.04               # cells a held gun is moved toward the viewer (in front of the body) or away (behind it)
 
 
 @dataclass
@@ -162,6 +166,29 @@ def character_sprite(body, first_tile, player_id, viewer_angle=None, hit=0.0):
               character_tile_for(first_tile, player_id, viewer_angle, body.angle, body.crouched))
     tint = hit_tint(hit)
     return sprite if tint is None else sprite + (0.0, 1.0, 0.0, tint)
+
+
+def held_sprite(body, gun, viewer_angle=None):
+    """The sprite of `gun` in the hand of a player (`body`) seen by someone looking along `viewer_angle`, or None
+    when the gun has no held picture. It follows the character picture shown (see character_view): seen from the
+    front or the back it is the gun's end-on picture, otherwise its side picture turned with the player (narrowed
+    and mirrored as the sprite's spin does), muzzle the way they face. It is moved a little toward the viewer so
+    it is drawn over the body, or away (behind it) when the player faces away."""
+    if gun is None or gun.held_tile < 0:
+        return None
+    view = 0 if viewer_angle is None else character_view(viewer_angle, body.angle)
+    turn = view * math.tau / VIEWS                              # 0 facing the viewer, a quarter turn facing their left
+    side, front = math.sin(turn), math.cos(turn)
+    out, ahead, up = HAND_CROUCHED if body.crouched else HAND_STANDING
+    across = -(out * front + ahead * side) * PIXEL             # to the viewer's right, on the screen
+    toward = HELD_NUDGE if front > -0.5 else -HELD_NUDGE
+    look_x, look_y = math.cos(viewer_angle or 0.0), math.sin(viewer_angle or 0.0)
+    x = body.x - look_y * across - look_x * toward
+    y = body.y + look_x * across - look_y * toward
+    end_on = view in (0, VIEWS // 2)
+    tile = gun.held_end_tile if end_on and gun.held_end_tile >= 0 else gun.held_tile
+    spin = 0.0 if end_on else turn - math.pi / 2                # the side picture's muzzle points to its left
+    return (x, y, body.z + (up - 16) * PIXEL, PLAYER_HEIGHT, tile, spin)     # (its grip, pixel 16, in the hand)
 
 
 class SpawnOrder:
@@ -559,6 +586,7 @@ class Game:
         looking = self.players[viewer].body.angle if viewer in self.players else None
         enemies = getattr(self.round, "enemy_sprites", None)
         return (self.items.sprites() + self.projectiles.sprites() + self.player_sprites(viewer, hide)
+                + self.held_sprites(viewer, hide)
                 + (self.round.sprites(self.clock) if self.round is not None else [])
                 + (enemies(self.character_tile, looking) if enemies is not None else []))
 
@@ -573,3 +601,17 @@ class Game:
         looking = self.players[viewer].body.angle if viewer in self.players else None
         return [character_sprite(state.body, self.character_tile, pid, looking, state.hit)
                 for pid, state in self.players.items() if pid not in (viewer, hide) and state.alive]
+
+    def held_sprites(self, viewer=None, hide=None):
+        """The guns in the hands of the players player_sprites draws (see held_sprite)."""
+        if self.character_tile is None:
+            return []
+        looking = self.players[viewer].body.angle if viewer in self.players else None
+        sprites = []
+        for pid, state in self.players.items():
+            if pid not in (viewer, hide) and state.alive:
+                current = state.inventory.current()
+                sprite = held_sprite(state.body, current.gun if current is not None else None, looking)
+                if sprite is not None:
+                    sprites.append(sprite)
+        return sprites

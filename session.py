@@ -33,7 +33,7 @@ from respawn import RespawnView
 from zombies import ZombieView, apply_boards, apply_doors, enemy_sprites, interact_sprites
 from constants import CROUCH_HEIGHT, PLAYER_HEIGHT
 from game import (MAX_STEP_DT, NO_TEAM, Events, Inputs, PlayerState, character_sprite, character_tile_for, clean_name, speed_of,
-                  move_body, shown_name, watchable_ids)
+                  held_sprite, move_body, shown_name, watchable_ids)
 from inventory import GunState, Inventory
 from lighting import LightSystem, follow as follow_lights, item_lights
 from mapfile import level_text, parse_level
@@ -245,8 +245,8 @@ class HostSession(LocalSession):
         return queue[-1][0] if queue else self.acked[peer]
 
     def send_snapshots(self):
-        players = {str(pid): body_fields(state.body) + [round(state.hit, 3)]           # (+ the red flash left)
-                   for pid, state in self.game.players.items()}
+        players = {str(pid): body_fields(state.body) + [round(state.hit, 3), held_name(state)]
+                   for pid, state in self.game.players.items()}     # (+ the red flash left and the gun in hand)
         fx = [list(e) for e in self.fx_out[-MAX_FX:]]
         flashes = [list(f) for f in self.flashes_out[-MAX_FX:]]
         common = {
@@ -323,6 +323,7 @@ class ClientSession:
         self.snapshot_time = None               # game time of the newest snapshot applied (older ones are dropped)
         self.history = {}                       # other player id -> [(game time, x, y, z, angle)], oldest first
         self.hits = {}                          # other player id -> (game time, red flash it had left then)
+        self.held = {}                          # other player id -> the name of the gun in their hands ("" for none)
         self.name = clean_name(name)            # what we want to be called (told to the host on joining)
         self.names = {}                         # player id -> (name, team), from the snapshots
         self.game_time = None                   # our estimate of the host's game time
@@ -502,6 +503,8 @@ class ClientSession:
                 del samples[:-MAX_SAMPLES]
                 hit = fields[len(BODY_FIELDS)] if len(fields) > len(BODY_FIELDS) else 0.0
                 self.hits[pid] = (now, float(hit) if isinstance(hit, (int, float)) else 0.0)
+                held = fields[len(BODY_FIELDS) + 1] if len(fields) > len(BODY_FIELDS) + 1 else ""
+                self.held[pid] = held if isinstance(held, str) else ""
         self.bullets, self.bullet_age = message["bullets"], 0.0
         for item, present in zip(self.items.items, message["items"]):
             item.present = present == "1"
@@ -572,6 +575,10 @@ class ClientSession:
                 since, hit = self.hits.get(pid, (shown_at, 0.0))
                 sprite = character_sprite(body, self.character_tile, pid, hit=hit - max(0.0, shown_at - since))
                 sprites.append(sprite[:4] + (tile,) + sprite[5:])
+                gun = next((g for g in self.level.guns if g.name == self.held.get(pid)), None)
+                held = held_sprite(body, gun, self.me.body.angle)
+                if held is not None:
+                    sprites.append(held)
         if self.particles is not None:
             sprites += self.particles.sprites()
         return sprites
@@ -628,6 +635,12 @@ def sample_body(x, y, z, angle=0.0, crouched=0.0, pitch=0.0):
     (crouched is blended between 0 and 1 across a change: past halfway counts)."""
     return Player(x, y, z, angle, pitch=pitch, crouched=crouched > 0.5,
                   view_h=CROUCH_HEIGHT if crouched > 0.5 else PLAYER_HEIGHT)
+
+
+def held_name(state):
+    """The name of the gun in a player's hands, as the others are told it ("" for none)."""
+    current = state.inventory.current()
+    return current.gun.name if current is not None else ""
 
 
 def body_fields(body):
