@@ -2,6 +2,7 @@
 being hurt, and in bomb defusal and King of the Hill the round: the score, the timers, the bomb or the capture point,
 and what the player can do."""
 import math
+from dataclasses import astuple
 
 import pygame
 
@@ -11,7 +12,7 @@ from koth import HillView, on_hill
 from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
                      nearest_interact)
-from mopowa import GLOW_COLOR, tint_pixels
+from mopowa import tint_pixels
 from mapfile import CT_TEAM, DEFUSE_KIT, EFFECT_LABELS, KOTH_NAMES, SITE_NAMES, T_TEAM, TEAM_NAMES
 
 TEXT = (255, 255, 255)
@@ -21,8 +22,6 @@ DIM = (170, 170, 180)
 PERK = (120, 220, 140)
 UNIT = HEIGHT / 8                      # a gun's size of 1.0 draws its 32 pixel tile this many pixels tall
 NAME_TEAMMATE, NAME_OPPONENT = (235, 235, 240), (255, 70, 70)   # a name over a teammate's head, and anyone else's
-POWA_HALO = 0.08                       # a punched gun's glow reaches this much of its picture's height around it
-POWA_HALO_ALPHA = 150                  # ... and is this solid at its most (of 255)
 NAME_DISTANCE = 24.0                   # names further away than this are not shown
 NAME_LIFT = 0.12                       # how far above the head a name floats, in cells
 HURT_COLOR = (220, 20, 20)
@@ -97,46 +96,58 @@ def weapon_picture(tile, size):
     return pygame.transform.scale(tile.subsurface(box), (max(1, round(box.w * scale)), max(1, round(box.h * scale))))
 
 
-_powa_art = {}                         # (picture's id, tile, size, tint, glow) -> powa_art's (picture, margin)
+_powa_art = {}                         # (picture's id, tile, size, tint, glow's settings) -> powa_art's answer
 
 
 def powa_art(art, tint, glow):
-    """(picture, margin) of a gun's first person picture `art` once punched (mo-powa): turned purple when `tint`, and
-    with a soft purple glow around it when `glow`, which makes it `margin` pixels bigger on each side."""
+    """(picture, halo, margin) of a gun's first person picture `art` once punched (mo-powa): turned purple when
+    `tint`, and the soft halo of `glow` (a mapfile.Glow; None: no halo) to draw behind it, `margin` pixels bigger on
+    each side than the picture (the glow's size of its height). Without a halo it is None and the margin 0."""
     out = art.copy()
     if tint:
         pixels = pygame.surfarray.pixels3d(out)
         pixels[...] = tint_pixels(pixels)
         del pixels
-    if not glow:
-        return out, 0
-    margin = max(2, round(art.get_height() * POWA_HALO))
+    if glow is None or glow.size <= 0.0 or glow.strength <= 0.0:
+        return out, None, 0
+    margin = max(2, round(art.get_height() * glow.size))
     halo = pygame.Surface((art.get_width() + 2 * margin, art.get_height() + 2 * margin), pygame.SRCALPHA)
-    shape = pygame.mask.from_surface(art).to_surface(setcolor=(*GLOW_COLOR, POWA_HALO_ALPHA),
+    shape = pygame.mask.from_surface(art).to_surface(setcolor=(glow.r, glow.g, glow.b, round(255 * glow.strength)),
                                                      unsetcolor=(0, 0, 0, 0))
     for dx in (-1, 0, 1):                                   # (spread the outline out before blurring it)
         for dy in (-1, 0, 1):
             halo.blit(shape, (margin + dx * margin // 2, margin + dy * margin // 2),
                       special_flags=pygame.BLEND_RGBA_MAX)
-    halo = pygame.transform.gaussian_blur(halo, max(1, margin // 2))
-    halo.blit(out, (margin, margin))
-    return halo, margin
+    return out, pygame.transform.gaussian_blur(halo, max(1, margin // 2)), margin
 
 
-def weapon_art(tiles, state):
-    """(picture, margin) of the gun in the hands at the bottom of the picture (see weapon_picture and powa_art), or
-    (None, 0)."""
+def glowing(art, halo, margin, fade=1.0):
+    """`art` over `halo` (see powa_art), the halo at `fade` of its strength: one picture, `margin` bigger a side."""
+    if halo is None:
+        return art
+    out = pygame.Surface(halo.get_size(), pygame.SRCALPHA)
+    halo.set_alpha(round(255 * max(0.0, min(1.0, fade))))
+    out.blit(halo, (0, 0))
+    out.blit(art, (margin, margin))
+    return out
+
+
+def weapon_art(tiles, state, clock=0.0):
+    """(picture, margin) of the gun in the hands at the bottom of the picture (see weapon_picture), punched: purple
+    with its glow (GunState.glow) round it, pulsing by `clock` (seconds), or (None, 0)."""
     gun = state.gun
     tile = tiles[max(0, min(gun.tile, len(tiles) - 1))]
     art = weapon_picture(tile, gun.size)
     if art is None or not state.powered:
         return art, 0
-    key = (id(tile), gun.tile, gun.size, not gun.powa_picture(gun.tile), gun.powa_glow)
+    glow = state.glow
+    key = (id(tile), gun.tile, gun.size, not gun.powa_picture(gun.tile), astuple(glow) if glow is not None else None)
     if key not in _powa_art:
         if len(_powa_art) > 64:
             _powa_art.clear()
-        _powa_art[key] = powa_art(art, *key[3:])
-    return _powa_art[key]
+        _powa_art[key] = powa_art(art, key[3], glow)
+    picture, halo, margin = _powa_art[key]
+    return glowing(picture, halo, margin, glow.fade(clock) if glow is not None else 1.0), margin
 
 
 def ammo_text(state):
@@ -153,7 +164,7 @@ def draw_weapon(picture, tiles, state, kick=0.0):
     if state is None:
         return
     gun = state.gun
-    art, margin = weapon_art(tiles, state)
+    art, margin = weapon_art(tiles, state, pygame.time.get_ticks() / 1000.0)
     if art is None:
         return
     if gun.melee and kick > 0.0:

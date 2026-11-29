@@ -47,6 +47,24 @@ joiners are only told "play this effect here" (for shots), and bullet trails and
 from what they already see. Particles need small pictures in `assets/textures.png` (a soft dot with
 transparent edges works best).
 
+### Glow effects
+
+The Effects section also lists the map's **glow effects**, under the particle effects ("+ Add glow"). A glow is a
+soft halo of one color round a picture, which also lights the picture so it shows in the dark. For now it is what
+a gun glows with once the mo-powa-baby o punch has punched it: pick it as the gun's **Mo-powa glow** in the Guns
+section. The card beside the list shows a gun of the map glowing with it.
+
+| Setting | |
+|---|---|
+| Red, Green, Blue | its color |
+| Strength | how solid the halo is where it is thickest (0 to 1) |
+| Size | how far the halo reaches round the picture, as a share of the picture's height |
+| Lights itself | how bright the glowing picture stays however dark it is around it (0 to 1) |
+| Pulses, Pulse fades | pulses a second (0 is steady), and how far each pulse dims the halo (0 to 1) |
+
+Renaming a glow keeps the guns that use it pointing at it; deleting it leaves them without a glow. Importing a
+gun from another map brings its glow too.
+
 ## Lighting
 
 Design lights in the editor's Lights section (L): a color, brightness, reach, flicker and flash length, with a
@@ -247,7 +265,7 @@ At the bottom of a gun's pane, the **Mo-powa** section says what the mo-powa-bab
 | Boost | percent the punch raises Damage, Shots / second, Rounds / mag, Spare rounds and Reach by (Reload time and Spread come down by as much: divided by 1 + boost / 100). 50% by default |
 | Damage (boost), Shots / second (boost)... | what each of those becomes once punched. Each follows the Boost until you change it, when it reads *(set)* and keeps your value; **Reset to the boost** puts them all back on the Boost |
 | Mo-powa sprite, Mo-powa held (side), Mo-powa held (end on) | pictures for the punched gun in place of its Sprite and Held pictures. *own, purple* (the default) shows its own picture turned purple; one you choose is shown as it is |
-| Mo-powa glow | **Purple glow** (the default) puts a soft purple glow around the punched gun and makes it light itself; **None** leaves it out |
+| Mo-powa glow | the glow effect round the punched gun (see Glow effects, under Particle effects): **Built-in purple** (the default), **None**, or one of the map's glow effects |
 
 A **melee** weapon (Shot type *Melee (swing)*) fires no bullet. Each swing strikes the nearest player or enemy whose
 body is within its Reach and Swing arc in front of you (up and down it reaches the whole body), as long as no wall

@@ -190,6 +190,12 @@ effect" follows its bullets, and an item's "Emits" sends the effect up from the 
 Scenery so it cannot be picked up, and Sprite to Hidden to see only the particles). They are only for looks
 and are worked out on each player's own machine.
 
+Under the particle effects the same section lists the map's glow effects: "+ Add glow", then set its
+color, Strength (how solid the halo is), Size (how far it reaches round the picture, as a share of its
+height), Lights itself (how bright the glowing picture stays in the dark) and Pulses (a second; 0 is
+steady, Pulse fades is how far each pulse dims it) while the card shows a gun of the map glowing with
+it. A gun's Mo-powa glow picks one (or the built-in purple, or none) for when it has been punched.
+
 The Lights section (L or the Lights button) is where you design lights: "+ Add light", then set its color,
 brightness, reach, flicker and flash length in the Details pane while a preview shows it from above. Lights
 are saved in the map and used by name: a gun's "Muzzle light" flashes where it fires, an ammo type's "Bullet
@@ -240,7 +246,7 @@ from constants import FOV_DEG, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIGHT, TILE, W
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, POWA_BOOST, POWA_STATS, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, POWA_BOOST, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -664,6 +670,7 @@ class Editor(LogicEditor):
         self.scroll_drag = None                 # (what, how far down its thumb it was grabbed) while a bar is dragged
         self.tips = []                          # [(rect, whole text)] of text drawn cut short, shown whole on hover
         self.effect_selected = None             # index in level.effects of the effect being edited
+        self.glow_selected = None               # index in level.glows of the glow effect being edited
         self.barricade_selected = None          # index in level.barricades of the one being edited (Barricade tool)
         self.place_barricade_kind = ""          # the saved barricade type the Barricade tool places ("": plain)
         self.door_selected = None               # index in level.doors of the door being edited (Door tool)
@@ -830,6 +837,12 @@ class Editor(LogicEditor):
     def ambient_chosen(self):
         return self.lights_mode and self.light_selected == AMBIENT_ROW
 
+    def selected_glow(self):
+        """The glow effect being edited in the Effects section, or None."""
+        if self.effects_mode and self.glow_selected is not None and 0 <= self.glow_selected < len(self.level.glows):
+            return self.level.glows[self.glow_selected]
+        return None
+
     def selected_effect(self):
         """The particle effect being edited in the Effects section, or None."""
         if self.effects_mode and self.effect_selected is not None and 0 <= self.effect_selected < len(self.level.effects):
@@ -859,7 +872,8 @@ class Editor(LogicEditor):
 
     def details_width(self):
         chosen = (self.selected_entity() or self.selected_gun() or self.selected_ammo() or self.selected_prefab()
-                  or self.selected_effect() or self.selected_light() or (self.ambient_chosen() or None)
+                  or self.selected_effect() or self.selected_glow() or self.selected_light()
+                  or (self.ambient_chosen() or None)
                   or self.selected_buy_item() or self.selected_enemy() or self.selected_barricade()
                   or self.selected_door() or self.logic_chosen()
                   or (self.settings_row() or None))
@@ -910,6 +924,9 @@ class Editor(LogicEditor):
         effect = self.selected_effect()
         if effect is not None:
             return self.effect_fields(effect)
+        glow = self.selected_glow()
+        if glow is not None:
+            return self.glow_fields(glow)
         gun = self.selected_gun()
         if gun is not None:
             return self.gun_fields(gun)
@@ -1188,11 +1205,13 @@ class Editor(LogicEditor):
                                 text_override="Reset to the boost"))
         purple = {-1: "own, purple"}
         last = len(self.tiles) - 1
+        glows = self.glow_choices()
+        glows += () if g.powa_glow in glows else (g.powa_glow,)        # (a name the map no longer has: none)
         fields += [field("powa_tile", "Mo-powa sprite", "tile", int, low=-1, high=last, labels=purple),
                    field("powa_held_tile", "Mo-powa held (side)", "tile", int, low=-1, high=last, labels=purple),
                    field("powa_held_end_tile", "Mo-powa held (end on)", "tile", int, low=-1, high=last, labels=purple),
-                   field("powa_glow", "Mo-powa glow", "enum", choices=(True, False),
-                         labels={True: "Purple glow", False: "None"})]
+                   field("powa_glow", "Mo-powa glow", "enum", choices=glows,
+                         labels={g.powa_glow: f"{g.powa_glow} (missing: none)", **self.glow_labels()})]
         return fields
 
     def set_powa(self, stat, value):
@@ -1275,7 +1294,8 @@ class Editor(LogicEditor):
         if rect is None:
             return []
         showing = (self.details_text()[0], self.selected, self.gun_selected, self.ammo_selected, self.prefab_selected,
-                   self.effect_selected, self.light_selected, self.settings_selected, self.section_name())
+                   self.effect_selected, self.glow_selected, self.light_selected, self.settings_selected,
+                   self.section_name())
         if showing != self.details_for:                 # something else is shown: back to the top of it
             self.details_for, self.details_scroll = showing, 0
         return details.rows_for(rect, self.details_fields(), (self.font, self.small), self.details_scroll)
@@ -1587,7 +1607,7 @@ class Editor(LogicEditor):
         """Add a particle effect (a small puff) and select it."""
         self.begin_edit()
         self.level.effects.append(Effect(name=self.new_effect_name("Effect")))
-        self.effect_selected = len(self.level.effects) - 1
+        self.effect_selected, self.glow_selected = len(self.level.effects) - 1, None
         self.tile_target = "tile"
         self.say("Added an effect: shape it in the Details pane, then give it to a gun, an ammo type or an item")
 
@@ -1637,6 +1657,109 @@ class Editor(LogicEditor):
                 e.emits = ""
         self.level.effects.remove(f)
         self.effect_selected = None
+
+    # ---------------------------------------------------------------- glow effects
+
+    def glow_fields(self, glow):
+        """The settings of one glow effect, for the Details pane in the Effects section."""
+        def field(name, label, kind, cast=None, **options):
+            return Field(name, label, kind, (lambda n=name: getattr(glow, n)),
+                         (lambda v, n=name, c=cast: self.set_glow(n, c(v) if c else v)), **options)
+
+        fields = [field("name", "Name", "text"),
+                  field("r", "Red", "num", int, step=15.0, low=0, high=255),
+                  field("g", "Green", "num", int, step=15.0, low=0, high=255),
+                  field("b", "Blue", "num", int, step=15.0, low=0, high=255),
+                  field("strength", "Strength", "num", step=0.05, low=0.0, high=1.0),
+                  field("size", "Size", "num", step=0.02, low=GLOW_SIZE[0], high=GLOW_SIZE[1]),
+                  field("self_light", "Lights itself", "num", step=0.1, low=0.0, high=1.0),
+                  field("pulse", "Pulses", "num", step=0.25, low=GLOW_PULSE[0], high=GLOW_PULSE[1], unit="/s")]
+        if glow.pulse > 0:
+            fields.append(field("pulse_amount", "Pulse fades", "num", step=0.1, low=0.0, high=1.0))
+        return fields
+
+    def glow_choices(self):
+        """A gun's Mo-powa glow choices: the built-in purple, none, then the map's glow effects."""
+        return (DEFAULT_GLOW, "") + tuple(glow.name for glow in self.level.glows)
+
+    def glow_labels(self):
+        return {DEFAULT_GLOW: "Built-in purple", "": "None",
+                **{glow.name: glow.name for glow in self.level.glows}}
+
+    def new_glow_name(self, base="Glow", skip=None):
+        taken = {glow.name for i, glow in enumerate(self.level.glows) if i != skip} | {DEFAULT_GLOW}
+        if base not in taken:
+            return base
+        n = 2
+        while f"{base} {n}"[:MAX_NAME] in taken:
+            n += 1
+        return f"{base} {n}"[:MAX_NAME]
+
+    def add_glow(self):
+        """Add a glow effect (a purple glow, like the built-in one) and select it."""
+        self.begin_edit()
+        self.level.glows.append(Glow(name=self.new_glow_name("Glow")))
+        self.glow_selected, self.effect_selected = len(self.level.glows) - 1, None
+        self.say("Added a glow effect: set it in the Details pane, then give it to a gun as its Mo-powa glow")
+
+    def set_glow(self, name, value):
+        """Change one setting of the selected glow effect (one undo step). Renaming keeps the guns that use it
+        pointing at it."""
+        glow = self.selected_glow()
+        if glow is None or getattr(glow, name) == value:
+            return
+        if name == "name":
+            value = self.new_glow_name(str(value).strip()[:MAX_NAME], skip=self.glow_selected) \
+                if str(value).strip() else glow.name
+            if value == glow.name:
+                return
+        self.begin_edit()
+        if name == "name":
+            for g in self.level.guns:
+                if g.powa_glow == glow.name:
+                    g.powa_glow = value
+        setattr(glow, name, value)
+
+    def delete_glow(self):
+        glow = self.selected_glow()
+        if glow is None:
+            return
+        self.begin_edit()
+        for g in self.level.guns:                       # a gun that used it glows no more
+            if g.powa_glow == glow.name:
+                g.powa_glow = ""
+        self.level.glows.remove(glow)
+        self.glow_selected = None
+
+    def glow_users(self, glow):
+        """The names of the guns that glow with `glow` once punched."""
+        return [g.name for g in self.level.guns if g.powa_glow == glow.name]
+
+    def glow_summary(self, glow):
+        pulse = f"   pulses {glow.pulse:g}/s" if glow.pulse > 0 else ""
+        return f"color {glow.r}, {glow.g}, {glow.b}   strength {glow.strength:g}   size {glow.size:g}" + pulse
+
+    def glow_preview_gun(self, glow):
+        """The gun the glow preview shows: the first that uses it, else the map's first gun (None: no guns)."""
+        return next((g for g in self.level.guns if g.powa_glow == glow.name), self.level.guns[0] if self.level.guns
+                    else None)
+
+    def draw_glow_preview(self, screen, card, glow):
+        """A gun of the map glowing with `glow`, as the player holding it sees it once punched (pulsing)."""
+        pygame.draw.rect(screen, (22, 24, 30), card)
+        gun = self.glow_preview_gun(glow)
+        tile = self.tiles[max(0, min(gun.tile if gun is not None else 0, len(self.tiles) - 1))]
+        art = hud.weapon_picture(tile, 4.0)
+        if art is not None:
+            scale = min(1.0, (card.w - 60) / art.get_width(), (card.h - 80) / art.get_height())
+            art = pygame.transform.scale(art, (max(1, round(art.get_width() * scale)),
+                                               max(1, round(art.get_height() * scale))))
+            picture, halo, margin = hud.powa_art(art, gun is None or not gun.powa_picture(gun.tile), glow)
+            shown = hud.glowing(picture, halo, margin, glow.fade(pygame.time.get_ticks() / 1000.0))
+            screen.blit(shown, shown.get_rect(center=card.center))
+        pygame.draw.rect(screen, GRID, card.inflate(2, 2), 1)
+        what = f"{gun.name}, punched" if gun is not None else "a gun, punched (the map has no guns yet)"
+        self.blit_fitted(screen, self.small, what, DIM, (card.x + 8, card.bottom - 20), card.right - 8)
 
     # ---------------------------------------------------------------- lights
 
@@ -2185,6 +2308,7 @@ class Editor(LogicEditor):
         self.barricade_selected = self.door_selected = self.interact_selected = None
         self.triggers_selected = None
         self.gun_selected = self.ammo_selected = self.prefab_selected = self.effect_selected = None
+        self.glow_selected = None
         self.light_selected = self.settings_selected = None
 
     def delete_selected(self):
@@ -2209,6 +2333,9 @@ class Editor(LogicEditor):
             return
         if self.selected_effect() is not None:
             self.delete_effect()
+            return
+        if self.selected_glow() is not None:
+            self.delete_glow()
             return
         if self.selected_gun() is not None:
             self.delete_gun()
@@ -2296,6 +2423,8 @@ class Editor(LogicEditor):
             return "Delete light"
         if self.selected_effect() is not None:
             return "Delete effect"
+        if self.selected_glow() is not None:
+            return "Delete glow effect"
         if self.selected_gun() is not None:
             return "Delete gun"
         if self.selected_ammo() is not None:
@@ -3907,6 +4036,8 @@ class Editor(LogicEditor):
             self.prefab_selected = None
         if self.effect_selected is not None and not 0 <= self.effect_selected < len(self.level.effects):
             self.effect_selected = None
+        if self.glow_selected is not None and not 0 <= self.glow_selected < len(self.level.glows):
+            self.glow_selected = None
         if self.light_selected not in (None, AMBIENT_ROW) and not 0 <= self.light_selected < len(self.level.lights):
             self.light_selected = None
         if self.place_prefab and self.level.prefab_named(self.place_prefab) is None:
@@ -5413,7 +5544,7 @@ class Editor(LogicEditor):
             return self.settings_content_bottom()
         if name == "triggers":
             return self.triggers_content_bottom()
-        add = {"prefabs": self.prefab_rows, "effects": self.effect_rows, "lights": self.light_rows}[name]()[-1]
+        add = {"prefabs": self.prefab_rows, "effects": self.glow_rows, "lights": self.light_rows}[name]()[-1]
         bottom = add.bottom + 40
         card = self.section_card(name)
         if card is not None:
@@ -5684,7 +5815,11 @@ class Editor(LogicEditor):
                      ", ".join(ANIMATION_LABELS[a.kind].lower() for a in p.animations) or "no animation",
                      f"size {p.size:g}, lift {p.lift:g}")
             return card, lines, max(200, area.right - card.x - 20)
-        if name == "effects":
+        if name == "effects" and self.selected_glow() is not None:
+            thing, add = self.selected_glow(), self.glow_rows()[1]
+            users = self.glow_users(thing)
+            lines = (self.glow_summary(thing), "used by: " + (", ".join(users) if users else "no gun yet"))
+        elif name == "effects":
             thing, add = self.selected_effect(), self.effect_rows()[1]
             if thing is None:
                 return None
@@ -5716,15 +5851,33 @@ class Editor(LogicEditor):
         top = base + len(rows) * self.EFFECT_ROW_H
         return rows, pygame.Rect(area.x + 20, top, 170, 34)
 
+    def glow_rows(self):
+        """[(rect, glow index)] for the list of glow effects, below the particle effects, and its Add button."""
+        area = self.map_area()
+        add_effect = self.effect_rows()[1]
+        start = add_effect.bottom + self.SECTION_GAP + 30
+        rows = [(pygame.Rect(area.x + 20, start + i * self.EFFECT_ROW_H, min(area.w - 40, 440), self.EFFECT_ROW_H - 4),
+                 i) for i in range(len(self.level.glows))]
+        return rows, pygame.Rect(area.x + 20, start + len(rows) * self.EFFECT_ROW_H, 170, 34)
+
     def effects_click(self, pos):
         rows, add = self.effect_rows()
+        glow_rows, add_glow = self.glow_rows()
         if add.collidepoint(pos):
             self.add_effect()
             return
+        if add_glow.collidepoint(pos):
+            self.add_glow()
+            return
         for rect, i in rows:
             if rect.collidepoint(pos):
-                self.effect_selected = i
+                self.effect_selected, self.glow_selected = i, None
                 self.tile_target = "tile"
+                self.field_edit = self.menu_open = None
+                return
+        for rect, i in glow_rows:
+            if rect.collidepoint(pos):
+                self.glow_selected, self.effect_selected = i, None
                 self.field_edit = self.menu_open = None
                 return
 
@@ -5802,7 +5955,8 @@ class Editor(LogicEditor):
                          "direction", DIM, (card.x + 8, card.bottom - 20), card.right - 8)
 
     def draw_effects(self, screen):
-        """The Effects section: the map's particle effects as a list, and a live preview of the selected one."""
+        """The Effects section: the map's particle effects as a list, then its glow effects, and a live preview of
+        the selected one."""
         area = self.map_area()
         screen.set_clip(area)
         pygame.draw.rect(screen, BG, area)
@@ -5824,9 +5978,28 @@ class Editor(LogicEditor):
                              rect.right - 8)
             screen.set_clip(area)
         self._draw_add_button(screen, add, "+ Add effect")
+        glow_rows, add_glow = self.glow_rows()
+        screen.blit(self.font.render("Glow effects", True, ACCENT), (add.x, add.bottom + self.SECTION_GAP - 4))
+        for rect, i in glow_rows:
+            glow = self.level.glows[i]
+            on = i == self.glow_selected
+            pygame.draw.rect(screen, BUTTON_ON if on else (BUTTON_HOT if rect.collidepoint(self.mouse) else BUTTON),
+                             rect, border_radius=4)
+            screen.set_clip(rect.clip(area))
+            swatch = pygame.Rect(rect.x + 6, rect.y + (rect.h - TILE) // 2, TILE, TILE)
+            pygame.draw.rect(screen, (glow.r, glow.g, glow.b), swatch, border_radius=TILE // 2)
+            self.blit_fitted(screen, self.font, glow.name, TEXT, (rect.x + 48, rect.y + 5), rect.right - 8)
+            self.blit_fitted(screen, self.small, self.glow_summary(glow), TEXT if on else DIM,
+                             (rect.x + 48, rect.y + 24), rect.right - 8)
+            screen.set_clip(area)
+        self._draw_add_button(screen, add_glow, "+ Add glow")
         right = area.x + 20 + min(area.w - 40, 440) + 24
         f = self.selected_effect()
-        if f is None:
+        if self.selected_glow() is not None:
+            card, lines, width = self.section_card("effects")
+            self.draw_glow_preview(screen, card, self.selected_glow())
+            self._draw_wrapped(screen, lines, card.x, card.bottom + 12, width)
+        elif f is None:
             note = "No effects yet: add one." if not self.level.effects else "Select an effect to edit it."
             narrow = area.right - right <= 200
             screen.blit(self.small.render(note, True, DIM), (add.x if narrow else right,
@@ -6453,7 +6626,7 @@ class Editor(LogicEditor):
     def details_text(self):
         """(title, notes under the rows) of the Details pane for what is selected."""
         e, gun, ammo = self.selected_entity(), self.selected_gun(), self.selected_ammo()
-        prefab, effect = self.selected_prefab(), self.selected_effect()
+        prefab, effect, glow = self.selected_prefab(), self.selected_effect(), self.selected_glow()
         light, ambient = self.selected_light(), self.ambient_chosen()
         entry, rules_row = self.selected_buy_item(), self.settings_row()
         if rules_row == RULES_ROW:
@@ -6495,6 +6668,10 @@ class Editor(LogicEditor):
             notes = ("Lights stop at walls. Flash length is how", "long a muzzle flash takes to fade.",
                      "Click a wall tile in the atlas to make", "every wall of it glow with this light.",
                      "Give it to a gun (Muzzle light), ammo", "(Bullet light), an effect (Particle", "light) or an item (Light).")
+        elif glow is not None:
+            notes = ("A soft halo of its color round a", "picture, which it also lights. Give it",
+                     "to a gun as its Mo-powa glow: the gun", "glows with it once the mo-powa-baby",
+                     "o punch has punched it.")
         elif effect is not None:
             notes = ("Plays on every player's own screen:", "it never changes the game.",
                      "Click an atlas tile to set the particle.", "Give it to a gun (Muzzle effect), an ammo",
@@ -6548,7 +6725,7 @@ class Editor(LogicEditor):
                                           "picked here. Select a barricade and", "Save as a type to place more like it;",
                                           "Import brings types in from other", "maps. Right-click removes one.")
         title = ("Game rules" if rules_row == RULES_ROW else "Buy menu" if rules_row == BUY_ROW
-                 else "Buy menu entry" if entry is not None else "Ambient light" if ambient else "Light" if light is not None else "Effect" if effect is not None else "Gun" if gun is not None else "Ammo type" if ammo is not None
+                 else "Buy menu entry" if entry is not None else "Ambient light" if ambient else "Light" if light is not None else "Effect" if effect is not None else "Glow effect" if glow is not None else "Gun" if gun is not None else "Ammo type" if ammo is not None
                  else "Prefab" if prefab is not None else "Prefab to place" if e is None else "Item")
         return title, notes
 

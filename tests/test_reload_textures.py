@@ -65,13 +65,13 @@ def test_reload_updates_tiles_atlas_picture_and_scaled_caches(ed):
 
 
 def test_reload_updates_which_tiles_are_see_through(ed):
-    assert not ed.transparent[40]
+    solid = next(i for i, see_through in enumerate(ed.transparent) if not see_through)  # (one textures.png has)
     image = pygame.image.load(str(ed.copy_path)).convert_alpha()
-    image.fill((0, 0, 0, 0), (40 % 16 * 32, 40 // 16 * 32, 16, 32))
+    image.fill((0, 0, 0, 0), (solid % 16 * 32, solid // 16 * 32, 16, 32))
     pygame.image.save(image, str(ed.copy_path))
     ed.reload_textures()
-    assert ed.transparent[40]
-    assert ed.is_transparent_tile(41)
+    assert ed.transparent[solid]
+    assert ed.is_transparent_tile(solid)
 
 
 def test_reload_updates_the_3d_view(ed):

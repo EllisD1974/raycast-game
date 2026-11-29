@@ -18,8 +18,8 @@ import physics
 from entities import Entities, PlayerStats
 from game import held_gun_sprites
 from inventory import Inventory
-from mapfile import Entity, Gun, Level, level_text, parse_level
-from mopowa import HALO, TINT, tint_pixels
+from mapfile import MOPOWA_GLOW, Entity, Gun, Level, level_text, parse_level
+from mopowa import TINT, halo_color, tint_pixels
 from physics import Player
 from renderer import color_rows
 from session import ClientSession, HostSession, inventory_from, private_fields
@@ -87,13 +87,13 @@ def test_mo_powa_pictures_replace_the_guns_own():
 
 def test_mo_powa_settings_survive_save_and_load_and_bad_ones_are_dropped():
     level = Level.blank(6, 6)
-    level.guns = [Gun(name="G", powa_boost=80.0, powa={"damage": 50.0, "mag_size": 40}, powa_tile=7, powa_glow=False)]
+    level.guns = [Gun(name="G", powa_boost=80.0, powa={"damage": 50.0, "mag_size": 40}, powa_tile=7, powa_glow="")]
     gun = parse_level(json.loads(level_text(level))).guns[0]
     assert (gun.powa_boost, gun.powa, gun.powa_tile) == (80.0, {"damage": 50.0, "mag_size": 40}, 7)
     assert not gun.powa_glow
     gun = Gun.from_dict({"powa_boost": -5, "powa": {"damage": "x", "name": 3, "mag_size": 5000.7, "spread": True}})
     assert gun.powa_boost == 0.0 and gun.powa == {"mag_size": 1000}
-    assert Gun.from_dict({}).powa == {} and Gun.from_dict({}).powa_boost == 50.0 and Gun.from_dict({}).powa_glow
+    assert Gun.from_dict({}).powa == {} and Gun.from_dict({}).powa_boost == 50.0 and Gun.from_dict({}).powa_glow == "*"
 
 
 # ------------------------------------------------------------------ punching
@@ -157,15 +157,15 @@ def test_a_punched_held_gun_is_purple_glowing_with_a_halo_drawn_first():
     body, look = Player(5.0, 5.0, 0.0, math.pi / 2), -math.pi / 2
     plain = held_gun_sprites(body, RIFLE, look)
     assert len(plain) == 1 and len(plain[0]) == 6
-    halo, gun = held_gun_sprites(body, RIFLE.powered(), look, powered=True)
+    halo, gun = held_gun_sprites(body, RIFLE.powered(), look, powered=True, glow=MOPOWA_GLOW)
     assert gun[:6] == plain[0] and gun[8] == TINT and gun[7] > 0.0
-    assert halo[8] == HALO and halo[3] > gun[3] and halo[6] < 1.0
+    assert halo[8] == halo_color(MOPOWA_GLOW) and halo[3] > gun[3] and halo[6] < 1.0
     assert halo[1] < gun[1]                                     # further along the viewer's look (north): drawn first
 
 
 def test_a_mo_powa_held_picture_is_not_tinted_and_no_glow_means_no_halo():
     body, look = Player(5.0, 5.0, 0.0, 0.0), -math.pi / 2
-    gun = Gun(held_tile=SIDE, powa_held_tile=40, powa_held_end_tile=41, powa_glow=False).powered()
+    gun = Gun(held_tile=SIDE, powa_held_tile=40, powa_held_end_tile=41, powa_glow="").powered()
     (sprite,) = held_gun_sprites(body, gun, look, powered=True)
     assert sprite[4] in (40, 41) and sprite[8] is None and sprite[7] == 0.0
 
@@ -176,7 +176,7 @@ def test_the_first_person_picture_is_purple_with_a_glow_around_it():
     inventory = holding(Gun(tile=16, size=4.0))
     plain, margin = hud.weapon_art(tiles, inventory.current())
     assert margin == 0
-    inventory.punch()
+    inventory.punch(MOPOWA_GLOW)
     art, margin = hud.weapon_art(tiles, inventory.current())
     assert margin > 0 and art.get_width() == plain.get_width() + 2 * margin
     r, g, b, _ = art.get_at((art.get_width() // 2, art.get_height() // 2))

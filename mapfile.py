@@ -725,6 +725,63 @@ class Light:
 
 
 @dataclass
+class Glow:
+    """A glow effect: a soft halo of one color around a picture, which also lights the picture itself. The map
+    defines them (the editor's Effects section, under the particle effects); a gun's Mo-powa glow names one for when
+    the mo-powa-baby o punch has punched it (see Gun.powa_glow).
+
+    name        what it is called (how a gun refers to it)
+    r, g, b     its color
+    strength    how solid the halo is where it is thickest (0 is not there, 1 solid)
+    size        how far the halo reaches out round the picture, as a fraction of the picture's height
+    self_light  how much the glowing picture lights itself (0..1: never darker than that much of its own colors)
+    pulse       pulses a second (0: steady); each pulse fades the halo by `pulse_amount` (0..1) and back"""
+    name: str = "Glow"
+    r: int = 190
+    g: int = 90
+    b: int = 255
+    strength: float = 0.6
+    size: float = 0.08
+    self_light: float = 0.6
+    pulse: float = 0.0
+    pulse_amount: float = 0.5
+
+    def fade(self, clock):
+        """How much of its strength the halo has at game time `clock` (1 when steady; down to 1 - pulse_amount)."""
+        if self.pulse <= 0.0:
+            return 1.0
+        return 1.0 - self.pulse_amount * (0.5 - 0.5 * math.cos(math.tau * self.pulse * clock))
+
+    @classmethod
+    def from_dict(cls, data):
+        base = cls()
+
+        def number(key, low, high, cast=float):
+            try:
+                return cast(max(low, min(high, float(data.get(key, getattr(base, key))))))
+            except (TypeError, ValueError):
+                return getattr(base, key)
+        name = str(data.get("name", base.name)).strip()[:MAX_NAME] or base.name
+        return cls(name=name, r=number("r", 0, 255, int), g=number("g", 0, 255, int), b=number("b", 0, 255, int),
+                   strength=number("strength", 0.0, 1.0), size=number("size", *GLOW_SIZE),
+                   self_light=number("self_light", 0.0, 1.0), pulse=number("pulse", *GLOW_PULSE),
+                   pulse_amount=number("pulse_amount", 0.0, 1.0))
+
+
+DEFAULT_GLOW = "*"                              # a gun's powa_glow for the built-in MOPOWA_GLOW ("" for no glow)
+MOPOWA_GLOW = Glow(name="Mo-powa purple")       # the glow a punched gun has unless it names another
+GLOW_SIZE = (0.0, 1.0)                          # a glow's size: (lowest, highest)
+GLOW_PULSE = (0.0, 20.0)                        # ... and its pulses a second
+
+
+def glow_from(value):
+    """A gun's powa_glow from a file: a glow's name, DEFAULT_GLOW, or "" for none (older files said true or false)."""
+    if isinstance(value, bool):
+        return DEFAULT_GLOW if value else ""
+    return str(value)[:MAX_NAME] if isinstance(value, str) else DEFAULT_GLOW
+
+
+@dataclass
 class Effect:
     """A particle effect: what an emitter sends out. The map keeps a list of them (the editor's Effects
     section) and guns, ammo types and items refer to them by name, so one effect is designed once and
@@ -981,7 +1038,8 @@ class Gun:
     powa_tile, powa_held_tile, powa_held_end_tile
                 pictures of the punched gun instead of tile, held_tile and held_end_tile. -1: the gun's own picture,
                 turned purple
-    powa_glow   the punched gun glows purple"""
+    powa_glow   the glow the punched gun has: a Glow of the map's by name, DEFAULT_GLOW for the built-in purple
+                MOPOWA_GLOW, or "" for none (see Level.glow_for)"""
     name: str = "Pistol"
     tile: int = 16
     size: float = 5.0
@@ -1013,7 +1071,7 @@ class Gun:
     powa_tile: int = -1
     powa_held_tile: int = -1
     powa_held_end_tile: int = -1
-    powa_glow: bool = True
+    powa_glow: str = DEFAULT_GLOW
 
     @property
     def melee(self):
@@ -1072,7 +1130,7 @@ class Gun:
                    powa=powa_overrides(data.get("powa")), powa_tile=number("powa_tile", -1, 255, int),
                    powa_held_tile=number("powa_held_tile", -1, 255, int),
                    powa_held_end_tile=number("powa_held_end_tile", -1, 255, int),
-                   powa_glow=bool(data.get("powa_glow", base.powa_glow)))
+                   powa_glow=glow_from(data.get("powa_glow", base.powa_glow)))
 
 
 def powa_overrides(data):
@@ -1618,8 +1676,9 @@ class Level:
     def __init__(self, grids, start_x=1.5, start_y=1.5, start_angle=0.0, start_span=0, names=None,
                  entities=None, guns=None, ammo_types=None, prefabs=None, effects=None, lights=None, ambient=1.0,
                  spawners=None, settings=None, enemies=None, barricades=None, barricade_kinds=None, doors=None,
-                 door_kinds=None, interacts=None, counters=None, triggers=None):
+                 door_kinds=None, interacts=None, counters=None, triggers=None, glows=None):
         self.grids = grids
+        self.glows = list(glows or [])              # glow effects defined for this map (see Glow)
         self.interacts = list(interacts or [])      # places players use with E (see Interact; zombies mode)
         self.counters = list(counters or [])        # numbers kept through a game (see Counter)
         self.triggers = list(triggers or [])        # what happens when (see Trigger)
@@ -1668,7 +1727,8 @@ class Level:
                      [replace(b, stages=list(b.stages)) for b in self.barricades],
                      [k.clone() for k in self.barricade_kinds], [replace(d) for d in self.doors],
                      [k.clone() for k in self.door_kinds], [replace(i) for i in self.interacts],
-                     [replace(c) for c in self.counters], [t.clone() for t in self.triggers])
+                     [replace(c) for c in self.counters], [t.clone() for t in self.triggers],
+                     [replace(g) for g in self.glows])
 
     def door_named(self, name):
         return next((d for d in self.doors if d.name == name), None)
@@ -1836,6 +1896,14 @@ class Level:
             if light.name == name:
                 return light
         return None
+
+    def glow_named(self, name):
+        """The Glow with that name, or None (an empty or unknown name is no glow)."""
+        return next((glow for glow in self.glows if glow.name == name), None)
+
+    def glow_for(self, gun):
+        """The Glow `gun` has once punched (see Gun.powa_glow), or None for none."""
+        return MOPOWA_GLOW if gun.powa_glow == DEFAULT_GLOW else self.glow_named(gun.powa_glow)
 
     def effect_named(self, name):
         """The Effect with that name, or None (an empty or unknown name is no effect)."""
@@ -2405,6 +2473,11 @@ def parse_level(data, label="level"):
             effect = Effect.from_dict(item)
             if level.effect_named(effect.name) is None:
                 level.effects.append(effect)
+    for item in data.get("glows", []):
+        if isinstance(item, dict):
+            glow = Glow.from_dict(item)
+            if level.glow_named(glow.name) is None:
+                level.glows.append(glow)
     for item in data.get("prefabs", []):
         if isinstance(item, dict) and "x" in item:
             prefab = Entity.from_dict(item)
@@ -2500,6 +2573,8 @@ def level_text(level):
            if level.lights else "")
         + ('  "effects": [\n' + ",\n".join("    " + json.dumps(asdict(f)) for f in level.effects) + "\n  ],\n"
            if level.effects else "")
+        + ('  "glows": [\n' + ",\n".join("    " + json.dumps(asdict(g)) for g in level.glows) + "\n  ],\n"
+           if level.glows else "")
         + ('  "prefabs": [\n' + ",\n".join("    " + json.dumps(asdict(p)) for p in level.prefabs) + "\n  ],\n"
            if level.prefabs else "")
         + ('  "enemies": [\n' + ",\n".join("    " + json.dumps(asdict(e)) for e in level.enemies) + "\n  ],\n"
@@ -2648,19 +2723,21 @@ def paste_area(level, area, x, y, floor):
 
 # --------------------------------------------------------------------------- bringing things in from another map
 
-IMPORT_KINDS = {"prefabs": "Prefabs", "lights": "Lights", "effects": "Effects", "guns": "Guns",
+IMPORT_KINDS = {"prefabs": "Prefabs", "lights": "Lights", "effects": "Effects", "glows": "Glow effects",
+                "guns": "Guns",
                 "ammo_types": "Ammo types",
                 "barricade_kinds": "Barricade types",
                 "door_kinds": "Door types"}                 # what can be brought in from another map, and its label
-IMPORT_ORDER = ("lights", "effects", "ammo_types", "guns", "prefabs",
+IMPORT_ORDER = ("lights", "effects", "glows", "ammo_types", "guns", "prefabs",
                 "barricade_kinds", "door_kinds")            # each kind only names kinds before it
 REFERENCES = {                                              # the fields of each kind that name another thing
     "lights": (),
     "effects": (("light", "lights"),),
+    "glows": (),
     "ammo_types": (("trail", "effects"), ("light", "lights"), ("player_hit_effects", "effects"),
                    ("player_hit_lights", "lights"), ("world_hit_effects", "effects"), ("world_hit_lights", "lights"),
                    ("explosion_effects", "effects"), ("explosion_lights", "lights")),
-    "guns": (("ammo", "ammo_types"), ("muzzle", "effects"), ("flash", "lights")),
+    "guns": (("ammo", "ammo_types"), ("muzzle", "effects"), ("flash", "lights"), ("powa_glow", "glows")),
     "prefabs": (("light", "lights"), ("emits", "effects"), ("gun", "guns"), ("ammo", "ammo_types"),
                 ("box_guns", "guns")),
     "barricade_kinds": (),
