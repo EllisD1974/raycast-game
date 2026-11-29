@@ -36,7 +36,7 @@ from game import (MAX_STEP_DT, NO_TEAM, Events, Inputs, PlayerState, character_s
                   held_gun_sprites, move_body, shown_name, watchable_ids)
 from inventory import GunState, Inventory
 from lighting import LightSystem, follow as follow_lights, item_lights
-from mapfile import level_text, parse_level
+from mapfile import PERKS, level_text, parse_level
 from particles import ParticleSystem, emitters_in_view, follow
 from physics import Player
 
@@ -491,7 +491,7 @@ class ClientSession:
         self.me.body = body
         money = mine.get("money", 0.0)
         self.me.stats = PlayerStats(mine["score"], mine["health"], mine["max_health"],
-                                    float(money) if isinstance(money, (int, float)) else 0.0)
+                                    float(money) if isinstance(money, (int, float)) else 0.0, perks_from(mine))
         self.me.inventory = inventory_from(mine, self.level)
         now = message["time"]
         self.game_time = now if self.game_time is None else self.game_time + (now - self.game_time) * CLOCK_BLEND
@@ -679,7 +679,7 @@ def private_fields(state, ack):
     return {
         "body": body_fields(state.body),
         "score": state.stats.score, "health": state.stats.health, "max_health": state.stats.max_health,
-        "money": state.stats.money,
+        "money": state.stats.money, "perks": dict(state.stats.perks),
         "items": dict(inventory.items), "ammo": dict(inventory.ammo), "equipped": inventory.equipped,
         "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered}
                  for g in inventory.guns],
@@ -692,7 +692,7 @@ def watched_fields(state):
     inventory = state.inventory
     return {
         "score": state.stats.score, "health": state.stats.health, "max_health": state.stats.max_health,
-        "money": state.stats.money,
+        "money": state.stats.money, "perks": dict(state.stats.perks),
         "items": dict(inventory.items), "ammo": dict(inventory.ammo), "equipped": inventory.equipped,
         "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered}
                  for g in inventory.guns],
@@ -710,10 +710,18 @@ def watched_from(fields, level, names):
         if not isinstance(pid, int) or not all(isinstance(v, (int, float)) for v in numbers):
             return None
         name, team = names.get(pid, ("", NO_TEAM))
-        return pid, PlayerState(None, PlayerStats(*(float(v) for v in numbers)), inventory_from(fields, level),
+        return pid, PlayerState(None, PlayerStats(*(float(v) for v in numbers), perks_from(fields)),
+                                inventory_from(fields, level),
                                 name=name, team=team)
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
+
+
+def perks_from(fields):
+    """The perks in what a player is told about themselves or the player they watch ({} for none or junk)."""
+    perks = fields.get("perks")
+    return {name: float(v) for name, v in perks.items() if name in PERKS and isinstance(v, (int, float))
+            and not isinstance(v, bool)} if isinstance(perks, dict) else {}
 
 
 def inventory_from(fields, level):

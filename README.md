@@ -203,6 +203,17 @@ fills, its spare rounds are topped up to its (boosted) Spare rounds, and it turn
 around it, in your hands and in the other players' view. A gun can be punched once. It stays punched until
 you lose it (dying in a mode that takes your guns, a new round of bomb defusal...).
 
+### Perks: Juggernaut and Self revive
+
+A perk dispenser is a prefab (or a single item) whose effect is a perk. Give it a picture as its icon and a
+Price ($0 makes it free). Press `E` by it to pay and get the perk. A player has each perk at most once, and the
+HUD lists the ones they have under their money. Going down (zombies) or being knocked out loses every perk.
+
+| Effect | Setting | |
+|---|---|---|
+| **Juggernaut** | Max health + | how much it raises your max health (and your health with it). 150 to start, $2500 |
+| **Self revive** | Gets up after | the next time your health runs out you get back up by yourself. In zombies you go down even with nobody to revive you, no teammate can revive you meanwhile, and you are up after this many seconds with the map's revive health. In other modes you are back up at once, where you are, at half your max health. It is used up either way. 5 seconds to start, $1500 |
+
 ## Inventory and guns
 
 Some items are kept instead of used up. Give an item the **Inventory item** effect (a name and a

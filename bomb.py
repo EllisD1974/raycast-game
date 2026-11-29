@@ -294,7 +294,8 @@ class Round:
             body = game.spawns.body(game.world, state.team)
             if keep:
                 state.body = body
-                state.stats.health = state.stats.max_health = settings.max_health
+                state.stats.max_health = settings.max_health + state.stats.perks.get("juggernaut", 0.0)
+                state.stats.health = state.stats.max_health
                 state.inventory.refill()
             else:
                 game.respawn(state, body=body)
