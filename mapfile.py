@@ -85,14 +85,25 @@ ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
 PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
                  "counter", "box_guns", "box_spin", "box_wait")
-ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box")
+ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box", "punch")
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
 EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "item": "Inventory item",
-                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "box": "Mystery box"}
+                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "box": "Mystery box",
+                 "punch": "Mo-powa-baby o punch"}
 MAX_SPRITE_TILES = 8                            # most atlas tiles an item's picture may be across or down
 MAX_BOX_GUNS = 32                               # guns a mystery box may choose from
 BOX_SPIN = (0.5, 60.0)                          # a mystery box's spin time, seconds: (lowest, highest)
 BOX_WAIT = (1.0, 600.0)                         # ... and how long its gun waits to be taken
+POWA_STATS = {                                  # a gun's settings the mo-powa-baby o punch boosts: (lowest, highest,
+    "damage": (0.0, 10000.0, float, 1),         # type, 1 if a boost raises it or -1 if it lowers it)
+    "fire_rate": (0.1, 100.0, float, 1),
+    "mag_size": (1, 1000, int, 1),
+    "start_ammo": (0, 100000, int, 1),
+    "reload_time": (0.0, 60.0, float, -1),
+    "spread": (0.0, 45.0, float, -1),
+    "reach": (0.2, 10.0, float, 1),
+}
+POWA_BOOST = (0.0, 1000.0)                      # a gun's mo-powa boost, percent: (lowest, highest)
 GUN_MODES = ("single", "semi", "auto")
 GUN_MODE_LABELS = {"single": "Single shot", "semi": "Semi-auto", "auto": "Full auto"}
 SHOT_TYPES = ("single", "multi", "projectile", "melee")
@@ -961,7 +972,14 @@ class Gun:
                 atlas tiles of the gun in the hands of a player seen by someone else, at the scale of the character
                 pictures with the grip at the tile's middle (see make_held.py): seen from the side, muzzle to the
                 left, and seen along the barrel (held by someone facing the viewer or facing away). -1: not drawn
-                (an end-on tile of -1 uses the side tile)"""
+                (an end-on tile of -1 uses the side tile)
+    powa_boost  percent the mo-powa-baby o punch (an item with the "punch" effect) raises the gun's POWA_STATS by
+                (reload time and spread come down by as much: divided by 1 + boost / 100)
+    powa        {setting: value} of the POWA_STATS set by hand for the punched gun instead of from the boost
+    powa_tile, powa_held_tile, powa_held_end_tile
+                pictures of the punched gun instead of tile, held_tile and held_end_tile. -1: the gun's own picture,
+                turned purple
+    powa_glow   the punched gun glows purple"""
     name: str = "Pistol"
     tile: int = 16
     size: float = 5.0
@@ -988,6 +1006,12 @@ class Gun:
     arc: float = 60.0
     held_tile: int = -1
     held_end_tile: int = -1
+    powa_boost: float = 50.0
+    powa: dict = field(default_factory=dict)
+    powa_tile: int = -1
+    powa_held_tile: int = -1
+    powa_held_end_tile: int = -1
+    powa_glow: bool = True
 
     @property
     def melee(self):
@@ -997,6 +1021,26 @@ class Gun:
     def capacity(self):
         """Rounds the gun holds ready to fire (a melee weapon never runs out: this is just its one swing)."""
         return 1 if self.mode == "single" or self.melee else max(1, int(self.mag_size))
+
+    def powa_value(self, stat):
+        """What setting `stat` (one of POWA_STATS) is once the gun is punched: set by hand, or boosted."""
+        if stat in self.powa:
+            return self.powa[stat]
+        low, high, cast, way = POWA_STATS[stat]
+        value = getattr(self, stat) * (1.0 + self.powa_boost / 100.0) ** way
+        value = max(low, min(high, value))
+        return int(round(value)) if cast is int else round(value, 3)
+
+    def powered(self):
+        """The gun as the mo-powa-baby o punch leaves it: boosted, with its mo-powa pictures (the same name)."""
+        return replace(self, **{stat: self.powa_value(stat) for stat in POWA_STATS}, powa=dict(self.powa),
+                       tile=self.powa_tile if self.powa_tile >= 0 else self.tile,
+                       held_tile=self.powa_held_tile if self.powa_held_tile >= 0 else self.held_tile,
+                       held_end_tile=self.powa_held_end_tile if self.powa_held_end_tile >= 0 else self.held_end_tile)
+
+    def powa_picture(self, tile):
+        """Whether `tile`, a picture of this gun punched, is one of its own mo-powa pictures (not turned purple)."""
+        return tile >= 0 and tile in (self.powa_tile, self.powa_held_tile, self.powa_held_end_tile)
 
     @classmethod
     def from_dict(cls, data):
@@ -1022,7 +1066,21 @@ class Gun:
                    muzzle_offset_x=number("muzzle_offset_x", -10.0, 10.0), muzzle_offset_y=number("muzzle_offset_y", -10.0, 10.0),
                    muzzle_offset_z=number("muzzle_offset_z", -10.0, 10.0), reach=number("reach", 0.2, 10.0),
                    arc=number("arc", 0.0, 180.0), held_tile=number("held_tile", -1, 255, int),
-                   held_end_tile=number("held_end_tile", -1, 255, int))
+                   held_end_tile=number("held_end_tile", -1, 255, int), powa_boost=number("powa_boost", *POWA_BOOST),
+                   powa=powa_overrides(data.get("powa")), powa_tile=number("powa_tile", -1, 255, int),
+                   powa_held_tile=number("powa_held_tile", -1, 255, int),
+                   powa_held_end_tile=number("powa_held_end_tile", -1, 255, int),
+                   powa_glow=bool(data.get("powa_glow", base.powa_glow)))
+
+
+def powa_overrides(data):
+    """A gun's mo-powa settings set by hand, from a file: only POWA_STATS, each a number within its limits."""
+    out = {}
+    for stat, value in (data.items() if isinstance(data, dict) else ()):
+        if stat in POWA_STATS and isinstance(value, (int, float)) and not isinstance(value, bool):
+            low, high, cast, _ = POWA_STATS[stat]
+            out[stat] = cast(max(low, min(high, value)))
+    return out
 
 
 @dataclass
@@ -1092,6 +1150,9 @@ class Entity:
              already carry when there is such a gun). That gun floats above the box for box_wait seconds for the
              player who paid to take with E, then is gone; until then nobody can spin the box again. A box is
              never picked up: its mode does not matter (but a scenery one cannot be used)
+             effect "punch", the mo-powa-baby o punch: pressing the use key (E) by it pays its price and punches the
+             gun in the player's hands: it becomes that gun's Gun.powered(), boosted, with a full magazine and its
+             spare rounds topped up. A gun is punched once. Never picked up, like a box
     A "scenery" item cannot be touched or picked up: it is only there to look at (a torch, a vent)."""
     x: float
     y: float

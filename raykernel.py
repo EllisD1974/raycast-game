@@ -434,9 +434,12 @@ def _sprite_column(fb, zb, x, i, tex, tx, ytop, ybot, depth, height, tsize, text
         a = alpha / 255.0 * sp_alpha[i]
         tr, tg, tb = (np.float64(textures[t, ty, tx, 0]), np.float64(textures[t, ty, tx, 1]),
                       np.float64(textures[t, ty, tx, 2]))
-        cr = min(255.0, max(0.0, sp_color[i, 0, 0] * tr + sp_color[i, 0, 1] * tg + sp_color[i, 0, 2] * tb))
-        cg = min(255.0, max(0.0, sp_color[i, 1, 0] * tr + sp_color[i, 1, 1] * tg + sp_color[i, 1, 2] * tb))
-        cb = min(255.0, max(0.0, sp_color[i, 2, 0] * tr + sp_color[i, 2, 1] * tg + sp_color[i, 2, 2] * tb))
+        cr = min(255.0, max(0.0, sp_color[i, 0, 0] * tr + sp_color[i, 0, 1] * tg + sp_color[i, 0, 2] * tb
+                              + sp_color[i, 0, 3]))
+        cg = min(255.0, max(0.0, sp_color[i, 1, 0] * tr + sp_color[i, 1, 1] * tg + sp_color[i, 1, 2] * tb
+                              + sp_color[i, 1, 3]))
+        cb = min(255.0, max(0.0, sp_color[i, 2, 0] * tr + sp_color[i, 2, 1] * tg + sp_color[i, 2, 2] * tb
+                              + sp_color[i, 2, 3]))
         fb[x, r, 0] = np.uint8(min(255.0, cr * lit[i, 0]) * a + fb[x, r, 0] * (1.0 - a))
         fb[x, r, 1] = np.uint8(min(255.0, cg * lit[i, 1]) * a + fb[x, r, 1] * (1.0 - a))
         fb[x, r, 2] = np.uint8(min(255.0, cb * lit[i, 2]) * a + fb[x, r, 2] * (1.0 - a))
@@ -463,8 +466,9 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
     blends it (0 is see-through, 255 opaque). sp_spin is an angle in radians: the sprite turns around
     its vertical axis, so it narrows to a sliver edge-on and shows mirrored once it has turned its back.
     sp_alpha (0..1) makes the whole sprite that solid, on top of the texture's own alpha (particles fade).
-    sp_color[i] is a 3 x 3 matrix the picture's (r, g, b) is put through before lighting (the identity leaves it;
-    particles use it for hue and tint). Lighting (see raylight.py): sp_lit[i] is the light (r, g, b) falling on sprite i and `ambient` how bright
+    sp_color[i] is a 3 x 4 matrix the picture's (r, g, b, 1) is put through before lighting (the identity with a last
+    column of 0 leaves it; particles use it for hue and tint, a mo-powa gun's last column turns even black purple).
+    Lighting (see raylight.py): sp_lit[i] is the light (r, g, b) falling on sprite i and `ambient` how bright
     the map is without lights, so a sprite is its picture * (fog shade * ambient + light); sp_glow[i] (0..1) is
     how much it lights itself: a glowing sprite is never darker than that fraction of its own colors.
     sp_face[i] is NaN for a sprite that faces the camera. Otherwise the sprite is a flat picture hung on a wall,

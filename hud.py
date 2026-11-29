@@ -11,6 +11,7 @@ from koth import HillView, on_hill
 from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
                      nearest_interact)
+from mopowa import GLOW_COLOR, tint_pixels
 from mapfile import CT_TEAM, DEFUSE_KIT, KOTH_NAMES, SITE_NAMES, T_TEAM, TEAM_NAMES
 
 TEXT = (255, 255, 255)
@@ -19,6 +20,8 @@ HIGHLIGHT = (255, 240, 120)
 DIM = (170, 170, 180)
 UNIT = HEIGHT / 8                      # a gun's size of 1.0 draws its 32 pixel tile this many pixels tall
 NAME_TEAMMATE, NAME_OPPONENT = (235, 235, 240), (255, 70, 70)   # a name over a teammate's head, and anyone else's
+POWA_HALO = 0.08                       # a punched gun's glow reaches this much of its picture's height around it
+POWA_HALO_ALPHA = 150                  # ... and is this solid at its most (of 255)
 NAME_DISTANCE = 24.0                   # names further away than this are not shown
 NAME_LIFT = 0.12                       # how far above the head a name floats, in cells
 HURT_COLOR = (220, 20, 20)
@@ -93,6 +96,48 @@ def weapon_picture(tile, size):
     return pygame.transform.scale(tile.subsurface(box), (max(1, round(box.w * scale)), max(1, round(box.h * scale))))
 
 
+_powa_art = {}                         # (picture's id, tile, size, tint, glow) -> powa_art's (picture, margin)
+
+
+def powa_art(art, tint, glow):
+    """(picture, margin) of a gun's first person picture `art` once punched (mo-powa): turned purple when `tint`, and
+    with a soft purple glow around it when `glow`, which makes it `margin` pixels bigger on each side."""
+    out = art.copy()
+    if tint:
+        pixels = pygame.surfarray.pixels3d(out)
+        pixels[...] = tint_pixels(pixels)
+        del pixels
+    if not glow:
+        return out, 0
+    margin = max(2, round(art.get_height() * POWA_HALO))
+    halo = pygame.Surface((art.get_width() + 2 * margin, art.get_height() + 2 * margin), pygame.SRCALPHA)
+    shape = pygame.mask.from_surface(art).to_surface(setcolor=(*GLOW_COLOR, POWA_HALO_ALPHA),
+                                                     unsetcolor=(0, 0, 0, 0))
+    for dx in (-1, 0, 1):                                   # (spread the outline out before blurring it)
+        for dy in (-1, 0, 1):
+            halo.blit(shape, (margin + dx * margin // 2, margin + dy * margin // 2),
+                      special_flags=pygame.BLEND_RGBA_MAX)
+    halo = pygame.transform.gaussian_blur(halo, max(1, margin // 2))
+    halo.blit(out, (margin, margin))
+    return halo, margin
+
+
+def weapon_art(tiles, state):
+    """(picture, margin) of the gun in the hands at the bottom of the picture (see weapon_picture and powa_art), or
+    (None, 0)."""
+    gun = state.gun
+    tile = tiles[max(0, min(gun.tile, len(tiles) - 1))]
+    art = weapon_picture(tile, gun.size)
+    if art is None or not state.powered:
+        return art, 0
+    key = (id(tile), gun.tile, gun.size, not gun.powa_picture(gun.tile), gun.powa_glow)
+    if key not in _powa_art:
+        if len(_powa_art) > 64:
+            _powa_art.clear()
+        _powa_art[key] = powa_art(art, *key[3:])
+    return _powa_art[key]
+
+
 def ammo_text(state):
     """What the HUD says of a gun's ammunition: rounds ready / spare, or that it is reloading ("" for a melee weapon)."""
     if state.gun.melee:
@@ -101,22 +146,24 @@ def ammo_text(state):
 
 
 def draw_weapon(picture, tiles, state, kick=0.0):
-    """The equipped gun at the bottom of the picture, kicked back by `kick` (0..1) after a shot and
-    dipped while it reloads. A melee weapon swings across to the left and up instead of kicking back."""
+    """The equipped gun at the bottom of the picture (purple and glowing once punched: see powa_art), kicked back by
+    `kick` (0..1) after a shot and dipped while it reloads. A melee weapon swings across to the left and up instead
+    of kicking back."""
     if state is None:
         return
     gun = state.gun
-    art = weapon_picture(tiles[max(0, min(gun.tile, len(tiles) - 1))], gun.size)
+    art, margin = weapon_art(tiles, state)
     if art is None:
         return
     if gun.melee and kick > 0.0:
         art = pygame.transform.rotate(art, kick * 50.0)
         x = WIDTH // 2 + int(WIDTH * (0.1 - 0.25 * kick)) - art.get_width() // 2
-        picture.blit(art, (x, HEIGHT - art.get_height() + 4 - int(kick * art.get_height() * 0.2)))
+        picture.blit(art, (x, HEIGHT - art.get_height() + 4 + margin - int(kick * art.get_height() * 0.2)))
         return
-    dip = art.get_height() * (0.6 if state.reloading else 0.0)
+    height = art.get_height() - 2 * margin                  # (the gun's own, without a mo-powa glow around it)
+    dip = height * (0.6 if state.reloading else 0.0)
     x = WIDTH // 2 + int(WIDTH * 0.1) - art.get_width() // 2
-    y = HEIGHT - art.get_height() + 4 + int(kick * art.get_height() * 0.12) + int(dip)
+    y = HEIGHT - height + 4 + int(kick * height * 0.12) + int(dip) - margin
     picture.blit(art, (x, y))
 
 
@@ -333,12 +380,12 @@ def draw_rebuild(picture, font, view, me_id, me, level):
 
 def draw_offer(picture, font, items, view, me_id, me):
     """"E: buy ... for $..." beside an item for sale, "E: spin the mystery box..." or "E: take ..." beside a mystery
-    box (dim while this player cannot afford it)."""
+    box, "E: mo-powa-baby o punch ..." beside a punch (dim while this player cannot afford it)."""
     if items is None or (view is not None and me_id not in view.alive) or me_id in getattr(view, "downed", {}):
         return
     item = items.offer(me.body, me_id)
     if item is not None:
-        text, price = items.offer_line(item)
+        text, price = items.offer_line(item, me.inventory)
         shadowed(picture, font, text, (WIDTH // 2, HEIGHT // 2 + 64),
                  HIGHLIGHT if me.stats.money >= price else DIM, center=True)
 

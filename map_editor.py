@@ -144,6 +144,12 @@ spin it again until the gun is taken or gone. Its Box gun rows list the guns it 
 gun on the empty last row to add one, (none) on a row to take it out; with none listed it gives any
 gun of the map. A gun shows above the box as its Held (side) picture (its own picture without one).
 
+A mo-powa-baby o punch is an item (or a prefab) whose effect is Mo-powa-baby o punch, with a Price
+($5000 to start). In the game E by it pays and punches the gun in the player's hands, once: its
+settings go up by the gun's Mo-powa section (in the Guns section: a Boost percent, or values set by
+hand), its magazine fills and it turns purple and glows (or shows its Mo-powa pictures, if it has
+them).
+
 The Guns section (G or the Guns button) replaces the map with the list of the map's guns: add one
 with "+ Add gun", click one to edit it in the Details pane (name, picture and its size, fire mode,
 damage, fire rate, magazine, spare ammunition, reload time, spread and its ammo type). Ammunition
@@ -228,7 +234,7 @@ from constants import FOV_DEG, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIGHT, TILE, W
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, POWA_BOOST, POWA_STATS, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -270,7 +276,15 @@ PANEL_W = 512 + 2 * 8
 ATLAS_ZOOMS = (1.0, 1.5, 2.0, 3.0, 4.0)        # how far the atlas panel zooms in (the wheel over it)
 DEFAULT_SHOW_PREVIEW = True                     # the live 3D view opens with the editor (V toggles it)
 HELD_LABELS = {"held_tile": "Held picture (side)",      # a gun's tile fields other than its sprite, which atlas
-               "held_end_tile": "Held picture (end on)"}  # clicks set once their row is clicked
+               "held_end_tile": "Held picture (end on)",  # clicks set once their row is clicked
+               "powa_tile": "Mo-powa sprite", "powa_held_tile": "Mo-powa held picture (side)",
+               "powa_held_end_tile": "Mo-powa held picture (end on)"}
+USED_ITEMS = ("box", "punch")                   # item effects used with E (never picked up: they have no Mode)
+POWA_LABELS = {"damage": "Damage", "fire_rate": "Shots / second", "mag_size": "Rounds / mag",
+               "start_ammo": "Spare rounds", "reload_time": "Reload time", "spread": "Spread", "reach": "Reach"}
+POWA_STEPS = {"damage": 1.0, "fire_rate": 0.5, "mag_size": 1.0, "start_ammo": 6.0, "reload_time": 0.1, "spread": 0.5,
+              "reach": 0.1}
+POWA_UNITS = {"fire_rate": "/s", "reload_time": "s", "spread": " deg", "reach": " cells"}
 PREVIEW_MIN_W, PREVIEW_MAX_W = 240, 640         # width of the 3D view's column, at the window's right
 PREVIEW_TITLE_H = 24
 CAMERA = (80, 220, 240)                         # the 3D view's camera marker on the map
@@ -964,12 +978,12 @@ class Editor(LogicEditor):
                   info("sprite", "Sprite", f"#{e.tile + 1}"
                        + (f"  ({e.tiles_across} x {e.tiles_down} tiles)" if (e.tiles_across, e.tiles_down) != (1, 1) else "")
                        + ("" if e.shown else "  (hidden)")),
-                  *([] if e.effect == "box" else [info("mode", "Mode", MODE_LABELS[e.mode])]),
+                  *([] if e.effect in USED_ITEMS else [info("mode", "Mode", MODE_LABELS[e.mode])]),
                   info("effect", "Effect", self.effect_text(e))]
         if e.effect == "box":
             fields += [info("box_spin", "Spins for", f"{e.box_spin:g} s"),
                        info("box_wait", "Gun waits", f"{e.box_wait:g} s")]
-        if e.mode == "respawn" and e.effect != "box":
+        if e.mode == "respawn" and e.effect not in USED_ITEMS:
             fields.append(info("respawn", "Respawns after", f"{e.respawn:g} s"))
         if e.price > 0 and e.mode != "scenery":
             fields.append(info("price", "Price", f"${e.price:g}, bought with E"))
@@ -1012,7 +1026,7 @@ class Editor(LogicEditor):
         fields += [field("tile", "Icon" if is_prefab else "Sprite", "tile", low=0, high=len(self.tiles) - 1),
                    field("tiles_across", "Tiles across", "num", step=1.0, low=1.0, high=float(MAX_SPRITE_TILES)),
                    field("tiles_down", "Tiles down", "num", step=1.0, low=1.0, high=float(MAX_SPRITE_TILES)),
-                   *([] if e.effect == "box" else       # (a mystery box is never picked up)
+                   *([] if e.effect in USED_ITEMS else  # (a mystery box or a punch is never picked up)
                      [field("mode", "Mode", "enum", choices=ENTITY_MODES, labels=MODE_LABELS)]),
                    field("effect", "Effect", "enum", labels=EFFECT_LABELS,
                          choices=tuple(k for k in ENTITY_EFFECTS          # (counters: on maps that have them)
@@ -1041,7 +1055,7 @@ class Editor(LogicEditor):
             step = {"score": 5.0, "health": 5.0, "item": 1.0, "ammo": 6.0, "counter": 1.0}[e.effect]
             fields.append(field("amount", "Amount" if e.effect != "ammo" else "Rounds", "num", step=step,
                                 low=-1000.0 if e.effect == "counter" else 0.0, high=1000.0))
-        if e.mode == "respawn" and e.effect != "box":
+        if e.mode == "respawn" and e.effect not in USED_ITEMS:
             fields.append(field("respawn", "Respawn", "num", step=1.0, low=0.0, high=600.0, unit="s"))
         if e.mode != "scenery":
             fields.append(field("price", "Price ($)", "num", step=50.0, low=0.0, high=MAX_MONEY))
@@ -1139,7 +1153,51 @@ class Editor(LogicEditor):
         fields.append(field("flash", "Muzzle light", "enum", choices=self.light_choices(), labels=self.light_labels()))
         fields += [field("held_tile", "Held (side)", "tile", int, low=-1, high=len(self.tiles) - 1),
                    field("held_end_tile", "Held (end on)", "tile", int, low=-1, high=len(self.tiles) - 1)]
+        return fields + self.powa_fields(g, field)
+
+    def powa_fields(self, g, field):
+        """The gun's Mo-powa section: what the mo-powa-baby o punch makes of it. Each boosted setting shows what it
+        becomes, from the Boost until it is set by hand ("set"), and "Reset to the boost" undoes those."""
+        fields = [Field("powa_header", "Mo-powa (mo-powa-baby o punch)", "header", None, None),
+                  field("powa_boost", "Boost", "num", step=10.0, low=POWA_BOOST[0], high=POWA_BOOST[1], unit="%")]
+        stats = ["damage", "fire_rate"]
+        if g.melee:
+            stats += ["reach"]
+        else:
+            stats += (["mag_size"] if g.mode != "single" else []) + ["start_ammo", "reload_time", "spread"]
+        for stat in stats:
+            low, high, cast, _ = POWA_STATS[stat]
+            label = "Swings / second" if stat == "fire_rate" and g.melee else POWA_LABELS[stat]
+            fields.append(Field(f"powa.{stat}", f"{label} ({'set' if stat in g.powa else 'boost'})", "num",
+                                (lambda s=stat: g.powa_value(s)), (lambda v, s=stat, c=cast: self.set_powa(s, c(v))),
+                                step=POWA_STEPS[stat], low=low, high=high, unit=POWA_UNITS.get(stat, "")))
+        if g.powa:
+            fields.append(Field("powa_reset", "Reset", "button", None, None, action=self.reset_powa,
+                                text_override="Reset to the boost"))
+        purple = {-1: "own, purple"}
+        last = len(self.tiles) - 1
+        fields += [field("powa_tile", "Mo-powa sprite", "tile", int, low=-1, high=last, labels=purple),
+                   field("powa_held_tile", "Mo-powa held (side)", "tile", int, low=-1, high=last, labels=purple),
+                   field("powa_held_end_tile", "Mo-powa held (end on)", "tile", int, low=-1, high=last, labels=purple),
+                   field("powa_glow", "Mo-powa glow", "enum", choices=(True, False),
+                         labels={True: "Purple glow", False: "None"})]
         return fields
+
+    def set_powa(self, stat, value):
+        """Set one of the selected gun's mo-powa settings by hand (one undo step)."""
+        g = self.selected_gun()
+        if g is None or g.powa_value(stat) == value:
+            return
+        self.begin_edit()
+        g.powa = {**g.powa, stat: value}
+
+    def reset_powa(self):
+        """The selected gun's mo-powa settings all from its Boost again (one undo step)."""
+        g = self.selected_gun()
+        if g is None or not g.powa:
+            return
+        self.begin_edit()
+        g.powa = {}
 
     def ammo_fields(self, a):
         """The settings of one ammo type, for the Details pane in the Guns section."""
@@ -1235,6 +1293,8 @@ class Editor(LogicEditor):
                     t.counter = self.level.counters[0].name
                 if value == "box":                              # (it stays, and is paid for unless made free)
                     t.mode, t.price = "persistent", t.price or 950.0
+                if value == "punch":
+                    t.mode, t.price = "persistent", t.price or 5000.0
             if name == "item":
                 t.item = str(value).strip()[:MAX_NAME]
         if is_prefab:
