@@ -490,6 +490,12 @@ class Game:
             self.hurts[player_id] = self.hurts.get(player_id, 0.0) + damage
             state.hit = HIT_FLASH
         state.stats.health = max(0.0, state.stats.health - damage)
+        if (state.stats.health <= 0.0 and "self_revive" in state.stats.perks
+                and not isinstance(self.round, ZombieRound)):   # (zombies: they go down and get up: see killed)
+            del state.stats.perks["self_revive"]
+            state.stats.health = state.stats.max_health / 2     # the self revive perk: back up at once, where they are
+            self.notes.setdefault(player_id, []).append("Self revive used")
+            return
         if state.stats.health <= 0.0:
             settings = self.level.settings
             winner = self.players.get(attacker)

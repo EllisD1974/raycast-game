@@ -85,11 +85,13 @@ ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
 PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
                  "counter", "box_guns", "box_spin", "box_wait")
-ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box", "punch")
+ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box", "punch", "juggernaut",
+                  "self_revive")
+PERKS = ("juggernaut", "self_revive")           # the effects that give a perk (see Entity)
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
 EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "item": "Inventory item",
                  "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "box": "Mystery box",
-                 "punch": "Mo-powa-baby o punch"}
+                 "punch": "Mo-powa-baby o punch", "juggernaut": "Juggernaut", "self_revive": "Self revive"}
 MAX_SPRITE_TILES = 8                            # most atlas tiles an item's picture may be across or down
 MAX_BOX_GUNS = 32                               # guns a mystery box may choose from
 BOX_SPIN = (0.5, 60.0)                          # a mystery box's spin time, seconds: (lowest, highest)
@@ -1153,6 +1155,13 @@ class Entity:
              effect "punch", the mo-powa-baby o punch: pressing the use key (E) by it pays its price and punches the
              gun in the player's hands: it becomes that gun's Gun.powered(), boosted, with a full magazine and its
              spare rounds topped up. A gun is punched once. Never picked up, like a box
+             effects "juggernaut" and "self_revive", perks: pressing the use key (E) by it pays its price and gives the
+             player the perk (once: a player has a perk or not), until they go down or are knocked out.
+             juggernaut   their max health goes up by `amount` (and their health with it)
+             self_revive  the next time their health runs out they get back up by themselves: in zombies they go
+                          down even with nobody to revive them and are back up after `amount` seconds; in other
+                          modes they are back up at once, where they are. The perk is used up
+             Never picked up, like a box
     A "scenery" item cannot be touched or picked up: it is only there to look at (a torch, a vent)."""
     x: float
     y: float

@@ -40,6 +40,7 @@ from dataclasses import dataclass, field, replace
 from character import ENEMY_SHIRT, PICTURES, SHIRTS, character_view, sheet_names
 from constants import CROUCH_MULTIPLIER, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS
 from mapfile import ENEMY_SPAWN, MAX_MONEY, Enemy, curve_at
+from entities import lose_perks
 from logic import Logic
 from mapfile import pickup_name
 from pathing import Pathing, STRAIGHT
@@ -531,10 +532,18 @@ class ZombieRound:
 
     def killed(self, pid):
         """A player's health ran out: down, while anyone else is standing to revive them; else out until the next
-        round starts (and the game is over if nobody is left standing)."""
+        round starts (and the game is over if nobody is left standing). Going down loses every perk; one with the
+        self revive perk goes down even alone and gets back up by themselves (see bleed)."""
         if pid in self.downed:
             return                                  # (already down: hurting them more changes nothing)
-        if any(other != pid for other in self.standing()):
+        stats = self.game.players[pid].stats
+        rise = stats.perks.get("self_revive")
+        lose_perks(stats)
+        if rise is not None:
+            self.revives.pop(next((d for d, (r, _) in self.revives.items() if r == pid), None), None)
+            self.downed[pid] = rise
+            self.revives[pid] = [pid, 0.0]          # (reviving themselves: nobody else can)
+        elif any(other != pid for other in self.standing()):
             self.downed[pid] = self.game.level.settings.bleed_out
             self.revives.pop(next((d for d, (r, _) in self.revives.items() if r == pid), None), None)
         else:
@@ -639,10 +648,13 @@ class ZombieRound:
             self.game.notes.setdefault(reviver, []).append(f"Revived {state.name or 'a teammate'}")
 
     def bleed(self, dt):
-        """Downed players' time runs out: out until the next round. Grace after a revive runs out too."""
+        """Downed players' time runs out: out until the next round, or for one reviving themselves (self revive), back
+        up. Grace after a revive runs out too."""
         for pid in list(self.downed):
             self.downed[pid] -= dt
-            if self.downed[pid] <= 0:
+            if self.downed[pid] <= 0 and self.self_reviving(pid):
+                self.revive(pid)
+            elif self.downed[pid] <= 0:
                 del self.downed[pid]
                 self.revives.pop(pid, None)
                 self.game.players[pid].alive = False
@@ -701,8 +713,13 @@ class ZombieRound:
         """{player id: PlayerState} of the players not out or down."""
         return {pid: s for pid, s in self.game.players.items() if s.alive and pid not in self.downed}
 
+    def self_reviving(self, pid):
+        """Whether downed player `pid` is getting back up by themselves (the self revive perk)."""
+        return self.revives.get(pid, (None,))[0] == pid
+
     def check_over(self):
-        if self.phase != "over" and self.game.players and not self.standing():
+        if (self.phase != "over" and self.game.players and not self.standing()
+                and not any(self.self_reviving(pid) for pid in self.downed)):
             self.phase = "over"
             self.clock = self.game.level.settings.game_over_time
             rounds = max(0, self.number - 1)

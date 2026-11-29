@@ -9,7 +9,7 @@ import random
 from dataclasses import dataclass, field
 
 from constants import PLAYER_HEIGHT
-from mapfile import wall_facing
+from mapfile import EFFECT_LABELS, PERKS, wall_facing
 
 TOUCH_RADIUS = 0.45             # how close (in cells, on the map) the player must get to an item
 BUY_REACH = 1.0                 # how close they must be to buy one that is for sale (it may hang on a wall)
@@ -26,6 +26,7 @@ class PlayerStats:
     health: float = MAX_HEALTH
     max_health: float = MAX_HEALTH
     money: float = 0
+    perks: dict = field(default_factory=dict)       # perk (mapfile.PERKS) -> its amount (see give_perk)
 
 
 @dataclass
@@ -69,6 +70,33 @@ def offer_text(entity):
     amount = f"{entity.amount:g}"
     return {"score": f"{amount} score", "health": f"{amount} health", "item": f"{amount} {entity.item or 'Item'}",
             "gun": entity.gun or "a gun", "ammo": f"{amount} {entity.ammo or 'Bullet'} ammo"}.get(entity.effect, "it")
+
+
+def give_perk(stats, perk, amount):
+    """`stats` get `perk` (one of mapfile.PERKS): juggernaut raises their max health (and health) by `amount`;
+    self_revive keeps `amount`, the seconds they take to get back up (see zombies.ZombieRound.killed)."""
+    if perk in stats.perks:
+        return
+    stats.perks[perk] = amount
+    if perk == "juggernaut":
+        stats.max_health += amount
+        stats.health += amount
+
+
+def lose_perks(stats):
+    """`stats` lose every perk they have (going down): juggernaut's extra health goes with it."""
+    stats.max_health = max(1.0, stats.max_health - stats.perks.get("juggernaut", 0.0))
+    stats.health = min(stats.health, stats.max_health)
+    stats.perks.clear()
+
+
+def perk_line(entity, stats=None):
+    """(the HUD's line beside a perk dispenser, its price): what it gives, or that the player has it already (then
+    at an infinite price, so the line is dim)."""
+    name = EFFECT_LABELS[entity.effect]
+    if stats is not None and entity.effect in stats.perks:
+        return f"You have {name}", math.inf
+    return f"E: buy {name}" + (f" for ${entity.price:g}" if entity.price > 0 else ""), entity.price
 
 
 def punch_line(entity, inventory=None):
@@ -171,19 +199,22 @@ class Entities:
             return False
         if e.effect == "box":
             return not item.box_gun or (item.box_ready(self.clock) and item.box_owner == who)
-        return e.price > 0 or e.effect == "punch"
+        return e.price > 0 or e.effect == "punch" or e.effect in PERKS
 
     def offer(self, player, who=None):
         """The nearest item `player` (`who`) stands close enough to use with the use key (see usable), or None."""
         near = [item for item in self.items if self.usable(item, who) and self._touched(item, player, BUY_REACH)]
         return min(near, key=lambda i: math.hypot(player.x - i.entity.x, player.y - i.entity.y), default=None)
 
-    def offer_line(self, item, inventory=None):
+    def offer_line(self, item, inventory=None, stats=None):
         """(what pressing the use key by `item` does, what it costs) for the HUD: "E: take Shotgun", "E: buy ..."
-        (`inventory`: the player's, for what the mo-powa-baby o punch would punch)."""
+        (`inventory` and `stats`: the player's, for what the mo-powa-baby o punch would punch and the perks they
+        have)."""
         e = item.entity
         if e.effect == "punch":
             return punch_line(e, inventory)
+        if e.effect in PERKS:
+            return perk_line(e, stats)
         if e.effect == "box" and item.box_gun:
             return f"E: take {item.box_gun}", 0.0
         if e.effect == "box":
@@ -202,6 +233,8 @@ class Entities:
             return self._use_box(item, stats, inventory, who)
         if e.effect == "punch":
             return self._use_punch(item, stats, inventory, who)
+        if e.effect in PERKS:
+            return self._use_perk(item, stats, who)
         if stats.money < e.price:
             return f"Not enough money for {offer_text(e)} (${e.price:g})"
         stats.money -= e.price
@@ -252,6 +285,19 @@ class Entities:
         self.picked.append((who, e))
         return f"Mo-powa, baby! Your {state.gun.name} is punched" + (f" for ${e.price:g}" if e.price > 0 else "")
 
+    def _use_perk(self, item, stats, who):
+        """The use key by a perk dispenser: pay and get its perk, unless the player has it already."""
+        e = item.entity
+        name = EFFECT_LABELS[e.effect]
+        if e.effect in stats.perks:
+            return f"You already have {name}"
+        if stats.money < e.price:
+            return f"Not enough money for {name} (${e.price:g})"
+        stats.money -= e.price
+        give_perk(stats, e.effect, e.amount)
+        self.picked.append((who, e))
+        return f"Got {name}" + (f" for ${e.price:g}" if e.price > 0 else "")
+
     def box_states(self):
         """{item index: [gun, seconds until it stops spinning, seconds until the gun is gone, owner]} of the mystery
         boxes spinning or showing a gun, for a host to send its joiners (whose clocks are not its own)."""
@@ -289,7 +335,7 @@ class Entities:
         messages = []
         for item in self.items:
             if (not item.present or item.entity.mode == "scenery" or item.entity.price > 0
-                    or item.entity.effect in ("box", "punch")):
+                    or item.entity.effect in ("box", "punch") or item.entity.effect in PERKS):
                 continue                        # (one for sale, a box or a punch is used with the use key: see buy)
             e = item.entity
             touching = self._touched(item, player)

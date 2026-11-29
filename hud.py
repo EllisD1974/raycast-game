@@ -12,12 +12,13 @@ from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
                      nearest_interact)
 from mopowa import GLOW_COLOR, tint_pixels
-from mapfile import CT_TEAM, DEFUSE_KIT, KOTH_NAMES, SITE_NAMES, T_TEAM, TEAM_NAMES
+from mapfile import CT_TEAM, DEFUSE_KIT, EFFECT_LABELS, KOTH_NAMES, SITE_NAMES, T_TEAM, TEAM_NAMES
 
 TEXT = (255, 255, 255)
 SHADOW = (0, 0, 0)
 HIGHLIGHT = (255, 240, 120)
 DIM = (170, 170, 180)
+PERK = (120, 220, 140)
 UNIT = HEIGHT / 8                      # a gun's size of 1.0 draws its 32 pixel tile this many pixels tall
 NAME_TEAMMATE, NAME_OPPONENT = (235, 235, 240), (255, 70, 70)   # a name over a teammate's head, and anyone else's
 POWA_HALO = 0.08                       # a punched gun's glow reaches this much of its picture's height around it
@@ -170,7 +171,7 @@ def draw_weapon(picture, tiles, state, kick=0.0):
 def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0, money=False, team=None, buy_key=False,
              score=True):
     """`score` and `money` show the player's score and money (on maps where they mean something), `team` their team
-    (None: not on one), and `buy_key` a reminder that B opens the buy menu."""
+    (None: not on one), and `buy_key` a reminder that B opens the buy menu. The player's perks are listed under them."""
     shadowed(picture, font, f"Health {stats.health:g}", (8, 8))
     y = 26
     if score:
@@ -181,6 +182,9 @@ def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0
         y += 18
     if team is not None:
         shadowed(picture, font, team if isinstance(team, str) else f"Team {team}", (8, y), DIM)
+        y += 18
+    if stats.perks:
+        shadowed(picture, font, "Perks: " + ", ".join(EFFECT_LABELS.get(p, p) for p in stats.perks), (8, y), PERK)
         y += 18
     if buy_key:
         shadowed(picture, font, "B: buy menu", (8, y), DIM)
@@ -334,7 +338,9 @@ def draw_downed(picture, font, big, renderer, camera, view, me_id, me, level):
         shadowed(picture, big, f"DOWNED - {max(0, math.ceil(left))}s", (WIDTH // 2, HEIGHT // 2 + 30), DANGER,
                  center=True)
         helper = view.revives.get(me_id)
-        if helper is not None:
+        if helper is not None and helper[0] == me_id:
+            shadowed(picture, font, "Self revive: getting back up", (WIDTH // 2, HEIGHT - 70), HIGHLIGHT, center=True)
+        elif helper is not None:
             draw_bar(picture, font, "Being revived...", helper[1] / revive_time)
         else:
             shadowed(picture, font, "Wait for a teammate to revive you", (WIDTH // 2, HEIGHT - 70), DIM,
@@ -385,7 +391,7 @@ def draw_offer(picture, font, items, view, me_id, me):
         return
     item = items.offer(me.body, me_id)
     if item is not None:
-        text, price = items.offer_line(item, me.inventory)
+        text, price = items.offer_line(item, me.inventory, me.stats)
         shadowed(picture, font, text, (WIDTH // 2, HEIGHT // 2 + 64),
                  HIGHLIGHT if me.stats.money >= price else DIM, center=True)
 

@@ -144,6 +144,12 @@ spin it again until the gun is taken or gone. Its Box gun rows list the guns it 
 gun on the empty last row to add one, (none) on a row to take it out; with none listed it gives any
 gun of the map. A gun shows above the box as its Held (side) picture (its own picture without one).
 
+Perk dispensers are items (or prefabs) whose effect is a perk, with a Price: E by one pays and
+gives the player the perk, once, until they go down or are knocked out. Juggernaut raises their max
+health by its Max health + (150 to start); Self revive gets them back up the next time their health
+runs out (in zombies they go down even alone and are up after its Gets up after seconds; in other
+modes at once, at half health). Going down loses every perk.
+
 A mo-powa-baby o punch is an item (or a prefab) whose effect is Mo-powa-baby o punch, with a Price
 ($5000 to start). In the game E by it pays and punches the gun in the player's hands, once: its
 settings go up by the gun's Mo-powa section (in the Guns section: a Boost percent, or values set by
@@ -279,7 +285,8 @@ HELD_LABELS = {"held_tile": "Held picture (side)",      # a gun's tile fields ot
                "held_end_tile": "Held picture (end on)",  # clicks set once their row is clicked
                "powa_tile": "Mo-powa sprite", "powa_held_tile": "Mo-powa held picture (side)",
                "powa_held_end_tile": "Mo-powa held picture (end on)"}
-USED_ITEMS = ("box", "punch")                   # item effects used with E (never picked up: they have no Mode)
+USED_ITEMS = ("box", "punch", "juggernaut", "self_revive")    # item effects used with E (never picked up: no Mode)
+PERK_PRICES = {"juggernaut": 2500.0, "self_revive": 1500.0}     # what a new perk dispenser costs
 POWA_LABELS = {"damage": "Damage", "fire_rate": "Shots / second", "mag_size": "Rounds / mag",
                "start_ammo": "Spare rounds", "reload_time": "Reload time", "spread": "Spread", "reach": "Reach"}
 POWA_STEPS = {"damage": 1.0, "fire_rate": 0.5, "mag_size": 1.0, "start_ammo": 6.0, "reload_time": 0.1, "spread": 0.5,
@@ -1001,7 +1008,8 @@ class Editor(LogicEditor):
         detail = {"score": f"+{e.amount:g}", "health": f"+{e.amount:g}", "item": f"{e.amount:g} x {e.item or 'Item'}",
                   "gun": e.gun or "(no gun)", "ammo": f"{e.amount:g} {e.ammo or 'default'} rounds",
                   "counter": f"{e.counter or '(none)'} {e.amount:+g}",
-                  "box": ", ".join(e.box_guns) or "every gun"}.get(e.effect)
+                  "box": ", ".join(e.box_guns) or "every gun", "juggernaut": f"+{e.amount:g} max health",
+                  "self_revive": f"up after {e.amount:g} s"}.get(e.effect)
         return f"{label}: {detail}" if detail else label
 
     def edit_prefab(self, name):
@@ -1051,6 +1059,10 @@ class Editor(LogicEditor):
             fields += self.box_gun_fields(e)
             fields += [field("box_spin", "Spin time", "num", step=0.5, low=BOX_SPIN[0], high=BOX_SPIN[1], unit="s"),
                        field("box_wait", "Gun waits", "num", step=1.0, low=BOX_WAIT[0], high=BOX_WAIT[1], unit="s")]
+        if e.effect == "juggernaut":
+            fields.append(field("amount", "Max health +", "num", step=25.0, low=0.0, high=10000.0))
+        if e.effect == "self_revive":
+            fields.append(field("amount", "Gets up after", "num", step=1.0, low=0.0, high=600.0, unit="s"))
         if e.effect in ("score", "health", "item", "ammo", "counter"):
             step = {"score": 5.0, "health": 5.0, "item": 1.0, "ammo": 6.0, "counter": 1.0}[e.effect]
             fields.append(field("amount", "Amount" if e.effect != "ammo" else "Rounds", "num", step=step,
@@ -1288,13 +1300,15 @@ class Editor(LogicEditor):
             setattr(t, name, value)
             if name == "effect" and not (old in ("score", "health") and value in ("score", "health")):
                 t.amount = {"score": 10.0, "health": 25.0, "item": 1.0, "gun": 1.0, "ammo": 24.0,
-                            "counter": 1.0}.get(value, t.amount)
+                            "counter": 1.0, "juggernaut": 150.0, "self_revive": 5.0}.get(value, t.amount)
                 if value == "counter" and not t.counter and self.level.counters:
                     t.counter = self.level.counters[0].name
                 if value == "box":                              # (it stays, and is paid for unless made free)
                     t.mode, t.price = "persistent", t.price or 950.0
                 if value == "punch":
                     t.mode, t.price = "persistent", t.price or 5000.0
+                if value in PERK_PRICES:
+                    t.mode, t.price = "persistent", t.price or PERK_PRICES[value]
             if name == "item":
                 t.item = str(value).strip()[:MAX_NAME]
         if is_prefab:
