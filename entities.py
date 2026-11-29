@@ -91,7 +91,8 @@ class Entities:
     def sprites(self):
         """(x, y, z, size, tile, spin, alpha, glow) of every item that is there, for the renderer. Animations are
         applied here: a float adds a bob to the height, a rotate sets the spin angle in radians. An item hung on
-        a wall also carries the way it faces (and None for its colors), so it is drawn flat against the wall."""
+        a wall also carries the way it faces (and None for its colors), so it is drawn flat against the wall, and
+        one whose picture is several atlas tiles carries (across, down) after that."""
         out = []
         for item in self.items:
             if not item.present or not item.entity.shown:
@@ -107,7 +108,11 @@ class Entities:
                 elif a.kind == "rotate":
                     spin += t
             sprite = (e.x, e.y, z, e.size, e.tile, spin, 1.0, 1.0 if e.light else 0.0)   # (an item with a light glows)
-            out.append(sprite + (None, wall_facing(e.wall)) if e.wall else sprite)
+            if e.wall or (e.tiles_across, e.tiles_down) != (1, 1):
+                sprite += (None, wall_facing(e.wall) if e.wall else None)
+            if (e.tiles_across, e.tiles_down) != (1, 1):
+                sprite += ((e.tiles_across, e.tiles_down),)
+            out.append(sprite)
         for item in self.items:
             if item.present and item.box_gun:
                 out += self.box_sprite(item)

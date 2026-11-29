@@ -82,13 +82,14 @@ _UPPER_DEFAULTS = {"floor_tex": 3, "ceil_tex": 6, "floor_h": 0.0, "ceil_h": 0.0,
 
 
 ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
-PREFAB_FIELDS = ("tile", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
+PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
                  "counter", "box_guns", "box_spin", "box_wait")
 ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box")
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
 EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "item": "Inventory item",
                  "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "box": "Mystery box"}
+MAX_SPRITE_TILES = 8                            # most atlas tiles an item's picture may be across or down
 MAX_BOX_GUNS = 32                               # guns a mystery box may choose from
 BOX_SPIN = (0.5, 60.0)                          # a mystery box's spin time, seconds: (lowest, highest)
 BOX_WAIT = (1.0, 600.0)                         # ... and how long its gun waits to be taken
@@ -1049,6 +1050,10 @@ class Entity:
     x, y     position on the map, in cells (cell center = .5)
     span     the floor it stands on
     tile     0-based atlas tile drawn as its sprite (tiles with transparent pixels work best)
+    tiles_across, tiles_down
+             how many atlas tiles the sprite is: tile is its top left one, and it takes in the tiles to its right
+             and below (a box painted over two tiles side by side is 2 across, 1 down). It is `size` high and
+             tiles_across / tiles_down times that wide
     mode     what touching it does to the item itself:
              once        picked up and gone for good
              respawn     picked up and gone, back after `respawn` seconds
@@ -1092,6 +1097,8 @@ class Entity:
     y: float
     span: int = 0
     tile: int = 10
+    tiles_across: int = 1           # the sprite is this many atlas tiles wide (tile is the top left one)...
+    tiles_down: int = 1             # ... and this many high
     mode: str = "once"
     effect: str = "score"
     amount: float = 10.0
@@ -1131,6 +1138,8 @@ class Entity:
         return replace(base,
                        span=max(0, int(data.get("span", 0))),
                        tile=max(0, int(data.get("tile", base.tile))),
+                       tiles_across=max(1, min(MAX_SPRITE_TILES, int(data.get("tiles_across", 1)))),
+                       tiles_down=max(1, min(MAX_SPRITE_TILES, int(data.get("tiles_down", 1)))),
                        mode=data.get("mode") if data.get("mode") in ENTITY_MODES else base.mode,
                        effect=data.get("effect") if data.get("effect") in ENTITY_EFFECTS else base.effect,
                        amount=float(data.get("amount", base.amount)),

@@ -131,6 +131,11 @@ follows it: change the prefab and every copy changes. Selecting a placed copy le
 another prefab or choose (none) to detach it, which keeps its settings and makes it editable on its
 own. A plain item's pane has "Save as a new prefab" to turn it into one.
 
+An item's picture can take in more than one atlas tile: its Sprite is the top left tile, and Tiles
+across and Tiles down say how many tiles to its right and below it are part of the picture (a box
+painted over two tiles side by side is 2 across, 1 down). Size stays its height; it is as much wider
+as it has more tiles across than down.
+
 A mystery box is an item (or better, a prefab) whose effect is Mystery box: give it a box picture as
 its sprite and a Price ($0 makes it free). In the game E by it pays and spins it: the pictures of
 the guns it can give flash by above it for its Spin time, then it stops on one chosen at random,
@@ -223,7 +228,7 @@ from constants import FOV_DEG, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIGHT, TILE, W
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -956,7 +961,9 @@ class Editor(LogicEditor):
                   *self.placement_fields(e),
                   Field("from_prefab", "This item (set by its prefab)", "header", None, None),
                   info("where", "Where", f"cell {math.floor(e.x)}, {math.floor(e.y)} on {self.level.names[e.span]}"),
-                  info("sprite", "Sprite", f"#{e.tile + 1}" + ("" if e.shown else "  (hidden)")),
+                  info("sprite", "Sprite", f"#{e.tile + 1}"
+                       + (f"  ({e.tiles_across} x {e.tiles_down} tiles)" if (e.tiles_across, e.tiles_down) != (1, 1) else "")
+                       + ("" if e.shown else "  (hidden)")),
                   *([] if e.effect == "box" else [info("mode", "Mode", MODE_LABELS[e.mode])]),
                   info("effect", "Effect", self.effect_text(e))]
         if e.effect == "box":
@@ -1003,6 +1010,8 @@ class Editor(LogicEditor):
 
         fields = [field("name", "Name", "text")] if is_prefab else             self.placement_fields(e) + [Field("item_settings", "Item settings", "header", None, None)]
         fields += [field("tile", "Icon" if is_prefab else "Sprite", "tile", low=0, high=len(self.tiles) - 1),
+                   field("tiles_across", "Tiles across", "num", step=1.0, low=1.0, high=float(MAX_SPRITE_TILES)),
+                   field("tiles_down", "Tiles down", "num", step=1.0, low=1.0, high=float(MAX_SPRITE_TILES)),
                    *([] if e.effect == "box" else       # (a mystery box is never picked up)
                      [field("mode", "Mode", "enum", choices=ENTITY_MODES, labels=MODE_LABELS)]),
                    field("effect", "Effect", "enum", labels=EFFECT_LABELS,
@@ -1207,6 +1216,8 @@ class Editor(LogicEditor):
         if e is None:
             return
         is_prefab = e is self.selected_prefab()
+        if name in ("tiles_across", "tiles_down"):
+            value = max(1, min(MAX_SPRITE_TILES, int(round(value))))
         if name == "name" and is_prefab:
             value = self.new_prefab_name(str(value).strip()[:MAX_NAME], skip=self.prefab_selected) \
                 if str(value).strip() else e.name

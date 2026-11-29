@@ -176,7 +176,9 @@ plain item's pane also has "Save as a new prefab".
 ### Mystery box
 
 A mystery box is a prefab (or a single item) with the **Mystery box** effect. Give it a box picture
-as its icon and a Price ($0 makes it free); its other settings are:
+as its icon and a Price ($0 makes it free). A picture painted over several atlas tiles works: set the
+icon to its top left tile and **Tiles across** / **Tiles down** to how many tiles it covers (the stock
+box at #35 and #36 is 2 across, 1 down); any item can do this. Its other settings are:
 
 | Setting | |
 |---|---|

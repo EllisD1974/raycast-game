@@ -171,6 +171,37 @@ def test_a_nearer_sprite_is_bigger_and_a_wall_hides_a_sprite_behind_it():
     assert red(frame(World(level, 16), [(9.5, 5.5, 0.0, 0.5, 7)])).sum() == 0
 
 
+def test_a_sprite_two_tiles_across_shows_both_side_by_side_twice_as_wide():
+    world = World(Level.blank(12, 12), 16)
+    textures = np.zeros((48, 32, 32, 4), np.uint8)
+    textures[..., 3] = 255
+    textures[20, ..., :3] = (255, 0, 0)                          # the left tile red...
+    textures[21, ..., :3] = (0, 0, 255)                          # ... the right one blue
+    textures[20 + 16, ..., :3] = (0, 255, 0)                     # (the tile under the left one, in a 16 wide atlas)
+    renderer = Renderer(textures)
+    player = physics.Player(3.5, 5.5, 0.0, 0.0)
+
+    def columns(sprite, color):
+        fb = np.array(renderer.draw(world, player, [sprite]) and renderer.framebuffer)
+        hit = (fb[..., color] > 60) & (fb[..., [c for c in range(3) if c != color]] < 20).all(axis=-1)
+        return np.flatnonzero(hit.any(axis=1))
+
+    single = columns((7.5, 5.5, 0.0, 0.5, 20), 0)
+    wide_red = columns((7.5, 5.5, 0.0, 0.5, 20, 0.0, 1.0, 0.0, None, None, (2, 1)), 0)
+    wide_blue = columns((7.5, 5.5, 0.0, 0.5, 20, 0.0, 1.0, 0.0, None, None, (2, 1)), 2)
+    assert abs(len(wide_red) - len(single)) <= 2 and abs(len(wide_blue) - len(single)) <= 2
+    assert wide_red.max() < wide_blue.min()                     # red on the left, blue on the right
+    assert len(columns((7.5, 5.5, 0.0, 0.5, 20, 0.0, 1.0, 0.0, None, None, (1, 2)), 1)) > 0     # down: the tile below
+
+
+def test_an_items_tiles_across_and_down_reach_its_sprite_and_survive_save_and_load(tmp_path):
+    level = level_with(Entity(3.5, 4.5, tile=34, tiles_across=2))
+    assert Entities(level, World(level, 64)).sprites()[0][10] == (2, 1)
+    save_level(str(tmp_path / "m.json"), level)
+    assert load_level(str(tmp_path / "m.json")).entities[0].tiles_across == 2
+    assert Entity.from_dict({"x": 1, "y": 1, "tiles_across": 99, "tiles_down": 0}).tiles_across == 8
+
+
 # ------------------------------------------------------------------ the editor tool
 
 @pytest.fixture
@@ -266,7 +297,7 @@ def test_the_pane_only_shows_the_fields_that_apply(ed):
     ed.do("tool:entity")
     ed.map_click((4, 4), 1)
     keys = [r.field.key for r in ed.details_rows()]
-    assert keys == ["this_copy", "elevation", "item_settings", "tile", "mode", "effect", "amount", "price", "size", "lift",
+    assert keys == ["this_copy", "elevation", "item_settings", "tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "price", "size", "lift",
                     "shown", "emits", "light", "animations", "add_animation", "make_prefab"]
     ed.level.entities[0].effect = "none"
     ed.level.entities[0].mode = "respawn"

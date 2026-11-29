@@ -416,19 +416,24 @@ def render_scene(fb, px, py, eye_z, eye_span, dir_x, dir_y, plane_x, plane_y, ho
 
 
 @njit(cache=True, inline="always")
-def _sprite_column(fb, zb, x, i, tx, ytop, ybot, depth, height, tsize, textures, sp_tex, sp_alpha, sp_color, lit):
+def _sprite_column(fb, zb, x, i, tex, tx, ytop, ybot, depth, height, tsize, textures, sp_rows, atlas_cols, sp_alpha,
+                   sp_color, lit):
     """Draw texture column tx of sprite i in screen column x, between rows ytop and ybot, where it is nearer
-    than what is drawn there."""
+    than what is drawn there. `tex` is the tile of its top row that column is in; a sprite sp_rows[i] tiles high
+    goes on down the atlas (atlas_cols tiles a row) into the tiles under it."""
+    rows = sp_rows[i]
+    last = textures.shape[0] - 1
     for r in range(max(0, int(math.ceil(ytop))), min(height, int(math.ceil(ybot)))):
         if depth >= zb[x, r]:
             continue
-        ty = min(tsize - 1, int((r + 0.5 - ytop) / (ybot - ytop) * tsize))
-        alpha = textures[sp_tex[i], ty, tx, 3]
+        gy = min(rows * tsize - 1, int((r + 0.5 - ytop) / (ybot - ytop) * rows * tsize))
+        t, ty = min(last, tex + (gy // tsize) * atlas_cols), gy % tsize
+        alpha = textures[t, ty, tx, 3]
         if alpha == 0:
             continue
         a = alpha / 255.0 * sp_alpha[i]
-        tr, tg, tb = (np.float64(textures[sp_tex[i], ty, tx, 0]), np.float64(textures[sp_tex[i], ty, tx, 1]),
-                      np.float64(textures[sp_tex[i], ty, tx, 2]))
+        tr, tg, tb = (np.float64(textures[t, ty, tx, 0]), np.float64(textures[t, ty, tx, 1]),
+                      np.float64(textures[t, ty, tx, 2]))
         cr = min(255.0, max(0.0, sp_color[i, 0, 0] * tr + sp_color[i, 0, 1] * tg + sp_color[i, 0, 2] * tb))
         cg = min(255.0, max(0.0, sp_color[i, 1, 0] * tr + sp_color[i, 1, 1] * tg + sp_color[i, 1, 2] * tb))
         cb = min(255.0, max(0.0, sp_color[i, 2, 0] * tr + sp_color[i, 2, 1] * tg + sp_color[i, 2, 2] * tb))
@@ -449,7 +454,7 @@ def _sprite_rows(ahead, dz_top, dz_bot, cp, sp, horizon, focal):
 @njit(cache=True, parallel=True)
 def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
                  sp_x, sp_y, sp_z, sp_size, sp_tex, sp_spin, sp_face, sp_alpha, sp_lit, sp_glow, sp_color, ambient,
-                 textures, max_dist, fog_dist):
+                 textures, max_dist, fog_dist, sp_cols, sp_rows, atlas_cols):
     """Draw flat sprites that always face the camera, over a picture already drawn by
     render_scene_depth (or raytilt.render_scene_tilt). The camera looks along (dir_x, dir_y),
     tilted up by `pitch` radians, with the middle of its view at screen row `horizon` (see
@@ -464,7 +469,10 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
     how much it lights itself: a glowing sprite is never darker than that fraction of its own colors.
     sp_face[i] is NaN for a sprite that faces the camera. Otherwise the sprite is a flat picture hung on a wall,
     facing the map angle sp_face[i] (radians, 0 is +x): it is drawn in perspective where it is, narrowing as it
-    is seen from the side, and not at all from behind."""
+    is seen from the side, and not at all from behind.
+    A sprite can be a picture several tiles big: sp_cols[i] tiles across and sp_rows[i] down, sp_tex[i] being its
+    top left tile in an atlas atlas_cols tiles wide. It is then sp_size[i] high and sp_cols / sp_rows times that
+    wide."""
     width, height = fb.shape[0], fb.shape[1]
     tsize = textures.shape[1]
     cp, sp = math.cos(pitch), math.sin(pitch)
@@ -498,7 +506,7 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
             nx, ny = math.cos(sp_face[i]), math.sin(sp_face[i])
             if -dx * nx - dy * ny <= 0.0:
                 continue                                     # seen from behind (from inside the wall)
-            half_w = sp_size[i] * 0.5
+            half_w = sp_size[i] * sp_cols[i] / sp_rows[i] * 0.5
             lx, ly = sp_x[i] - half_w * ny, sp_y[i] + half_w * nx      # its left end, seen from in front
             rx, ry = sp_x[i] + half_w * ny, sp_y[i] - half_w * nx
             ahead_l = (lx - px) * dir_x + (ly - py) * dir_y
@@ -519,7 +527,7 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
         else:
             center = width * 0.5 + right / depth * focal
             turn = math.cos(sp_spin[i])
-            half = sp_size[i] * focal / depth * 0.5 * max(abs(turn), 0.03)
+            half = sp_size[i] * sp_cols[i] / sp_rows[i] * focal / depth * 0.5 * max(abs(turn), 0.03)
             ytop, ybot = _sprite_rows(ahead, dz_top, dz_bot, cp, sp, horizon, focal)
             if ybot <= ytop:
                 continue
@@ -545,12 +553,12 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
                 ahead = (qx - px) * dir_x + (qy - py) * dir_y
                 ytop, ybot = _sprite_rows(ahead, sp_z[i] + sp_size[i] - eye_z, sp_z[i] - eye_z, cp, sp, horizon, focal)
                 depth = ahead * cp + (sp_z[i] + sp_size[i] * 0.5 - eye_z) * sp
-                tx = min(tsize - 1, max(0, int(k * tsize)))
+                gx = min(sp_cols[i] * tsize - 1, max(0, int(k * sp_cols[i] * tsize)))
             else:
                 if behind[i]:
                     across = 1.0 - across                        # seen from behind
-                tx = min(tsize - 1, int(across * tsize))
+                gx = min(sp_cols[i] * tsize - 1, max(0, int(across * sp_cols[i] * tsize)))
                 ytop, ybot, depth = tops[i], bottoms[i], depths[i]
             if ybot > ytop:
-                _sprite_column(fb, zb, x, i, tx, ytop, ybot, depth, height, tsize, textures, sp_tex, sp_alpha,
-                               sp_color, lit)
+                _sprite_column(fb, zb, x, i, sp_tex[i] + gx // tsize, gx % tsize, ytop, ybot, depth, height, tsize,
+                               textures, sp_rows, atlas_cols, sp_alpha, sp_color, lit)
