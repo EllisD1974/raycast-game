@@ -14,6 +14,7 @@ import pytest
 import physics
 from constants import HEIGHT, WIDTH
 from mapfile import Level, load_level
+from raytilt import TiltScratch
 from renderer import Renderer
 from world import World
 
@@ -192,9 +193,17 @@ def test_the_pitch_limit_is_straight_up_and_down():
                                                               "maps", "*.json"))
                                         + glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                                                  "maps", "tests", "*.json"))))
-def test_every_map_renders_at_every_tilt_without_gaps(path):
+def test_every_map_renders_at_every_tilt_without_gaps(path, monkeypatch):
     """Every pixel is something: a surface (finite depth), not left over from before."""
     from atlas import atlas_array, unpack_atlas
+    ensure = TiltScratch.ensure
+
+    def leftovers(self, samples):                         # (a sample the frame never draws shows up, whatever the
+        colors, depths = ensure(self, samples)            #  memory happened to hold)
+        depths[:] = -1.0
+        return colors, depths
+
+    monkeypatch.setattr(TiltScratch, "ensure", leftovers)
     renderer = Renderer(atlas_array(unpack_atlas()))
     level = load_level(path)
     world = World(level, 256)
