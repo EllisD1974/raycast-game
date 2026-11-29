@@ -58,7 +58,7 @@ class Field:
     low: float = 0.0
     high: float = 100.0
     choices: tuple = ()                         # enum: the options, in order
-    labels: dict = dataclass_field(default_factory=dict)    # enum: display text per choice
+    labels: dict = dataclass_field(default_factory=dict)    # enum: display text per choice (tile: per tile)
     unit: str = ""                              # num: shown after the value
     action: Callable = None                     # header: called by its remove button
     text_override: str = ""                     # header / menu / button: the text shown
@@ -76,7 +76,7 @@ class Field:
         if self.kind == "enum":
             return self.labels.get(value, str(value))
         if self.kind == "tile":
-            return f"#{value + 1}" if value >= 0 else "none"
+            return self.labels.get(value) or (f"#{value + 1}" if value >= 0 else "none")
         return f"{value:g}{self.unit}"
 
     def stepped(self, direction, notches=1):

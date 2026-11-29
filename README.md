@@ -192,6 +192,17 @@ the player who paid, can take it, with `E`, and it goes straight into your hands
 box again until the gun is taken or gone. A gun shows above the box as its Held (side) picture, or
 its own picture if it has none.
 
+### Mo-powa-baby o punch
+
+A mo-powa-baby o punch is a prefab (or a single item) with the **Mo-powa-baby o punch** effect. Give it a
+machine picture as its icon and a Price (it starts at $5000; $0 makes it free).
+
+Playing: hold the gun you want punched and press `E` by it. It pays the price and the gun in your hands
+gets mo-powa: its settings go up by the gun's Mo-powa settings (see Inventory and guns below), its magazine
+fills, its spare rounds are topped up to its (boosted) Spare rounds, and it turns purple with a purple glow
+around it, in your hands and in the other players' view. A gun can be punched once. It stays punched until
+you lose it (dying in a mode that takes your guns, a new round of bomb defusal...).
+
 ## Inventory and guns
 
 Some items are kept instead of used up. Give an item the **Inventory item** effect (a name and a
@@ -217,6 +228,15 @@ the Details pane:
 | Spread | random aim error in degrees |
 | Reach, Swing arc | melee only: how far a swing reaches (cells from the eye to the target's body) and how wide it is (degrees across) |
 | Held (side), Held (end on) | the gun in your hands as the other players see it (see below); *none* shows nothing |
+
+At the bottom of a gun's pane, the **Mo-powa** section says what the mo-powa-baby o punch makes of it:
+
+| Setting | |
+|---|---|
+| Boost | percent the punch raises Damage, Shots / second, Rounds / mag, Spare rounds and Reach by (Reload time and Spread come down by as much: divided by 1 + boost / 100). 50% by default |
+| Damage (boost), Shots / second (boost)... | what each of those becomes once punched. Each follows the Boost until you change it, when it reads *(set)* and keeps your value; **Reset to the boost** puts them all back on the Boost |
+| Mo-powa sprite, Mo-powa held (side), Mo-powa held (end on) | pictures for the punched gun in place of its Sprite and Held pictures. *own, purple* (the default) shows its own picture turned purple; one you choose is shown as it is |
+| Mo-powa glow | **Purple glow** (the default) puts a soft purple glow around the punched gun and makes it light itself; **None** leaves it out |
 
 A **melee** weapon (Shot type *Melee (swing)*) fires no bullet. Each swing strikes the nearest player or enemy whose
 body is within its Reach and Swing arc in front of you (up and down it reaches the whole body), as long as no wall

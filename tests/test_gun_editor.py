@@ -114,9 +114,11 @@ def test_the_pane_lists_every_gun_setting_and_hides_the_magazine_for_single_shot
     add_gun(ed)
     assert keys(ed) == ["name", "tile", "size", "mode", "shot", "damage", "fire_rate", "mag_size", "start_ammo",
                         "reload_time", "spread", "bullet_offset_x", "bullet_offset_y", "bullet_offset_z", "ammo", "muzzle", "flash",
-                        "held_tile", "held_end_tile"]
+                        "held_tile", "held_end_tile", "powa_header", "powa_boost", "powa.damage", "powa.fire_rate",
+                        "powa.mag_size", "powa.start_ammo", "powa.reload_time", "powa.spread", "powa_tile",
+                        "powa_held_tile", "powa_held_end_tile", "powa_glow"]
     choose(ed, "mode", "single")
-    assert "mag_size" not in keys(ed) and ed.level.guns[0].mode == "single"
+    assert "mag_size" not in keys(ed) and "powa.mag_size" not in keys(ed) and ed.level.guns[0].mode == "single"
     choose(ed, "mode", "auto")
     assert "mag_size" in keys(ed) and ed.level.guns[0].mode == "auto"
 
@@ -217,7 +219,7 @@ def test_the_effect_list_offers_inventory_items_guns_and_ammo(ed):
     select_new_item(ed)
     r = row(ed, "effect")
     click(ed, details.menu_anchor(r).center)
-    assert [c for _r, c in details.menu_rects(r)] == ["none", "score", "health", "item", "gun", "ammo", "box"]
+    assert [c for _r, c in details.menu_rects(r)] == ["none", "score", "health", "item", "gun", "ammo", "box", "punch"]
 
 
 def test_an_item_that_goes_in_the_inventory_has_a_name_and_a_count(ed):

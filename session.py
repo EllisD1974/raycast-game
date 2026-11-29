@@ -33,7 +33,7 @@ from respawn import RespawnView
 from zombies import ZombieView, apply_boards, apply_doors, enemy_sprites, interact_sprites
 from constants import CROUCH_HEIGHT, PLAYER_HEIGHT
 from game import (MAX_STEP_DT, NO_TEAM, Events, Inputs, PlayerState, character_sprite, character_tile_for, clean_name, speed_of,
-                  held_sprite, move_body, shown_name, watchable_ids)
+                  held_gun_sprites, move_body, shown_name, watchable_ids)
 from inventory import GunState, Inventory
 from lighting import LightSystem, follow as follow_lights, item_lights
 from mapfile import level_text, parse_level
@@ -245,8 +245,10 @@ class HostSession(LocalSession):
         return queue[-1][0] if queue else self.acked[peer]
 
     def send_snapshots(self):
-        players = {str(pid): body_fields(state.body) + [round(state.hit, 3), held_name(state), round(state.kick, 3)]
-                   for pid, state in self.game.players.items()}     # (+ the red flash left, the gun in hand, its kick)
+        players = {str(pid): body_fields(state.body) + [round(state.hit, 3), held_name(state), round(state.kick, 3),
+                                                        held_powered(state)]
+                   for pid, state in self.game.players.items()}     # (+ the red flash left, the gun in hand, its kick,
+                                                                    # whether it is punched)
         fx = [list(e) for e in self.fx_out[-MAX_FX:]]
         flashes = [list(f) for f in self.flashes_out[-MAX_FX:]]
         common = {
@@ -326,6 +328,7 @@ class ClientSession:
         self.hits = {}                          # other player id -> (game time, red flash it had left then)
         self.held = {}                          # other player id -> the name of the gun in their hands ("" for none)
         self.kicks = {}                         # other player id -> (game time, kick of that gun it had left then)
+        self.powered = set()                    # other player ids whose gun in hand is punched (mo-powa)
         self.name = clean_name(name)            # what we want to be called (told to the host on joining)
         self.names = {}                         # player id -> (name, team), from the snapshots
         self.game_time = None                   # our estimate of the host's game time
@@ -510,6 +513,11 @@ class ClientSession:
                 kick = fields[len(BODY_FIELDS) + 2] if len(fields) > len(BODY_FIELDS) + 2 else 0.0
                 if isinstance(kick, (int, float)) and not isinstance(kick, bool) and kick > 0.0:
                     self.kicks[pid] = (now, float(kick))
+                powered = fields[len(BODY_FIELDS) + 3] if len(fields) > len(BODY_FIELDS) + 3 else False
+                if powered is True:
+                    self.powered.add(pid)
+                else:
+                    self.powered.discard(pid)
         self.bullets, self.bullet_age = message["bullets"], 0.0
         for item, present in zip(self.items.items, message["items"]):
             item.present = present == "1"
@@ -582,10 +590,10 @@ class ClientSession:
                 sprite = character_sprite(body, self.character_tile, pid, hit=hit - max(0.0, shown_at - since))
                 sprites.append(sprite[:4] + (tile,) + sprite[5:])
                 gun = next((g for g in self.level.guns if g.name == self.held.get(pid)), None)
+                powered = gun is not None and pid in self.powered
                 since, kick = self.kicks.get(pid, (shown_at, 0.0))
-                held = held_sprite(body, gun, self.me.body.angle, kick - max(0.0, shown_at - since))
-                if held is not None:
-                    sprites.append(held)
+                sprites += held_gun_sprites(body, gun.powered() if powered else gun, self.me.body.angle,
+                                            kick - max(0.0, shown_at - since), powered)
         if self.particles is not None:
             sprites += self.particles.sprites()
         return sprites
@@ -650,6 +658,12 @@ def held_name(state):
     return current.gun.name if current is not None else ""
 
 
+def held_powered(state):
+    """Whether the gun in a player's hands is punched (mo-powa), as the others are told it."""
+    current = state.inventory.current()
+    return current is not None and current.powered
+
+
 def body_fields(body):
     return [getattr(body, name) for name in BODY_FIELDS]
 
@@ -667,7 +681,8 @@ def private_fields(state, ack):
         "score": state.stats.score, "health": state.stats.health, "max_health": state.stats.max_health,
         "money": state.stats.money,
         "items": dict(inventory.items), "ammo": dict(inventory.ammo), "equipped": inventory.equipped,
-        "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left} for g in inventory.guns],
+        "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered}
+                 for g in inventory.guns],
         "ack": ack,
     }
 
@@ -679,7 +694,8 @@ def watched_fields(state):
         "score": state.stats.score, "health": state.stats.health, "max_health": state.stats.max_health,
         "money": state.stats.money,
         "items": dict(inventory.items), "ammo": dict(inventory.ammo), "equipped": inventory.equipped,
-        "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left} for g in inventory.guns],
+        "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered}
+                 for g in inventory.guns],
     }
 
 
@@ -706,8 +722,10 @@ def inventory_from(fields, level):
     known = {gun.name: gun for gun in level.guns}
     for g in fields["guns"]:
         if g["name"] in known:
-            inventory.guns.append(GunState(known[g["name"]], mag=g["mag"], reload_left=g["reload_left"],
-                                           inventory=inventory))
+            powered = g.get("powered") is True
+            gun = known[g["name"]]
+            inventory.guns.append(GunState(gun.powered() if powered else gun, mag=g["mag"], reload_left=g["reload_left"],
+                                           powered=powered, inventory=inventory))
     if inventory.equipped is not None and not 0 <= inventory.equipped < len(inventory.guns):
         inventory.equipped = None
     return inventory

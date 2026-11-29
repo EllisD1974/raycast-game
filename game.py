@@ -15,6 +15,7 @@ from entities import Entities, PlayerStats
 from explosions import blast_results
 from inventory import Inventory
 from koth import HillRound
+from mopowa import powa_sprites
 from respawn import RESPAWN_MODES, Respawns
 from zombies import ZombieRound
 from mapfile import ENEMY_SPAWN, MAX_BUY_ITEMS, MAX_MONEY
@@ -198,6 +199,15 @@ def held_sprite(body, gun, viewer_angle=None, kick=0.0):
     tile = gun.held_end_tile if end_on and gun.held_end_tile >= 0 else gun.held_tile
     spin = 0.0 if end_on else turn - math.pi / 2                # the side picture's muzzle points to its left
     return (x, y, body.z + (up - 16) * PIXEL, PLAYER_HEIGHT, tile, spin)     # (its grip, pixel 16, in the hand)
+
+
+def held_gun_sprites(body, gun, viewer_angle=None, kick=0.0, powered=False):
+    """[] or the sprites of `gun` in a player's hand (see held_sprite): one, or for a gun the mo-powa-baby o punch
+    punched (`powered`: `gun` is then its Gun.powered()) purple and glowing (see mopowa.powa_sprites)."""
+    sprite = held_sprite(body, gun, viewer_angle, kick)
+    if sprite is None:
+        return []
+    return powa_sprites(sprite, gun, viewer_angle) if powered else [sprite]
 
 
 class SpawnOrder:
@@ -624,7 +634,6 @@ class Game:
         for pid, state in self.players.items():
             if pid not in (viewer, hide) and state.alive:
                 current = state.inventory.current()
-                sprite = held_sprite(state.body, current.gun if current is not None else None, looking, state.kick)
-                if sprite is not None:
-                    sprites.append(sprite)
+                sprites += held_gun_sprites(state.body, current.gun if current is not None else None, looking,
+                                            state.kick, current is not None and current.powered)
         return sprites

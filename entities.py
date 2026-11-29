@@ -71,6 +71,18 @@ def offer_text(entity):
             "gun": entity.gun or "a gun", "ammo": f"{amount} {entity.ammo or 'Bullet'} ammo"}.get(entity.effect, "it")
 
 
+def punch_line(entity, inventory=None):
+    """(the HUD's line beside the mo-powa-baby o punch, its price): what it would punch, or why it cannot (then at an
+    infinite price, so the line is dim)."""
+    state = inventory.current() if inventory is not None else None
+    price = f" for ${entity.price:g}" if entity.price > 0 else ""
+    if state is None:
+        return "Mo-powa-baby o punch: hold a gun to punch", math.inf
+    if state.powered:
+        return f"Your {state.gun.name} already has mo-powa", math.inf
+    return f"E: mo-powa-baby o punch your {state.gun.name}{price}", entity.price
+
+
 class Entities:
     def __init__(self, level, world):
         self.clock = 0.0
@@ -159,16 +171,19 @@ class Entities:
             return False
         if e.effect == "box":
             return not item.box_gun or (item.box_ready(self.clock) and item.box_owner == who)
-        return e.price > 0
+        return e.price > 0 or e.effect == "punch"
 
     def offer(self, player, who=None):
         """The nearest item `player` (`who`) stands close enough to use with the use key (see usable), or None."""
         near = [item for item in self.items if self.usable(item, who) and self._touched(item, player, BUY_REACH)]
         return min(near, key=lambda i: math.hypot(player.x - i.entity.x, player.y - i.entity.y), default=None)
 
-    def offer_line(self, item):
-        """(what pressing the use key by `item` does, what it costs) for the HUD: "E: take Shotgun", "E: buy ..." """
+    def offer_line(self, item, inventory=None):
+        """(what pressing the use key by `item` does, what it costs) for the HUD: "E: take Shotgun", "E: buy ..."
+        (`inventory`: the player's, for what the mo-powa-baby o punch would punch)."""
         e = item.entity
+        if e.effect == "punch":
+            return punch_line(e, inventory)
         if e.effect == "box" and item.box_gun:
             return f"E: take {item.box_gun}", 0.0
         if e.effect == "box":
@@ -185,6 +200,8 @@ class Entities:
         e = item.entity
         if e.effect == "box":
             return self._use_box(item, stats, inventory, who)
+        if e.effect == "punch":
+            return self._use_punch(item, stats, inventory, who)
         if stats.money < e.price:
             return f"Not enough money for {offer_text(e)} (${e.price:g})"
         stats.money -= e.price
@@ -219,6 +236,21 @@ class Entities:
         item.box_gone_at = item.box_ready_at + e.box_wait
         self.picked.append((who, e))
         return "Spinning the mystery box" + (f" for ${e.price:g}" if e.price > 0 else "")
+
+    def _use_punch(self, item, stats, inventory, who):
+        """The use key by the mo-powa-baby o punch: pay and punch the gun in the player's hands."""
+        e = item.entity
+        state = inventory.current() if inventory is not None else None
+        if state is None:
+            return "Hold the gun to punch with mo-powa"
+        if state.powered:
+            return f"Your {state.gun.name} already has mo-powa, baby"
+        if stats.money < e.price:
+            return f"Not enough money for the mo-powa-baby o punch (${e.price:g})"
+        stats.money -= e.price
+        inventory.punch()
+        self.picked.append((who, e))
+        return f"Mo-powa, baby! Your {state.gun.name} is punched" + (f" for ${e.price:g}" if e.price > 0 else "")
 
     def box_states(self):
         """{item index: [gun, seconds until it stops spinning, seconds until the gun is gone, owner]} of the mystery
@@ -257,8 +289,8 @@ class Entities:
         messages = []
         for item in self.items:
             if (not item.present or item.entity.mode == "scenery" or item.entity.price > 0
-                    or item.entity.effect == "box"):
-                continue                                # (one for sale, or a box, is used with the use key: see buy)
+                    or item.entity.effect in ("box", "punch")):
+                continue                        # (one for sale, a box or a punch is used with the use key: see buy)
             e = item.entity
             touching = self._touched(item, player)
             if touching and who not in item.touching:
