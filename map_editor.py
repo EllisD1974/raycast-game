@@ -131,6 +131,14 @@ follows it: change the prefab and every copy changes. Selecting a placed copy le
 another prefab or choose (none) to detach it, which keeps its settings and makes it editable on its
 own. A plain item's pane has "Save as a new prefab" to turn it into one.
 
+A mystery box is an item (or better, a prefab) whose effect is Mystery box: give it a box picture as
+its sprite and a Price ($0 makes it free). In the game E by it pays and spins it: the pictures of
+the guns it can give flash by above it for its Spin time, then it stops on one chosen at random,
+which the player who paid takes with E within its Gun waits time (after that it is gone). Nobody can
+spin it again until the gun is taken or gone. Its Box gun rows list the guns it can give: pick a
+gun on the empty last row to add one, (none) on a row to take it out; with none listed it gives any
+gun of the map. A gun shows above the box as its Held (side) picture (its own picture without one).
+
 The Guns section (G or the Guns button) replaces the map with the list of the map's guns: add one
 with "+ Add gun", click one to edit it in the Details pane (name, picture and its size, fire mode,
 damage, fire rate, magazine, spare ammunition, reload time, spread and its ammo type). Ammunition
@@ -215,7 +223,7 @@ from constants import FOV_DEG, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIGHT, TILE, W
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -949,9 +957,12 @@ class Editor(LogicEditor):
                   Field("from_prefab", "This item (set by its prefab)", "header", None, None),
                   info("where", "Where", f"cell {math.floor(e.x)}, {math.floor(e.y)} on {self.level.names[e.span]}"),
                   info("sprite", "Sprite", f"#{e.tile + 1}" + ("" if e.shown else "  (hidden)")),
-                  info("mode", "Mode", MODE_LABELS[e.mode]),
+                  *([] if e.effect == "box" else [info("mode", "Mode", MODE_LABELS[e.mode])]),
                   info("effect", "Effect", self.effect_text(e))]
-        if e.mode == "respawn":
+        if e.effect == "box":
+            fields += [info("box_spin", "Spins for", f"{e.box_spin:g} s"),
+                       info("box_wait", "Gun waits", f"{e.box_wait:g} s")]
+        if e.mode == "respawn" and e.effect != "box":
             fields.append(info("respawn", "Respawns after", f"{e.respawn:g} s"))
         if e.price > 0 and e.mode != "scenery":
             fields.append(info("price", "Price", f"${e.price:g}, bought with E"))
@@ -968,7 +979,8 @@ class Editor(LogicEditor):
         label = EFFECT_LABELS[e.effect]
         detail = {"score": f"+{e.amount:g}", "health": f"+{e.amount:g}", "item": f"{e.amount:g} x {e.item or 'Item'}",
                   "gun": e.gun or "(no gun)", "ammo": f"{e.amount:g} {e.ammo or 'default'} rounds",
-                  "counter": f"{e.counter or '(none)'} {e.amount:+g}"}.get(e.effect)
+                  "counter": f"{e.counter or '(none)'} {e.amount:+g}",
+                  "box": ", ".join(e.box_guns) or "every gun"}.get(e.effect)
         return f"{label}: {detail}" if detail else label
 
     def edit_prefab(self, name):
@@ -991,7 +1003,8 @@ class Editor(LogicEditor):
 
         fields = [field("name", "Name", "text")] if is_prefab else             self.placement_fields(e) + [Field("item_settings", "Item settings", "header", None, None)]
         fields += [field("tile", "Icon" if is_prefab else "Sprite", "tile", low=0, high=len(self.tiles) - 1),
-                   field("mode", "Mode", "enum", choices=ENTITY_MODES, labels=MODE_LABELS),
+                   *([] if e.effect == "box" else       # (a mystery box is never picked up)
+                     [field("mode", "Mode", "enum", choices=ENTITY_MODES, labels=MODE_LABELS)]),
                    field("effect", "Effect", "enum", labels=EFFECT_LABELS,
                          choices=tuple(k for k in ENTITY_EFFECTS          # (counters: on maps that have them)
                                        if k != "counter" or self.level.counters or e.effect == "counter"))]
@@ -1011,11 +1024,15 @@ class Editor(LogicEditor):
                 counters += (e.counter,)
             fields.append(field("counter", "Counter", "enum", choices=counters,
                                 labels={"": "(none: add one in Triggers, Y)", **{n: n for n in counters if n}}))
+        if e.effect == "box":
+            fields += self.box_gun_fields(e)
+            fields += [field("box_spin", "Spin time", "num", step=0.5, low=BOX_SPIN[0], high=BOX_SPIN[1], unit="s"),
+                       field("box_wait", "Gun waits", "num", step=1.0, low=BOX_WAIT[0], high=BOX_WAIT[1], unit="s")]
         if e.effect in ("score", "health", "item", "ammo", "counter"):
             step = {"score": 5.0, "health": 5.0, "item": 1.0, "ammo": 6.0, "counter": 1.0}[e.effect]
             fields.append(field("amount", "Amount" if e.effect != "ammo" else "Rounds", "num", step=step,
                                 low=-1000.0 if e.effect == "counter" else 0.0, high=1000.0))
-        if e.mode == "respawn":
+        if e.mode == "respawn" and e.effect != "box":
             fields.append(field("respawn", "Respawn", "num", step=1.0, low=0.0, high=600.0, unit="s"))
         if e.mode != "scenery":
             fields.append(field("price", "Price ($)", "num", step=50.0, low=0.0, high=MAX_MONEY))
@@ -1045,6 +1062,36 @@ class Editor(LogicEditor):
             fields.append(Field("make_prefab", "Save as prefab", "button", None, None,
                                 action=self.make_prefab, text_override="Save as a new prefab"))
         return fields
+
+    def box_gun_fields(self, e):
+        """A mystery box's guns: one dropdown for each gun it can give, then one more, empty, to add another.
+        Choosing (none) on a row takes that gun out; with no guns listed it gives any gun of the map."""
+        names = self.gun_names()
+        choices = ("",) + tuple(names) + tuple(n for n in e.box_guns if n not in names)
+        rows = len(e.box_guns) + (1 if len(e.box_guns) < MAX_BOX_GUNS else 0)
+        return [Field(f"box_guns.{i}", f"Box gun {i + 1}", "enum",
+                      (lambda i=i: e.box_guns[i] if i < len(e.box_guns) else ""),
+                      (lambda v, i=i: self.set_box_gun(i, v)), choices=choices,
+                      labels={"": "(none)" if i < len(e.box_guns) else
+                              ("(add a gun: every gun now)" if not e.box_guns else "(add a gun)"),
+                              **{n: n for n in choices if n}})
+                for i in range(rows)]
+
+    def set_box_gun(self, index, value):
+        """Set entry `index` of the selected mystery box's guns (one past the end adds one; "" removes it)."""
+        e = self.editing_entity()
+        if e is None:
+            return
+        names = list(e.box_guns)
+        if not value:
+            if index >= len(names):
+                return
+            del names[index]
+        elif index < len(names):
+            names[index] = value
+        elif len(names) < MAX_BOX_GUNS:
+            names.append(value)
+        self.set_entity("box_guns", tuple(names))
 
     def gun_fields(self, g):
         """The settings of one gun, for the Details pane in the Guns section."""
@@ -1175,6 +1222,8 @@ class Editor(LogicEditor):
                             "counter": 1.0}.get(value, t.amount)
                 if value == "counter" and not t.counter and self.level.counters:
                     t.counter = self.level.counters[0].name
+                if value == "box":                              # (it stays, and is paid for unless made free)
+                    t.mode, t.price = "persistent", t.price or 950.0
             if name == "item":
                 t.item = str(value).strip()[:MAX_NAME]
         if is_prefab:
@@ -1219,6 +1268,8 @@ class Editor(LogicEditor):
             for e in self.level.entities + self.level.prefabs + self.level.settings.buy_items:
                 if e.gun == g.name:
                     e.gun = value
+            for e in self.level.entities + self.level.prefabs:
+                e.box_guns = tuple(value if n == g.name else n for n in e.box_guns)
             for entry in self.level.settings.start_items:
                 if entry.kind == "gun" and entry.name == g.name:
                     entry.name = value
@@ -1288,6 +1339,8 @@ class Editor(LogicEditor):
             settings = self.level.settings              # it is no longer handed out at the start or sold
             settings.start_items = [i for i in settings.start_items if not (i.kind == "gun" and i.name == g.name)]
             settings.buy_items = [b for b in settings.buy_items if not (b.kind == "gun" and b.gun == g.name)]
+            for e in self.level.entities + self.level.prefabs:  # (and no mystery box gives it)
+                e.box_guns = tuple(n for n in e.box_guns if n != g.name)
             self.gun_selected = None
 
     def add_animation(self, kind):

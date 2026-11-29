@@ -255,6 +255,7 @@ class HostSession(LocalSession):
                          list(b.trail_offset) if b.trail_offset else None]
                         for b in self.game.projectiles.bullets],
             "items": "".join("1" if item.present else "0" for item in self.game.items.items),
+            "boxes": self.game.items.box_states(),
             "names": {str(pid): [state.name, state.team] for pid, state in self.game.players.items()},
         }
         if self.game.round is not None:
@@ -512,6 +513,7 @@ class ClientSession:
         self.bullets, self.bullet_age = message["bullets"], 0.0
         for item, present in zip(self.items.items, message["items"]):
             item.present = present == "1"
+        self.items.set_box_states(message.get("boxes"))
         names = message.get("names")
         if isinstance(names, dict):
             self.names = {}

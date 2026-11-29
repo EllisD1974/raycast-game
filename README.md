@@ -173,6 +173,23 @@ it, so editing the prefab updates every copy in the map. Select a placed copy to
 prefab, or choose (none) to detach it, which keeps its settings so you can edit it on its own. A
 plain item's pane also has "Save as a new prefab".
 
+### Mystery box
+
+A mystery box is a prefab (or a single item) with the **Mystery box** effect. Give it a box picture
+as its icon and a Price ($0 makes it free); its other settings are:
+
+| Setting | |
+|---|---|
+| Box gun 1, 2... | the guns it can give: pick a gun on the empty last row to add one, (none) on a row to remove it. With none listed it gives any gun in the map |
+| Spin time | seconds it spins before it shows the gun it chose |
+| Gun waits | seconds that gun floats above the box waiting to be taken before it is gone |
+
+Playing: press `E` by the box to pay and spin it. The pictures of its guns flash by above it, slowing
+down, then it stops on one chosen at random (a gun you don't already carry if it has one). Only you,
+the player who paid, can take it, with `E`, and it goes straight into your hands. Nobody can spin the
+box again until the gun is taken or gone. A gun shows above the box as its Held (side) picture, or
+its own picture if it has none.
+
 ## Inventory and guns
 
 Some items are kept instead of used up. Give an item the **Inventory item** effect (a name and a

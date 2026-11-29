@@ -7,7 +7,6 @@ import pygame
 
 from bomb import can_defuse, can_plant, clock_text, site_under
 from constants import HEIGHT, WIDTH
-from entities import offer_text
 from koth import HillView, on_hill
 from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
@@ -333,14 +332,15 @@ def draw_rebuild(picture, font, view, me_id, me, level):
 
 
 def draw_offer(picture, font, items, view, me_id, me):
-    """"E: buy ... for $..." beside an item for sale (dim while this player cannot afford it)."""
+    """"E: buy ... for $..." beside an item for sale, "E: spin the mystery box..." or "E: take ..." beside a mystery
+    box (dim while this player cannot afford it)."""
     if items is None or (view is not None and me_id not in view.alive) or me_id in getattr(view, "downed", {}):
         return
-    item = items.offer(me.body)
+    item = items.offer(me.body, me_id)
     if item is not None:
-        e = item.entity
-        shadowed(picture, font, f"E: buy {offer_text(e)} for ${e.price:g}", (WIDTH // 2, HEIGHT // 2 + 64),
-                 HIGHLIGHT if me.stats.money >= e.price else DIM, center=True)
+        text, price = items.offer_line(item)
+        shadowed(picture, font, text, (WIDTH // 2, HEIGHT // 2 + 64),
+                 HIGHLIGHT if me.stats.money >= price else DIM, center=True)
 
 
 def draw_doors(picture, font, view, me_id, me, level):

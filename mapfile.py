@@ -84,11 +84,14 @@ _UPPER_DEFAULTS = {"floor_tex": 3, "ceil_tex": 6, "floor_h": 0.0, "ceil_h": 0.0,
 ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
 PREFAB_FIELDS = ("tile", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
-                 "counter")
-ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter")
+                 "counter", "box_guns", "box_spin", "box_wait")
+ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box")
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
 EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "item": "Inventory item",
-                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter"}
+                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "box": "Mystery box"}
+MAX_BOX_GUNS = 32                               # guns a mystery box may choose from
+BOX_SPIN = (0.5, 60.0)                          # a mystery box's spin time, seconds: (lowest, highest)
+BOX_WAIT = (1.0, 600.0)                         # ... and how long its gun waits to be taken
 GUN_MODES = ("single", "semi", "auto")
 GUN_MODE_LABELS = {"single": "Single shot", "semi": "Semi-auto", "auto": "Full auto"}
 SHOT_TYPES = ("single", "multi", "projectile", "melee")
@@ -1077,6 +1080,13 @@ class Entity:
              wall: see mounted_position), at `lift` above the floor
     elevation  how much higher (or, below 0, lower) this placed item is than its settings put it. It belongs to
              the place, like x and y: a prefab never sets it, so each copy of a prefab can sit at its own height
+    box_guns, box_spin, box_wait
+             effect "box", a mystery box: pressing the use key (E) by it pays its price (nothing when it is 0) and
+             it spins, showing the pictures of the guns it can give one after another for box_spin seconds, then
+             stops on one chosen at random from box_guns (every gun in the map when empty; one the player does not
+             already carry when there is such a gun). That gun floats above the box for box_wait seconds for the
+             player who paid to take with E, then is gone; until then nobody can spin the box again. A box is
+             never picked up: its mode does not matter (but a scenery one cannot be used)
     A "scenery" item cannot be touched or picked up: it is only there to look at (a torch, a vent)."""
     x: float
     y: float
@@ -1101,6 +1111,9 @@ class Entity:
     emits_offset_z: float = 0.0
     light: str = ""                 # the light it gives off
     counter: str = ""               # effect "counter" (zombies): the Counter it adds amount to (negative: takes)
+    box_guns: tuple = ()            # effect "box": the guns it can give (empty: every gun in the map)
+    box_spin: float = 4.0           # effect "box": seconds it spins before showing the gun it chose
+    box_wait: float = 10.0          # effect "box": seconds that gun waits to be taken before it is gone
     name: str = ""                  # a prefab's name (an item placed in the map has none)
     prefab: str = ""                # the prefab this item is an instance of ("" for a plain item)
     wall: str = ""                  # the side of its cell whose wall it hangs on ("" for none)
@@ -1130,6 +1143,11 @@ class Entity:
                        ammo=str(data.get("ammo", ""))[:MAX_NAME],
                        price=max(0.0, min(MAX_MONEY, float(data.get("price", 0.0)))),
                        counter=str(data.get("counter", ""))[:MAX_NAME],
+                       box_guns=tuple(str(n)[:MAX_NAME] for n in data.get("box_guns", ())
+                                      if isinstance(n, str) and n)[:MAX_BOX_GUNS]
+                       if isinstance(data.get("box_guns"), list) else (),
+                       box_spin=max(BOX_SPIN[0], min(BOX_SPIN[1], float(data.get("box_spin", base.box_spin)))),
+                       box_wait=max(BOX_WAIT[0], min(BOX_WAIT[1], float(data.get("box_wait", base.box_wait)))),
                        shown=bool(data.get("shown", base.shown)), emits=str(data.get("emits", ""))[:MAX_NAME],
                        emits_override=bool(data.get("emits_override", False)),
                        emits_offset_x=float(data.get("emits_offset_x", 0.0)),
@@ -2564,7 +2582,8 @@ REFERENCES = {                                              # the fields of each
                    ("player_hit_lights", "lights"), ("world_hit_effects", "effects"), ("world_hit_lights", "lights"),
                    ("explosion_effects", "effects"), ("explosion_lights", "lights")),
     "guns": (("ammo", "ammo_types"), ("muzzle", "effects"), ("flash", "lights")),
-    "prefabs": (("light", "lights"), ("emits", "effects"), ("gun", "guns"), ("ammo", "ammo_types")),
+    "prefabs": (("light", "lights"), ("emits", "effects"), ("gun", "guns"), ("ammo", "ammo_types"),
+                ("box_guns", "guns")),
     "barricade_kinds": (),
     "door_kinds": (),
 }
