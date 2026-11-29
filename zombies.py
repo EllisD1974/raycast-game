@@ -533,17 +533,19 @@ class ZombieRound:
     def killed(self, pid):
         """A player's health ran out: down, while anyone else is standing to revive them; else out until the next
         round starts (and the game is over if nobody is left standing). Going down loses every perk; one with the
-        self revive perk goes down even alone and gets back up by themselves (see bleed)."""
+        quick revive perk and nobody else standing goes down anyway and gets back up by themselves after the map's
+        revive time (see bleed)."""
         if pid in self.downed:
             return                                  # (already down: hurting them more changes nothing)
         stats = self.game.players[pid].stats
-        rise = stats.perks.get("self_revive")
+        alone = not any(other != pid for other in self.standing())
+        rise = alone and "quick_revive" in stats.perks
         lose_perks(stats)
-        if rise is not None:
+        if rise:
             self.revives.pop(next((d for d, (r, _) in self.revives.items() if r == pid), None), None)
-            self.downed[pid] = rise
+            self.downed[pid] = self.game.level.settings.revive_time
             self.revives[pid] = [pid, 0.0]          # (reviving themselves: nobody else can)
-        elif any(other != pid for other in self.standing()):
+        elif not alone:
             self.downed[pid] = self.game.level.settings.bleed_out
             self.revives.pop(next((d for d, (r, _) in self.revives.items() if r == pid), None), None)
         else:
@@ -557,8 +559,8 @@ class ZombieRound:
                 and abs(other.z - body.z) <= REVIVE_UP)
 
     def revive_step(self, pid, use, dt):
-        """A standing player's step toward reviving the downed player beside them while they hold the use key.
-        True while they are reviving someone."""
+        """A standing player's step toward reviving the downed player beside them while they hold the use key (faster
+        with the quick revive perk). True while they are reviving someone."""
         mine = next((d for d, (r, _) in self.revives.items() if r == pid), None)
         players = self.game.players
         body = players[pid].body
@@ -574,7 +576,7 @@ class ZombieRound:
                 return False
             mine = min(free, key=lambda d: math.hypot(players[d].body.x - body.x, players[d].body.y - body.y))
             self.revives[mine] = [pid, 0.0]
-        self.revives[mine][1] += dt
+        self.revives[mine][1] += dt * max(1.0, players[pid].stats.perks.get("quick_revive", 1.0))  # (quick revive)
         if self.revives[mine][1] >= self.game.level.settings.revive_time:
             self.revive(mine, pid)
         return True
@@ -648,7 +650,7 @@ class ZombieRound:
             self.game.notes.setdefault(reviver, []).append(f"Revived {state.name or 'a teammate'}")
 
     def bleed(self, dt):
-        """Downed players' time runs out: out until the next round, or for one reviving themselves (self revive), back
+        """Downed players' time runs out: out until the next round, or for one reviving themselves (quick revive), back
         up. Grace after a revive runs out too."""
         for pid in list(self.downed):
             self.downed[pid] -= dt
@@ -714,7 +716,7 @@ class ZombieRound:
         return {pid: s for pid, s in self.game.players.items() if s.alive and pid not in self.downed}
 
     def self_reviving(self, pid):
-        """Whether downed player `pid` is getting back up by themselves (the self revive perk)."""
+        """Whether downed player `pid` is getting back up by themselves (the quick revive perk)."""
         return self.revives.get(pid, (None,))[0] == pid
 
     def check_over(self):
