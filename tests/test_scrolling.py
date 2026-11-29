@@ -111,11 +111,14 @@ def test_the_details_pane_widens_for_long_labels_and_values(ed):
 
 
 def test_a_narrow_pane_puts_a_long_label_on_its_own_line(ed):
+    rect = pygame.Rect(0, 0, details.PANE_WIDTH, 600)
+    long_value = "a value too long to sit beside its own label " * 4            # as much of it as fits on its own line,
+    while ed.small.size(long_value)[0] > rect.w - 26:                           # in whichever font the machine has
+        long_value = long_value[:-1]
     fields = [details.Field("a", "Short", "num", lambda: 1, lambda v: None),
               details.Field("b", "A label too long to share a row", "num", lambda: 1, lambda v: None),
-              details.Field("c", "Info", "info", lambda: "a value too long to sit beside its own label", None),
+              details.Field("c", "Info", "info", lambda: long_value, None),
               details.Field("d", "x" * 60, "num", lambda: 1, lambda v: None)]
-    rect = pygame.Rect(0, 0, details.PANE_WIDTH, 600)
     rows = details.rows_for(rect, fields, (ed.font, ed.small))
     assert [r.wrapped for r in rows] == [False, True, True, True]
     assert rows[1].rect.h == details.ROW_H + details.LABEL_LINE_H and rows[1].minus.y > rows[1].rect.y + 18
