@@ -1430,6 +1430,9 @@ class MapSettings:
                    teammate's name shows white); coop: everyone on one team
     friendly_fire  whether bullets and blasts hurt teammates (a player's own blast always hurts them)
     max_health     the health every player starts and comes back with
+    regen_rate     health a player gets back each second by themselves (0: none), up to their max health; not while
+                   downed (zombies) or out
+    regen_delay    seconds after being hurt before regen_rate starts giving health back
     start_money    money a player has when they first join (money, like score, is kept when knocked out)
     kill_score, kill_money   what knocking out an opponent earns
     start_items    what every player starts and comes back with (StartItem: guns, inventory items, ammo), in order;
@@ -1500,6 +1503,8 @@ class MapSettings:
     mode: str = "ffa"
     friendly_fire: bool = False
     max_health: float = 100.0
+    regen_rate: float = 0.0
+    regen_delay: float = 5.0
     start_money: float = 0.0
     kill_score: float = 0.0
     kill_money: float = 0.0
@@ -1596,7 +1601,8 @@ class MapSettings:
             start = [{"kind": "gun", "name": gun}] if gun else []
         return cls(mode=data.get("mode") if data.get("mode") in GAME_MODES else base.mode,
                    friendly_fire=bool(data.get("friendly_fire", base.friendly_fire)),
-                   max_health=number("max_health", 1.0, 10000.0), start_money=number("start_money", 0.0, MAX_MONEY),
+                   max_health=number("max_health", 1.0, 10000.0), regen_rate=number("regen_rate", 0.0, 10000.0),
+                   regen_delay=number("regen_delay", 0.0, 60.0), start_money=number("start_money", 0.0, MAX_MONEY),
                    kill_score=number("kill_score", 0.0, MAX_MONEY), kill_money=number("kill_money", 0.0, MAX_MONEY),
                    start_items=[StartItem.from_dict(i) for i in start if isinstance(i, dict)][:MAX_START_ITEMS],
                    buy_menu=bool(data.get("buy_menu", base.buy_menu)),

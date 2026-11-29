@@ -56,7 +56,7 @@ def buy(game, pid, *indices):
 # ------------------------------------------------------------------ the file
 
 def test_settings_are_saved_with_the_map_and_read_back(tmp_path):
-    level = shop_level(mode="teams", friendly_fire=True, max_health=150, start_money=800, kill_score=1,
+    level = shop_level(mode="teams", friendly_fire=True, max_health=150, regen_rate=4, regen_delay=2, start_money=800, kill_score=1,
                        kill_money=300, start_items=[StartItem("gun", "Pistol"), StartItem("item", "Key", 2),
                                                     StartItem("ammo", "", 40)])
     path = tmp_path / "m.json"
@@ -82,10 +82,11 @@ def test_a_map_with_default_settings_saves_none_and_old_maps_load():
 def test_unusable_settings_fall_back_to_the_defaults():
     data = json.loads(level_text(Level.blank(5, 5)))
     data["settings"] = {"mode": "battle royale", "max_health": "lots", "buy_cost": "gold", "start_money": -5,
+                        "regen_rate": -3, "regen_delay": "soon",
                         "buy_items": [{"kind": "spaceship", "price": -1}, "nonsense"]}
     settings = parse_level(data).settings
     assert settings.mode == "ffa" and settings.max_health == 100.0 and settings.buy_cost == "money"
-    assert settings.start_money == 0.0
+    assert settings.start_money == 0.0 and settings.regen_rate == 0.0 and settings.regen_delay == 5.0
     assert settings.buy_items == [BuyItem(kind="gun", price=0.0)]
 
 
@@ -257,6 +258,35 @@ def test_players_start_and_come_back_with_the_maps_health_and_gun():
     assert [g.gun.name for g in me.inventory.guns] == ["Pistol"]
 
 
+def test_health_comes_back_by_itself_once_the_regen_delay_has_passed_since_the_last_hurt():
+    game = game_for(shop_level(regen_rate=10, regen_delay=2))
+    me = game.players[0]
+    game.hurt(0, 50)
+    for _ in range(60):                                             # 1 s: still waiting
+        game.tick({}, 1 / 60)
+    assert me.stats.health == 50
+    game.hurt(0, 10)                                                # a new hurt starts the wait again
+    for _ in range(150):                                            # 2.5 s: 0.5 s of regen
+        game.tick({}, 1 / 60)
+    assert me.stats.health == pytest.approx(45, abs=0.5)
+    for _ in range(600):
+        game.tick({}, 1 / 60)
+    assert me.stats.health == me.stats.max_health                   # never past max health
+
+
+def test_no_regen_by_default_or_while_out():
+    game = game_for(shop_level())
+    game.hurt(0, 50)
+    for _ in range(600):
+        game.tick({}, 1 / 60)
+    assert game.players[0].stats.health == 50
+    game = game_for(shop_level(regen_rate=10, regen_delay=0))
+    me = game.players[0]
+    me.stats.health, me.alive = 0.0, False
+    game.tick({}, 1)
+    assert me.stats.health == 0.0
+
+
 def test_two_teams_split_the_players_and_coop_puts_everyone_on_one():
     game = game_for(shop_level(mode="teams"), players=(0, 1, 2, 3))
     assert [game.players[p].team for p in range(4)] == [1, 2, 1, 2]
@@ -390,6 +420,11 @@ def test_j_opens_the_section_on_the_game_rules(ed):
     assert [r.field.key for r in ed.details_rows()][:1] == ["mode"]
     choose(ed, "mode", "teams")
     assert ed.level.settings.mode == "teams"
+    keys = [r.field.key for r in ed.details_rows()]
+    assert "regen_rate" in keys and "regen_delay" not in keys       # (the delay only shows once there is regen)
+    click(ed, row(ed, "regen_rate").plus.center)
+    assert ed.level.settings.regen_rate == 1 and "regen_delay" in [r.field.key for r in ed.details_rows()]
+    assert "+1/s after 5s" in ed.rules_summary()
     assert "friendly_fire" in [r.field.key for r in ed.details_rows()]
     choose(ed, "add_start", "gun:Rifle")
     assert ed.level.settings.start_items == [StartItem("gun", "Rifle")]
