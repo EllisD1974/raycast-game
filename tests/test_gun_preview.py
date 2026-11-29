@@ -291,7 +291,7 @@ def test_the_preview_with_effects_draws_in_the_editor_even_when_the_gun_has_an_a
 def test_the_controls_wrap_onto_a_second_row_on_a_narrow_card(ed):
     add_gun(ed)
     card = ed.guns_card_rect()
-    wide, _ = ed.gun_controls(card)
+    wide, _ = ed.gun_controls(pygame.Rect(card.x, card.y, 1000, 112))      # (wide enough in any font)
     narrow, below = ed.gun_controls(pygame.Rect(card.x, card.y, 200, 112))
     assert len({rect.centery for rect, _label in narrow.values()}) >= 2 and below > max(r.bottom for r, _l in narrow.values())
     assert len({rect.centery for rect, _label in wide.values()}) == 1
