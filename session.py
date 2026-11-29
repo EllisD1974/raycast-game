@@ -593,7 +593,8 @@ class ClientSession:
                 powered = gun is not None and pid in self.powered
                 since, kick = self.kicks.get(pid, (shown_at, 0.0))
                 sprites += held_gun_sprites(body, gun.powered() if powered else gun, self.me.body.angle,
-                                            kick - max(0.0, shown_at - since), powered)
+                                            kick - max(0.0, shown_at - since), powered,
+                                            self.level.glow_for(gun) if powered else None, shown_at)
         if self.particles is not None:
             sprites += self.particles.sprites()
         return sprites
@@ -733,7 +734,8 @@ def inventory_from(fields, level):
             powered = g.get("powered") is True
             gun = known[g["name"]]
             inventory.guns.append(GunState(gun.powered() if powered else gun, mag=g["mag"], reload_left=g["reload_left"],
-                                           powered=powered, inventory=inventory))
+                                           powered=powered, glow=level.glow_for(gun) if powered else None,
+                                           inventory=inventory))
     if inventory.equipped is not None and not 0 <= inventory.equipped < len(inventory.guns):
         inventory.equipped = None
     return inventory

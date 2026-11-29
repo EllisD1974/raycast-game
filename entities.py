@@ -118,6 +118,7 @@ class Entities:
         self.picked = []                                    # (who, Entity) picked up or bought, until taken
         self.guns = {g.name: g for g in level.guns}          # what a "gun" or "ammo" pickup refers to
         self.random = random.Random()                        # what a mystery box chooses
+        self.glow_for = level.glow_for                       # the glow a gun has once punched
         for e in level.entities:
             cx, cy = math.floor(e.x), math.floor(e.y)
             if e.span >= world.floors or not (0 <= cx < world.width and 0 <= cy < world.height):
@@ -281,7 +282,7 @@ class Entities:
         if stats.money < e.price:
             return f"Not enough money for the mo-powa-baby o punch (${e.price:g})"
         stats.money -= e.price
-        inventory.punch()
+        inventory.punch(self.glow_for(state.gun))
         self.picked.append((who, e))
         return f"Mo-powa, baby! Your {state.gun.name} is punched" + (f" for ${e.price:g}" if e.price > 0 else "")
 

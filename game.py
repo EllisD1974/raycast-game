@@ -201,13 +201,14 @@ def held_sprite(body, gun, viewer_angle=None, kick=0.0):
     return (x, y, body.z + (up - 16) * PIXEL, PLAYER_HEIGHT, tile, spin)     # (its grip, pixel 16, in the hand)
 
 
-def held_gun_sprites(body, gun, viewer_angle=None, kick=0.0, powered=False):
+def held_gun_sprites(body, gun, viewer_angle=None, kick=0.0, powered=False, glow=None, clock=0.0):
     """[] or the sprites of `gun` in a player's hand (see held_sprite): one, or for a gun the mo-powa-baby o punch
-    punched (`powered`: `gun` is then its Gun.powered()) purple and glowing (see mopowa.powa_sprites)."""
+    punched (`powered`: `gun` is then its Gun.powered()) purple and glowing with `glow` at game time `clock` (see
+    mopowa.powa_sprites)."""
     sprite = held_sprite(body, gun, viewer_angle, kick)
     if sprite is None:
         return []
-    return powa_sprites(sprite, gun, viewer_angle) if powered else [sprite]
+    return powa_sprites(sprite, gun, viewer_angle, glow, clock) if powered else [sprite]
 
 
 class SpawnOrder:
@@ -641,5 +642,6 @@ class Game:
             if pid not in (viewer, hide) and state.alive:
                 current = state.inventory.current()
                 sprites += held_gun_sprites(state.body, current.gun if current is not None else None, looking,
-                                            state.kick, current is not None and current.powered)
+                                            state.kick, current is not None and current.powered,
+                                            current.glow if current is not None else None, self.clock)
         return sprites
