@@ -74,7 +74,8 @@ def offer_text(entity):
 
 def give_perk(stats, perk, amount):
     """`stats` get `perk` (one of mapfile.PERKS): juggernaut raises their max health (and health) by `amount`;
-    self_revive keeps `amount`, the seconds they take to get back up (see zombies.ZombieRound.killed)."""
+    self_revive keeps `amount`, the seconds they take to get back up (see zombies.ZombieRound.killed); quick_revive
+    keeps `amount`, how many times as fast they revive others (see zombies.ZombieRound.revive_step)."""
     if perk in stats.perks:
         return
     stats.perks[perk] = amount

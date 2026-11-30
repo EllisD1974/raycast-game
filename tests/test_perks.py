@@ -1,5 +1,5 @@
-"""Perk dispensers: Juggernaut (more max health) and Self revive (getting back up alone), bought with the use key,
-lost on going down, shown on the HUD, set in the editor and told to joiners."""
+"""Perk dispensers: Juggernaut (more max health), Self revive (getting back up alone) and Quick revive (reviving
+others faster), bought with the use key, lost on going down, shown on the HUD, set in the editor and told to joiners."""
 import json
 import math
 import os
@@ -15,13 +15,13 @@ import pytest
 import hud
 import physics
 from entities import Entities, PlayerStats, give_perk, lose_perks
-from game import Game
+from game import Game, Inputs
 from inventory import Inventory
 from mapfile import Entity, Level, MapSettings, level_text, parse_level
 from session import inventory_from, perks_from, private_fields
 from test_gun_editor import ed  # noqa: F401  (the editor fixture)
 from test_session import FIRST_CHARACTER, new_game
-from test_zombies import DT, go_live, play, zombie_game
+from test_zombies import DT, down, go_live, place, play, zombie_game
 from world import World
 
 
@@ -145,6 +145,27 @@ def test_nobody_else_can_revive_a_player_reviving_themselves():
     assert not game.round.revive_step(0, True, DT) and game.round.revives[1][0] == 1
 
 
+def test_quick_revive_revives_teammates_faster():
+    game = zombie_game(players=(0, 1), revive_time=1.0)
+    go_live(game)
+    give_perk(game.players[0].stats, "quick_revive", 2.0)
+    down(game, 1)
+    place(game.players[1].body, 5.5, 5.5)
+    place(game.players[0].body, 6.2, 5.5)
+    play(game, 0.6, {0: Inputs(use=True)})                          # (half the map's revive time is enough)
+    assert 1 not in game.round.downed and game.players[1].alive
+
+
+def test_without_quick_revive_it_takes_the_whole_revive_time():
+    game = zombie_game(players=(0, 1), revive_time=1.0)
+    go_live(game)
+    down(game, 1)
+    place(game.players[1].body, 5.5, 5.5)
+    place(game.players[0].body, 6.2, 5.5)
+    play(game, 0.6, {0: Inputs(use=True)})
+    assert 1 in game.round.downed
+
+
 def test_bomb_rounds_keep_juggernauts_health():
     level = Level.blank(12, 12)
     level.settings = MapSettings(mode="bomb")
@@ -186,3 +207,6 @@ def test_a_dispenser_has_no_mode_a_price_and_its_own_amount_row(ed):  # noqa: F8
     ed.set_entity("effect", "self_revive")
     rows = {r.field.key: r.field for r in ed.details_rows()}
     assert e.amount == 5.0 and rows["amount"].label == "Gets up after"
+    ed.set_entity("effect", "quick_revive")
+    rows = {r.field.key: r.field for r in ed.details_rows()}
+    assert e.amount == 2.0 and rows["amount"].label == "Revive speed" and "mode" not in rows

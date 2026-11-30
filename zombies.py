@@ -557,8 +557,8 @@ class ZombieRound:
                 and abs(other.z - body.z) <= REVIVE_UP)
 
     def revive_step(self, pid, use, dt):
-        """A standing player's step toward reviving the downed player beside them while they hold the use key.
-        True while they are reviving someone."""
+        """A standing player's step toward reviving the downed player beside them while they hold the use key (faster
+        with the quick revive perk). True while they are reviving someone."""
         mine = next((d for d, (r, _) in self.revives.items() if r == pid), None)
         players = self.game.players
         body = players[pid].body
@@ -574,7 +574,7 @@ class ZombieRound:
                 return False
             mine = min(free, key=lambda d: math.hypot(players[d].body.x - body.x, players[d].body.y - body.y))
             self.revives[mine] = [pid, 0.0]
-        self.revives[mine][1] += dt
+        self.revives[mine][1] += dt * max(1.0, players[pid].stats.perks.get("quick_revive", 1.0))  # (quick revive)
         if self.revives[mine][1] >= self.game.level.settings.revive_time:
             self.revive(mine, pid)
         return True
