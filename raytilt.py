@@ -143,6 +143,7 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
         cur_s[0], cur_top[0], cur_bot[0] = eye_span, 0, n
         n_cur = 1
     t0 = 1e-3
+    first = True                        # the eye's own cell: its floor and ceiling also take the samples nearer than t0
 
     while n_cur > 0:
         if side_x < side_y:
@@ -195,12 +196,12 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
 
             # floor: from its far edge (zf1 at t1) to its near edge (zf0 at t0)
             r0 = max(int(math.ceil(_pos(zf1, t1, eye_z, line))), top)
-            r1 = min(int(math.ceil(_pos(zf0, t0, eye_z, line))), bot)
+            r1 = bot if first else min(int(math.ceil(_pos(zf0, t0, eye_z, line))), bot)
             if r1 > r0:
                 _surface(cb, db, r0, r1, (zf0 - eye_z) / t0, (zf1 - eye_z) / t1, t0, t1, px, py, rdx, rdy,
                          floor_tex[s, cy, cx], line, textures, fog_dist)
             # ceiling: from its near edge (zc0 at t0) to its far edge (zc1 at t1)
-            r0 = max(int(math.ceil(_pos(zc0, t0, eye_z, line))), top)
+            r0 = top if first else max(int(math.ceil(_pos(zc0, t0, eye_z, line))), top)
             r1 = min(int(math.ceil(_pos(zc1, t1, eye_z, line))), bot)
             if r1 > r0:
                 _surface(cb, db, r0, r1, (zc0 - eye_z) / t0, (zc1 - eye_z) / t1, t0, t1, px, py, rdx, rdy,
@@ -260,6 +261,7 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
         n_cur = n_next
         cx, cy = nx, ny
         t0 = t1
+        first = False
 
     for b in range(n_cur):               # samples still open where the view distance ends
         for r in range(cur_top[b], cur_bot[b]):
