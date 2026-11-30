@@ -220,7 +220,7 @@ def test_the_effect_list_offers_inventory_items_guns_and_ammo(ed):
     r = row(ed, "effect")
     click(ed, details.menu_anchor(r).center)
     assert [c for _r, c in details.menu_rects(r)] == ["none", "score", "health", "item", "gun", "ammo", "box", "punch",
-                                                      "juggernaut", "self_revive", "quick_revive"]
+                                                      "juggernaut", "quick_revive", "double_tap"]
 
 
 def test_an_item_that_goes_in_the_inventory_has_a_name_and_a_count(ed):

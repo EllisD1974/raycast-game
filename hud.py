@@ -350,7 +350,7 @@ def draw_downed(picture, font, big, renderer, camera, view, me_id, me, level):
                  center=True)
         helper = view.revives.get(me_id)
         if helper is not None and helper[0] == me_id:
-            shadowed(picture, font, "Self revive: getting back up", (WIDTH // 2, HEIGHT - 70), HIGHLIGHT, center=True)
+            shadowed(picture, font, "Quick revive: getting back up", (WIDTH // 2, HEIGHT - 70), HIGHLIGHT, center=True)
         elif helper is not None:
             draw_bar(picture, font, "Being revived...", helper[1] / revive_time)
         else:

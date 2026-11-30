@@ -1,5 +1,5 @@
-"""Perk dispensers: Juggernaut (more max health), Self revive (getting back up alone) and Quick revive (reviving
-others faster), bought with the use key, lost on going down, shown on the HUD, set in the editor and told to joiners."""
+"""Perk dispensers: Juggernaut (more max health), Quick revive (reviving others faster, and getting back up alone)
+and Double tap (guns firing faster), bought with the use key, lost on going down, shown on the HUD, set in the editor and told to joiners."""
 import json
 import math
 import os
@@ -17,7 +17,7 @@ import physics
 from entities import Entities, PlayerStats, give_perk, lose_perks
 from game import Game, Inputs
 from inventory import Inventory
-from mapfile import Entity, Level, MapSettings, level_text, parse_level
+from mapfile import Entity, Gun, Level, MapSettings, level_text, parse_level
 from session import inventory_from, perks_from, private_fields
 from test_gun_editor import ed  # noqa: F401  (the editor fixture)
 from test_session import FIRST_CHARACTER, new_game
@@ -68,9 +68,9 @@ def test_juggernaut_raises_max_health_and_health_once():
 
 
 def test_without_the_money_no_perk():
-    items = running(dispenser_level("self_revive"))
+    items = running(dispenser_level("quick_revive"))
     stats = PlayerStats(money=100.0)
-    assert use(items, stats) == "Not enough money for Self revive ($2500)" and stats.perks == {}
+    assert use(items, stats) == "Not enough money for Quick revive ($2500)" and stats.perks == {}
 
 
 def test_touching_a_dispenser_does_nothing():
@@ -82,24 +82,31 @@ def test_touching_a_dispenser_does_nothing():
 def test_losing_perks_takes_the_extra_health_away():
     stats = PlayerStats()
     give_perk(stats, "juggernaut", 150.0)
-    give_perk(stats, "self_revive", 5.0)
+    give_perk(stats, "quick_revive", 2.0)
     lose_perks(stats)
     assert stats.perks == {} and stats.max_health == 100.0 and stats.health == 100.0
 
 
 def test_dispensers_survive_save_and_load():
-    level = dispenser_level("self_revive", amount=7.0)
+    level = dispenser_level("quick_revive", amount=3.0)
     e = parse_level(json.loads(level_text(level))).entities[0]
-    assert (e.effect, e.amount, e.price) == ("self_revive", 7.0, 2500.0)
+    assert (e.effect, e.amount, e.price) == ("quick_revive", 3.0, 2500.0)
 
 
-# ------------------------------------------------------------------ self revive and dying
+def test_an_old_self_revive_dispenser_loads_as_quick_revive():
+    data = json.loads(level_text(dispenser_level("juggernaut")))
+    data["entities"][0].update(effect="self_revive", amount=5.0)
+    e = parse_level(data).entities[0]
+    assert (e.effect, e.amount, e.price) == ("quick_revive", 2.0, 2500.0)
 
-def test_outside_zombies_self_revive_gets_you_up_at_once_where_you_are():
+
+# ------------------------------------------------------------------ quick revive and dying
+
+def test_outside_zombies_quick_revive_gets_you_up_at_once_where_you_are():
     game = new_game()
     game.add_player(0)
     state = game.players[0]
-    give_perk(state.stats, "self_revive", 5.0)
+    give_perk(state.stats, "quick_revive", 2.0)
     body = state.body
     game.hurt(0, 10000)
     assert state.body is body and state.stats.health == 50.0 and state.stats.perks == {}
@@ -124,10 +131,10 @@ def test_in_zombies_going_down_loses_perks():
     assert game.players[1].stats.max_health == 100.0
 
 
-def test_in_zombies_self_revive_goes_down_alone_and_gets_back_up():
-    game = zombie_game(revive_health=40.0)
+def test_in_zombies_quick_revive_goes_down_alone_and_gets_back_up():
+    game = zombie_game(revive_health=40.0, revive_time=1.0)
     go_live(game)
-    give_perk(game.players[0].stats, "self_revive", 1.0)
+    give_perk(game.players[0].stats, "quick_revive", 2.0)
     game.hurt(0, 10000)
     assert 0 in game.round.downed and game.round.phase == "live"    # alone, but not game over
     assert game.round.view().revives[0][0] == 0                     # (reviving themselves)
@@ -137,12 +144,22 @@ def test_in_zombies_self_revive_goes_down_alone_and_gets_back_up():
     assert game.round.phase == "over"
 
 
+def test_with_a_teammate_standing_quick_revive_just_goes_down():
+    game = zombie_game(players=(0, 1))
+    go_live(game)
+    give_perk(game.players[1].stats, "quick_revive", 2.0)
+    game.hurt(1, 10000)
+    assert 1 in game.round.downed and 1 not in game.round.revives    # (waiting for the teammate, as usual)
+    assert game.players[1].stats.perks == {}
+
+
 def test_nobody_else_can_revive_a_player_reviving_themselves():
     game = zombie_game(players=(0, 1))
     go_live(game)
-    give_perk(game.players[1].stats, "self_revive", 3.0)
+    game.hurt(0, 10000)                                             # (0 is down: 1 is the last one standing)
+    give_perk(game.players[1].stats, "quick_revive", 2.0)
     game.hurt(1, 10000)
-    assert not game.round.revive_step(0, True, DT) and game.round.revives[1][0] == 1
+    assert game.round.revives[1][0] == 1 and game.round.phase == "live"
 
 
 def test_quick_revive_revives_teammates_faster():
@@ -164,6 +181,24 @@ def test_without_quick_revive_it_takes_the_whole_revive_time():
     place(game.players[0].body, 6.2, 5.5)
     play(game, 0.6, {0: Inputs(use=True)})
     assert 1 in game.round.downed
+
+
+def shots_in(game, seconds):
+    shots = 0
+    for _ in range(round(seconds / DT)):
+        shots += game.tick({0: Inputs(fire=True)}, DT)[0].fired
+    return shots
+
+
+def test_double_tap_fires_faster():
+    gun = Gun(name="Rifle", mode="auto", fire_rate=5.0, mag_size=1000, start_ammo=0)
+    plain, tapped = new_game(guns=[gun]), new_game(guns=[gun])
+    for game in (plain, tapped):
+        game.add_player(0)
+        game.players[0].inventory.give_gun(gun)
+    give_perk(tapped.players[0].stats, "double_tap", 2.0)
+    plain_shots, tapped_shots = shots_in(plain, 2.0), shots_in(tapped, 2.0)
+    assert plain_shots == 10 and tapped_shots >= 1.7 * plain_shots          # (frame steps round a little off)
 
 
 def test_bomb_rounds_keep_juggernauts_health():
@@ -204,9 +239,9 @@ def test_a_dispenser_has_no_mode_a_price_and_its_own_amount_row(ed):  # noqa: F8
     rows = {r.field.key: r.field for r in ed.details_rows()}
     assert (e.mode, e.price, e.amount) == ("persistent", 2500.0, 150.0)
     assert "mode" not in rows and rows["amount"].label == "Max health +"
-    ed.set_entity("effect", "self_revive")
-    rows = {r.field.key: r.field for r in ed.details_rows()}
-    assert e.amount == 5.0 and rows["amount"].label == "Gets up after"
     ed.set_entity("effect", "quick_revive")
     rows = {r.field.key: r.field for r in ed.details_rows()}
     assert e.amount == 2.0 and rows["amount"].label == "Revive speed" and "mode" not in rows
+    ed.set_entity("effect", "double_tap")
+    rows = {r.field.key: r.field for r in ed.details_rows()}
+    assert e.amount == 1.5 and rows["amount"].label == "Fire rate" and "mode" not in rows

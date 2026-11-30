@@ -462,7 +462,8 @@ class Game:
             inventory.cycle(wish.cycle)
         move_body(self.world.for_team(state.team), body, wish, dt,     # (through their own team's barriers only)
                   speed_of(self.round, player_id))
-        fired = inventory.update(dt, wish.fire, wish.reload)
+        fired = inventory.update(dt, wish.fire, wish.reload,
+                                 max(1.0, state.stats.perks.get("double_tap", 1.0)))    # (the double tap perk)
         if fired:
             state.kick = HELD_KICK
         for gun in fired:
@@ -493,11 +494,11 @@ class Game:
             state.hit = HIT_FLASH
             state.calm = self.level.settings.regen_delay
         state.stats.health = max(0.0, state.stats.health - damage)
-        if (state.stats.health <= 0.0 and "self_revive" in state.stats.perks
+        if (state.stats.health <= 0.0 and "quick_revive" in state.stats.perks
                 and not isinstance(self.round, ZombieRound)):   # (zombies: they go down and get up: see killed)
-            del state.stats.perks["self_revive"]
-            state.stats.health = state.stats.max_health / 2     # the self revive perk: back up at once, where they are
-            self.notes.setdefault(player_id, []).append("Self revive used")
+            del state.stats.perks["quick_revive"]
+            state.stats.health = state.stats.max_health / 2     # quick revive: back up at once, where they are
+            self.notes.setdefault(player_id, []).append("Quick revive used")
             return
         if state.stats.health <= 0.0:
             settings = self.level.settings
