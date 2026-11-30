@@ -1162,6 +1162,18 @@ class Editor(LogicEditor):
                   field("shot", "Shot type", "enum", choices=SHOT_TYPES, labels=SHOT_LABELS)]
         if g.shot == "multi":
             fields.append(field("pellets", "Bullets / shot", "num", int, step=1.0, low=1, high=100))
+        if g.shot in ("single", "multi"):
+            fields.append(field("raycast", "Bullets", "enum", choices=(False, True),
+                                labels={False: "Fly (speed of the ammo)", True: "Raycast (strike at once)"}))
+            if g.hitscan:
+                fields.append(field("tracer", "Tracer", "enum", choices=(False, True),
+                                    labels={False: "None", True: "Line to the hit"}))
+                if g.tracer:
+                    fields += [field("tracer_r", "Tracer red", "num", int, step=15.0, low=0, high=255),
+                               field("tracer_g", "Tracer green", "num", int, step=15.0, low=0, high=255),
+                               field("tracer_b", "Tracer blue", "num", int, step=15.0, low=0, high=255),
+                               field("tracer_life", "Tracer fade", "num", step=0.02, low=0.01, high=2.0, unit="s"),
+                               field("tracer_width", "Tracer width", "num", step=0.5, low=1.0, high=8.0, unit=" px")]
         fields += [field("damage", "Damage", "num", step=1.0, low=0.0, high=10000.0),
                    field("fire_rate", "Swings / second" if g.melee else "Shots / second", "num", step=0.5, low=0.1,
                          high=100.0, unit="/s")]
@@ -5485,6 +5497,8 @@ class Editor(LogicEditor):
                 summary = f"Melee   {g.damage:g} dmg   {g.fire_rate:g}/s   reach {g.reach:g}   arc {g.arc:g} deg"
             elif g.shot != "single":
                 summary += f"   {SHOT_LABELS[g.shot].lower()}" + (f" x{g.pellets}" if g.shot == "multi" else "")
+            if g.hitscan:
+                summary += "   raycast"
             self.blit_fitted(screen, self.small, summary, TEXT if on else DIM, (rect.x + 48, rect.y + 24), rect.right - 8)
             screen.set_clip(area)
         self._draw_add_button(screen, add, "+ Add gun")
@@ -5716,15 +5730,20 @@ class Editor(LogicEditor):
                                           f"(set to {gun.fire_rate:g} a second)", True, DIM), (card.x, below - 4))
         below = self.draw_gizmo(screen, card, gun)["bottom"]
         box = pygame.Rect(card.x, below + 8, 56, 56)
-        self._draw_bullet(screen, box, ammo)
+        if gun.hitscan:                                 # (no bullet to show: it strikes at once)
+            box.h = 0
+        else:
+            self._draw_bullet(screen, box, ammo)
         damage = gun.damage * ammo.damage_mult
         lines = (f"{damage:g} damage a swing, {damage * gun.fire_rate:g} a second at full swing rate",
                  f"reaches {gun.reach:g} cells, {gun.arc:g} degrees across; needs no ammunition",
                  f"a swing every {1 / gun.fire_rate:.2g} s") if gun.melee else (f"{damage:g} damage a bullet, {damage * gun.fire_rate:g} a second at full fire rate",
                  f"{gun.capacity} round{'s' if gun.capacity != 1 else ''} a magazine, {gun.start_ammo} spare "
                  f"({ammo.name}), {gun.reload_time:g}s to reload",
-                 f"a shot every {1 / gun.fire_rate:.2g} s; bullets fly {ammo.speed:g} cells a second for up to "
-                 f"{ammo.range:g} cells")
+                 f"a shot every {1 / gun.fire_rate:.2g} s; " + (f"raycast: strikes at once up to {ammo.range:g} cells"
+                                                                 if gun.hitscan else
+                                                                 f"bullets fly {ammo.speed:g} cells a second for up to "
+                                                                 f"{ammo.range:g} cells"))
         self._draw_wrapped(screen, lines, card.x, box.bottom + 14, card.w)
 
     def draw_ammo_preview(self, screen, card, ammo):
@@ -6706,6 +6725,8 @@ class Editor(LogicEditor):
                      {"single": "One bullet a shot.", "multi": f"{gun.pellets} bullets a shot, each with its own spread.",
                       "projectile": "Projectile: fires as one bullet for now.",
                       "melee": f"Melee: strikes the nearest target within {gun.reach:g} cells, no ammo."}[gun.shot],
+                     *(("Raycast: no bullet flies, each shot", "strikes at once (hit effects still play).")
+                       if gun.hitscan else ()),
                      "Click a Sprite row, then an atlas tile,",
                      "to set that picture.", "Hand the gun out with an item whose", "effect is Give a gun.")
         elif ammo is not None:

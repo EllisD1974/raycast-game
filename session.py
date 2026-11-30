@@ -39,6 +39,7 @@ from lighting import LightSystem, follow as follow_lights, item_lights
 from mapfile import PERKS, level_text, parse_level
 from particles import ParticleSystem, emitters_in_view, follow
 from physics import Player
+from tracers import Tracers, valid_event
 
 LOCAL_ID = net.HOST_ID                          # whoever sits at the host's keyboard
 SNAPSHOT_RATE = 60                              # snapshots a second sent to each joiner
@@ -64,6 +65,7 @@ class LocalSession:
         self.ended = None
         self.particles = ParticleSystem(game.level.effects, game.world)     # looks only; worked out on this machine
         self.lights = LightSystem(game.level, game.world)                   # likewise
+        self.tracers = Tracers()                                            # likewise
 
     @property
     def level(self):
@@ -79,7 +81,7 @@ class LocalSession:
         """`dt` is the frame time the game runs by (capped); `elapsed` the real time since the last frame,
         which a network session paces itself by (it is dt if not given)."""
         events = self.game.tick({LOCAL_ID: wish}, dt)[LOCAL_ID]
-        self.animate(dt, self.game.take_fx(), self.game.take_flashes())
+        self.animate(dt, self.game.take_fx(), self.game.take_flashes(), self.game.take_tracers())
         return events
 
     def reload(self, level, world, character_tile=None, atlas_png=None):
@@ -89,14 +91,18 @@ class LocalSession:
         self.world = world
         self.particles = ParticleSystem(level.effects, world)
         self.lights = LightSystem(level, world)
+        self.tracers.clear()
 
-    def animate(self, dt, effects, flashes=()):
+    def animate(self, dt, effects, flashes=(), tracers=()):
         """Move the particles and lights on: play the effects and flashes just fired, attach trails and lights
         to the bullets and emitters and lights to the items that have them, and age everything."""
         for name, x, y, z, dx, dy, dz, *offset in effects:
             self.particles.play(name, x, y, z, (dx, dy, dz), tuple(offset) if offset else None)
         for name, x, y, z in flashes:
             self.lights.flash(name, x, y, z)
+        self.tracers.update(dt)
+        for tracer in tracers:
+            self.tracers.add(tracer)
         viewer = (self.me.body.x, self.me.body.y)
         keys = follow_lights(self.lights, [(b.ident, b.light, b.x, b.y, b.z) for b in self.game.projectiles.bullets])
         self.lights.keep(keys + item_lights(self.lights, self.game.items, viewer))
@@ -111,6 +117,10 @@ class LocalSession:
     def sprites(self, hide=None):
         """What the renderer draws around this player; `hide` is a player not to draw (the one being watched)."""
         return self.game.sprites(LOCAL_ID, hide) + self.particles.sprites()
+
+    def lines(self):
+        """The tracers of raycast shots the renderer draws (see tracers.py)."""
+        return self.tracers.lines()
 
     def labels(self, hide=None):
         """The other players' names over their heads: (x, y, z, name, team) each."""
@@ -165,6 +175,7 @@ class HostSession(LocalSession):
         self.time = 0.0                         # game time, stamped on snapshots for interpolating
         self.fx_out = []                        # effects to tell joiners to play, until the next snapshot
         self.flashes_out = []                   # lights to tell joiners to flash, until the next snapshot
+        self.tracers_out = []                   # tracers to tell joiners to draw, until the next snapshot
         self.watching = {}                      # joiner -> the player they say they watch while out of the round
         self.map_number = 0                     # one more for each reload, stamped on what is sent about the map
 
@@ -206,10 +217,11 @@ class HostSession(LocalSession):
         for pid, damage in self.game.take_hurts().items():
             if pid == LOCAL_ID or pid in self.owed:
                 (events if pid == LOCAL_ID else self.owed[pid]).hurt += damage
-        effects, flashes = self.game.take_fx(), self.game.take_flashes()
+        effects, flashes, tracers = self.game.take_fx(), self.game.take_flashes(), self.game.take_tracers()
         self.fx_out += effects
         self.flashes_out += flashes
-        self.animate(dt, effects, flashes)
+        self.tracers_out += tracers
+        self.animate(dt, effects, flashes, tracers)
         self.time += dt
         self.since_snapshot += elapsed
         if self.since_snapshot >= 1 / SNAPSHOT_RATE:
@@ -224,7 +236,7 @@ class HostSession(LocalSession):
         self.level_text = level_text(level)
         if atlas_png:
             self.atlas = base64.b64encode(atlas_png).decode()
-        self.fx_out, self.flashes_out = [], []
+        self.fx_out, self.flashes_out, self.tracers_out = [], [], []
         self.map_number += 1
         self.host.broadcast({"type": "reload", "level": self.level_text, "atlas": self.atlas, "map": self.map_number})
 
@@ -251,6 +263,7 @@ class HostSession(LocalSession):
                                                                     # whether it is punched)
         fx = [list(e) for e in self.fx_out[-MAX_FX:]]
         flashes = [list(f) for f in self.flashes_out[-MAX_FX:]]
+        tracers = [[round(v, 3) for v in t] for t in self.tracers_out[-MAX_FX:]]
         common = {
             "type": "state", "map": self.map_number, "time": self.time, "players": players,
             "bullets": [[b.x, b.y, b.z, b.vx, b.vy, b.vz, b.size, b.tile, b.ident, b.trail, b.light,
@@ -263,9 +276,10 @@ class HostSession(LocalSession):
         if self.game.round is not None:
             common["round"] = self.game.round.view().to_dict()
         for peer, owed in self.owed.items():
-            if fx or flashes or owed.fired or owed.picked or owed.hurt:
+            if fx or flashes or tracers or owed.fired or owed.picked or owed.hurt:
                 self.host.send(peer, {"type": "events", "map": self.map_number, "fx": fx, "flashes": flashes,
-                                      "fired": owed.fired, "picked": owed.picked, "hurt": owed.hurt})
+                                      "tracers": tracers, "fired": owed.fired, "picked": owed.picked,
+                                      "hurt": owed.hurt})
             state = self.game.players[peer]
             message = dict(common, you=private_fields(state, self.acked[peer]))
             if self.game.round is not None and not state.alive:
@@ -277,7 +291,7 @@ class HostSession(LocalSession):
                     message["watched"] = dict(watched_fields(self.game.players[watching]), id=watching)
             self.host.send(peer, message, reliable=False)
             self.owed[peer] = Events()
-        self.fx_out, self.flashes_out = [], []
+        self.fx_out, self.flashes_out, self.tracers_out = [], [], []
 
     def allowed_to_watch(self, peer):
         """The players a joiner out of the round may watch, by the map's death camera settings."""
@@ -335,6 +349,7 @@ class ClientSession:
         self.bullets = []                       # as sent: [x, y, z, vx, vy, vz, size, tile, id, trail, light]
         self.lights = None                      # looks only, like the particles
         self.particles = None                   # looks only; worked out here from what the host says happens
+        self.tracers = Tracers()                # likewise
         self.bullet_age = 0.0                   # seconds since the snapshot they came in
         self.ended = None
         self.owed = Events()
@@ -378,6 +393,7 @@ class ClientSession:
             lit = follow_lights(self.lights, [(b[8], b[10], *position) for b, position in self.bullets_now()])
             self.lights.keep(lit + item_lights(self.lights, self.items, viewer))
             self.lights.update(dt)
+        self.tracers.update(dt)
         events, self.owed = self.owed, Events()
         return events
 
@@ -469,6 +485,7 @@ class ClientSession:
         self.items = Entities(level, world)
         self.particles = ParticleSystem(level.effects, world)
         self.lights = LightSystem(level, world)
+        self.tracers.clear()
         self.loads += 1
         self.history, self.bullets, self.game_time = {}, [], None
         self.map_number, self.snapshot_time = message.get("map", 0), None
@@ -555,6 +572,10 @@ class ClientSession:
             if (isinstance(flash, list) and len(flash) == 4 and isinstance(flash[0], str)
                     and all(isinstance(v, (int, float)) for v in flash[1:])):
                 self.lights.flash(*flash)
+        tracers = message.get("tracers", [])
+        for tracer in tracers[:MAX_FX] if isinstance(tracers, list) else []:
+            if valid_event(tracer):
+                self.tracers.add(tracer)
         fired, picked, hurt = message.get("fired", 0), message.get("picked", []), message.get("hurt", 0.0)
         self.owed.fired += fired if isinstance(fired, int) and not isinstance(fired, bool) else 0
         self.owed.picked += [text for text in picked if isinstance(text, str)] if isinstance(picked, list) else []
@@ -598,6 +619,10 @@ class ClientSession:
         if self.particles is not None:
             sprites += self.particles.sprites()
         return sprites
+
+    def lines(self):
+        """The tracers of raycast shots the renderer draws (see tracers.py)."""
+        return self.tracers.lines()
 
     def labels(self, hide=None):
         """The other players' names over their heads: (x, y, z, name, team) each, where they are drawn."""

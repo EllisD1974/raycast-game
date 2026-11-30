@@ -551,7 +551,8 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
             watching_id = None
         watch_step = 0
         session.watch(watching_id)
-        picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden), session.lighting())
+        picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden), session.lighting(),
+                                         session.lines())
         draw_names(picture, name_font, graphics.renderer, camera, session.labels(hidden), me.team)
         draw_hurt(picture, hurt)                            # (under the HUD, which stays easy to read)
         rules = session.level.settings

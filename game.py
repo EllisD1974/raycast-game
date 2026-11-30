@@ -21,6 +21,7 @@ from zombies import ZombieRound
 from mapfile import ENEMY_SPAWN, MAX_BUY_ITEMS, MAX_MONEY
 from physics import look, spawn, spawn_at, step
 from projectiles import MUZZLE, Projectiles, melee_strike, muzzle_shift
+from tracers import tracer_event
 
 
 MAX_STEP_DT = 0.05              # longest time one player's step may cover (main.py caps frames at this too)
@@ -319,6 +320,7 @@ class Game:
         self.fx = []                # particle effects to play, (name, x, y, z, dx, dy, dz[, ox, oy, oz]), until take_fx()
         self.hurts = {}             # player id -> damage taken, until take_hurts()
         self.flashes = []           # lights to flash, (name, x, y, z), until take_flashes()
+        self.tracers = []           # tracers of raycast shots (see tracers.tracer_event), until take_tracers()
         self.notes = {}             # player id -> messages for them (what they bought), until advance_world()
         self.using = set()          # the players holding the use key last step (an item is bought on the press)
         self.clock = 0.0            # seconds the world has run (the planted bomb blinks by it)
@@ -334,7 +336,7 @@ class Game:
             self.character_tile = character_tile
         self.items = Entities(level, world)
         self.projectiles.bullets = []
-        self.fx, self.flashes = [], []
+        self.fx, self.flashes, self.tracers = [], [], []
         self.spawns = SpawnOrder(level, self.rng)       # a new round of the new map's spawners
         self.notes = {}
         for state in self.players.values():             # in place: sessions hold on to these PlayerStates
@@ -472,6 +474,13 @@ class Game:
                                    player_id)
                 if hit is not None:
                     self.strike(hit)
+            elif gun.hitscan:
+                for start, end, hit in self.projectiles.raycast(self.world.for_team(state.team), body, gun,
+                                                                self.level.ammo_for(gun), self.targets(), player_id):
+                    if gun.tracer:
+                        self.tracers.append(tracer_event(start, end, gun))
+                    if hit is not None:
+                        self.strike(hit)
             else:
                 self.projectiles.fire(body, gun, self.level.ammo_for(gun), player_id, state.team)
             shift = muzzle_shift(gun, body.angle)
@@ -577,6 +586,11 @@ class Game:
     def take_flashes(self):
         """The lights to flash since the last call (a muzzle flash for each shot fired)."""
         out, self.flashes = self.flashes, []
+        return out
+
+    def take_tracers(self):
+        """The tracers of the raycast shots fired since the last call (see tracers.py)."""
+        out, self.tracers = self.tracers, []
         return out
 
     def advance_world(self, dt):

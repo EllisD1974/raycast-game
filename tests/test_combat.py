@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest
 
 from constants import PLAYER_HEIGHT
-from game import Game
+from game import Game, Inputs
 from mapfile import AmmoType, Gun, Level
 from world import World
 
@@ -113,6 +113,37 @@ def test_a_bullet_that_hits_anything_else_plays_the_world_effects_instead():
     game.projectiles.fire(game.players[0].body, Gun(), AmmoType(), 0)          # an ammo type with none plays nothing
     fly(game)
     assert [e[0] for e in game.take_fx()] == ["Dust", "Chips"] and [f[0] for f in game.take_flashes()] == ["Dim"]
+
+
+def test_a_raycast_shot_strikes_at_once_with_no_bullet_and_plays_its_hit_and_muzzle_effects():
+    game = two_player_game()
+    game.level.ammo_types = [AmmoType("Ray", speed=1.0, range=50.0, player_hit_effects=("Blood",),
+                                      player_hit_lights=("Red",))]
+    gun = Gun("Rail", damage=25.0, ammo="Ray", raycast=True, muzzle="Puff", flash="Bang")
+    game.players[0].inventory.give_gun(gun)
+    game.tick({0: Inputs(fire=True)}, DT)
+    assert game.players[1].stats.health == pytest.approx(75.0)                  # at once, slow as its ammo is
+    assert game.projectiles.bullets == [] and game.projectiles.sprites() == []  # and nothing flies
+    effects = [e[0] for e in game.take_fx()]
+    assert "Blood" in effects and "Puff" in effects
+    flashes = [f[0] for f in game.take_flashes()]
+    assert "Red" in flashes and "Bang" in flashes
+
+
+def test_a_raycast_shot_stops_at_a_wall_and_goes_no_further_than_its_range():
+    game = two_player_game()
+    game.world.point_open = lambda x, y, z: x < 4.5
+    game.level.ammo_types = [AmmoType("Ray", range=50.0, world_hit_effects=("Dust",))]
+    game.players[0].inventory.give_gun(Gun("Rail", ammo="Ray", raycast=True))
+    game.tick({0: Inputs(fire=True)}, DT)
+    assert game.players[1].stats.health == 100.0
+    (name, x, *_), = game.take_fx()
+    assert name == "Dust" and 4.3 < x < 4.5
+    game = two_player_game()
+    game.level.ammo_types = [AmmoType("Ray", range=2.0)]                       # the target is 3 cells off
+    game.players[0].inventory.give_gun(Gun("Rail", ammo="Ray", raycast=True))
+    game.tick({0: Inputs(fire=True)}, DT)
+    assert game.players[1].stats.health == 100.0
 
 
 def test_hit_effects_and_lights_are_kept_by_ammo_types_and_bad_values_are_repaired():

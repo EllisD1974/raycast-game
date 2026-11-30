@@ -88,6 +88,25 @@ def _clear_between(space, x0, y0, z0, x1, y1, z1):
                for i in range(1, steps))
 
 
+def travel(space, x, y, z, heading, distance, targets=(), owner=None):
+    """Move a bullet at (x, y, z) `distance` cells along `heading` (a unit vector), in small steps so it cannot skip
+    through a thin wall. Returns where it ends up and what it struck: ((x, y, z), None) if nothing, else (where it
+    stopped, ((x, y, z) of the hit, the id of the target it struck or None for a wall, floor or ceiling)). A wall
+    hit is reported at the last open point before it; a target at the point inside its body."""
+    steps = max(1, math.ceil(distance / MAX_STEP))
+    move = distance / steps
+    hx, hy, hz = heading
+    for _ in range(steps):
+        nx, ny, nz = x + hx * move, y + hy * move, z + hz * move
+        if not space.point_open(nx, ny, nz):
+            return (x, y, z), ((x, y, z), None)
+        target = struck_player(targets, owner, nx, ny, nz)
+        if target is not None:
+            return (nx, ny, nz), ((nx, ny, nz), target)
+        x, y, z = nx, ny, nz
+    return (x, y, z), None
+
+
 def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
     """What one swing of the melee weapon `gun` by `player` strikes, as a Hit, or None if it strikes nothing.
     It strikes the nearest target (see struck_player) whose body comes within the gun's reach of the eye and
@@ -149,7 +168,9 @@ class Projectiles:
         for _ in range(max(1, gun.pellets) if gun.shot == "multi" else 1):
             self.fire_one(player, gun, ammo, owner, team)
 
-    def fire_one(self, player, gun, ammo, owner=None, team=None):
+    def aim(self, player, gun):
+        """Where one bullet of `gun` fired by `player` starts and the way it heads (a unit vector): from the muzzle,
+        along where they are looking, a little off at random if the gun has spread (less crouched and standing)."""
         yaw, pitch = player.angle, player.pitch
         if gun.spread > 0.0:
             steady = getattr(player, "crouched", False) and getattr(player, "on_ground", False)
@@ -159,14 +180,39 @@ class Projectiles:
         cp = math.cos(pitch)
         dx, dy, dz = math.cos(yaw) * cp, math.sin(yaw) * cp, math.sin(pitch)
         sx, sy, sz = muzzle_shift(gun, player.angle)
+        return ((player.x + dx * MUZZLE + sx, player.y + dy * MUZZLE + sy, player.eye_z - 0.03 + dz * MUZZLE + sz),
+                (dx, dy, dz))
+
+    def fire_one(self, player, gun, ammo, owner=None, team=None):
+        (x, y, z), (dx, dy, dz) = self.aim(player, gun)
         self.bullets.append(Projectile(
-            player.x + dx * MUZZLE + sx, player.y + dy * MUZZLE + sy, player.eye_z - 0.03 + dz * MUZZLE + sz,
-            dx * ammo.speed, dy * ammo.speed, dz * ammo.speed,
+            x, y, z, dx * ammo.speed, dy * ammo.speed, dz * ammo.speed,
             ammo.tile, ammo.size, gun.damage * ammo.damage_mult, ammo.range, self.next_ident, ammo.trail, ammo.light,
             (ammo.trail_offset_x, ammo.trail_offset_y, ammo.trail_offset_z) if ammo.trail_override else None, owner,
             ammo.player_hit_effects, ammo.player_hit_lights, ammo.world_hit_effects, ammo.world_hit_lights,
             ammo if ammo.explodes else None, team))
         self.next_ident += 1
+
+    def raycast(self, space, player, gun, ammo=None, targets=(), owner=None):
+        """One pull of the trigger of a gun that fires raycast shots: no bullet flies, each one (every pellet of a
+        multi shot) strikes at once the first thing on its line within the ammo's range. `space` is the world as the
+        shooter's team sees it (its barriers let the shots through), `targets` as for update. Returns
+        [(start, end, Hit or None)] for every shot: where it left the muzzle and where it ended (each x, y, z, for
+        its tracer), and what it struck (None if it reached its range in open space)."""
+        ammo = ammo or AmmoType()
+        shots = []
+        for _ in range(max(1, gun.pellets) if gun.shot == "multi" else 1):
+            start, heading = self.aim(player, gun)
+            end, struck = travel(space, *start, heading, ammo.range, targets, owner)
+            hit = None
+            if struck is not None:
+                (hx, hy, hz), target = struck
+                effects, lights = ((ammo.world_hit_effects, ammo.world_hit_lights) if target is None
+                                   else (ammo.player_hit_effects, ammo.player_hit_lights))
+                hit = Hit(hx, hy, hz, gun.damage * ammo.damage_mult, owner, target, effects, lights, *heading,
+                          ammo if ammo.explodes else None)
+            shots.append((start, end, hit))
+        return shots
 
     def update(self, world, dt, targets=()):
         """Move every bullet dt seconds. Returns the Hit of each bullet that struck something. `targets` are
@@ -176,24 +222,15 @@ class Projectiles:
             space = world.for_team(b.team)          # (a barrier lets only its own team's bullets through)
             speed = math.sqrt(b.vx * b.vx + b.vy * b.vy + b.vz * b.vz)
             distance = min(speed * dt, b.range_left)
-            steps = max(1, math.ceil(distance / MAX_STEP))
             heading = (b.vx / speed, b.vy / speed, b.vz / speed)
-            struck = False
-            for _ in range(steps):
-                move = distance / steps
-                nx, ny, nz = (b.x + b.vx / speed * move, b.y + b.vy / speed * move, b.z + b.vz / speed * move)
-                if not space.point_open(nx, ny, nz):
-                    hits.append(Hit(b.x, b.y, b.z, b.damage, b.owner, None, b.world_effects, b.world_lights, *heading, b.blast))
-                    struck = True
-                    break
-                target = struck_player(targets, b.owner, nx, ny, nz)
-                if target is not None:
-                    hits.append(Hit(nx, ny, nz, b.damage, b.owner, target, b.player_effects, b.player_lights, *heading, b.blast))
-                    struck = True
-                    break
-                b.x, b.y, b.z = nx, ny, nz
+            (b.x, b.y, b.z), struck = travel(space, b.x, b.y, b.z, heading, distance, targets, b.owner)
+            if struck is not None:
+                (hx, hy, hz), target = struck
+                effects, lights = (b.world_effects, b.world_lights) if target is None else (b.player_effects, b.player_lights)
+                hits.append(Hit(hx, hy, hz, b.damage, b.owner, target, effects, lights, *heading, b.blast))
+                continue
             b.range_left -= distance
-            if not struck and b.range_left > 1e-9:
+            if b.range_left > 1e-9:
                 alive.append(b)
         self.bullets = alive
         return hits

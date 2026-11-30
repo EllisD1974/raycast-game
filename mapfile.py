@@ -1017,6 +1017,13 @@ class Gun:
                             never reloads (mag_size, start_ammo, reload_time and spread do not apply); an ammo type
                             it names only gives its hits their effects, lights, damage multiplier and explosion
     pellets     bullets in a multi shot
+    raycast     true: its bullets (a single or multi shot; not a projectile or melee) are raycast shots: none flies or is drawn, each strikes at
+                once the first thing on its line within the ammo type's range (the ammo's speed, bullet sprite, size,
+                trail and light do not apply; its damage, hit effects, hit lights and explosion do)
+    tracer      raycast: true draws a tracer for each shot, a line from where its bullets come from (see
+                bullet_offset_x) to where the shot ended, fading out
+    tracer_r, tracer_g, tracer_b, tracer_life, tracer_width
+                the tracer's color (0 to 255 each), seconds it takes to fade, and how wide it is up close, in pixels
     muzzle      name of the Effect played at the muzzle each time it fires ("" for none)
     flash       name of the Light that flashes at the muzzle each time it fires ("" for none)
     bullet_offset_x, bullet_offset_y, bullet_offset_z
@@ -1054,6 +1061,13 @@ class Gun:
     spread: float = 0.0
     shot: str = "single"
     pellets: int = 8
+    raycast: bool = False
+    tracer: bool = True
+    tracer_r: int = 255
+    tracer_g: int = 230
+    tracer_b: int = 160
+    tracer_life: float = 0.08
+    tracer_width: float = 2.0
     bullet_offset_x: float = 0.0
     bullet_offset_y: float = 0.0
     bullet_offset_z: float = 0.0
@@ -1077,6 +1091,11 @@ class Gun:
     @property
     def melee(self):
         return self.shot == "melee"
+
+    @property
+    def hitscan(self):
+        """Whether its shots strike at once (raycast) rather than fly as bullets (only a single or multi shot can)."""
+        return self.raycast and self.shot in ("single", "multi")
 
     @property
     def capacity(self):
@@ -1120,7 +1139,11 @@ class Gun:
                    reload_time=number("reload_time", 0.0, 60.0), ammo=str(data.get("ammo", ""))[:MAX_NAME],
                    spread=number("spread", 0.0, 45.0),
                    shot=data.get("shot") if data.get("shot") in SHOT_TYPES else base.shot,
-                   pellets=number("pellets", 1, 100, int), bullet_offset_x=number("bullet_offset_x", -5.0, 5.0),
+                   pellets=number("pellets", 1, 100, int), raycast=bool(data.get("raycast", False)),
+                   tracer=bool(data.get("tracer", True)), tracer_r=number("tracer_r", 0, 255, int),
+                   tracer_g=number("tracer_g", 0, 255, int), tracer_b=number("tracer_b", 0, 255, int),
+                   tracer_life=number("tracer_life", 0.01, 2.0), tracer_width=number("tracer_width", 1.0, 8.0),
+                   bullet_offset_x=number("bullet_offset_x", -5.0, 5.0),
                    bullet_offset_y=number("bullet_offset_y", -5.0, 5.0), bullet_offset_z=number("bullet_offset_z", -5.0, 5.0),
                    muzzle=str(data.get("muzzle", ""))[:MAX_NAME],
                    flash=str(data.get("flash", ""))[:MAX_NAME], muzzle_override=bool(data.get("muzzle_override", False)),
