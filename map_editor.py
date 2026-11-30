@@ -1934,7 +1934,10 @@ class Editor(LogicEditor):
                 fields.append(field("death_cam_who", "Who can be watched", "enum", choices=DEATH_CAM_WHO,
                                     labels=DEATH_CAM_WHO_LABELS))
         fields += [field("max_health", "Max health", "num", step=10.0, low=1.0, high=10000.0),
-                   field("start_money", "Start money", "num", step=50.0, low=0.0, high=MAX_MONEY),
+                   field("regen_rate", "Regen / second", "num", step=1.0, low=0.0, high=10000.0)]
+        if rules.regen_rate > 0:
+            fields.append(field("regen_delay", "Regen after (s)", "num", step=1.0, low=0.0, high=60.0))
+        fields += [field("start_money", "Start money", "num", step=50.0, low=0.0, high=MAX_MONEY),
                    field("kill_score", "Score / kill", "num", step=1.0, low=0.0, high=MAX_MONEY),
                    field("kill_money", "Money / kill", "num", step=50.0, low=0.0, high=MAX_MONEY)]
         fields += self.start_item_fields()
@@ -6498,6 +6501,8 @@ class Editor(LogicEditor):
         rules = self.level.settings
         text = GAME_MODE_LABELS[rules.mode] + (", friendly fire" if rules.mode != "ffa" and rules.friendly_fire else "")
         text += f"   health {rules.max_health:g}"
+        if rules.regen_rate:
+            text += f" (+{rules.regen_rate:g}/s after {rules.regen_delay:g}s)"
         if rules.start_money or rules.kill_money:
             text += f"   start ${rules.start_money:g}"
         if rules.kill_score or rules.kill_money:

@@ -274,6 +274,7 @@ class PlayerState:
     inventory: Inventory = field(default_factory=Inventory)
     hit: float = 0.0
     kick: float = 0.0               # seconds the gun in their hands shows kicked from their last shot (HELD_KICK)
+    calm: float = 0.0               # seconds until their health starts coming back by itself (the map's regen_delay)
     name: str = ""
     team: int = NO_TEAM
     alive: bool = True
@@ -490,6 +491,7 @@ class Game:
         if damage > 0:
             self.hurts[player_id] = self.hurts.get(player_id, 0.0) + damage
             state.hit = HIT_FLASH
+            state.calm = self.level.settings.regen_delay
         state.stats.health = max(0.0, state.stats.health - damage)
         if (state.stats.health <= 0.0 and "self_revive" in state.stats.perks
                 and not isinstance(self.round, ZombieRound)):   # (zombies: they go down and get up: see killed)
@@ -583,6 +585,7 @@ class Game:
         for state in self.players.values():
             state.hit = max(0.0, state.hit - dt)
             state.kick = max(0.0, state.kick - dt)
+            self.regenerate(state, dt)
         for hit in self.projectiles.update(self.world, dt, self.targets()):
             self.strike(hit)
         self.items.advance(dt)
@@ -597,6 +600,15 @@ class Game:
         for who, entity in picked if hook is not None else ():
             hook(who, entity)
         return said
+
+    def regenerate(self, state, dt):
+        """Give a player the map's regen_rate of health back for dt seconds, once regen_delay has passed since they
+        were last hurt, up to their max health. Nobody out, or downed (at 0 health), gets any."""
+        rate = self.level.settings.regen_rate
+        if state.calm > 0.0:
+            state.calm = max(0.0, state.calm - dt)
+        elif rate > 0.0 and state.alive and 0.0 < state.stats.health < state.stats.max_health:
+            state.stats.health = min(state.stats.max_health, state.stats.health + rate * dt)
 
     def tick(self, inputs, dt):
         """Advance everything dt seconds. `inputs` maps a player id to their Inputs (a player left out
