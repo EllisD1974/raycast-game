@@ -26,7 +26,6 @@ LENGTH, WIDTH_CELLS = 30, 5         # the corridor the gun is fired down
 DARK_AMBIENT = 0.2                  # how dark the "dark room" is, so muzzle flashes and bullet lights show
 TAP_SECONDS = 0.07                  # how long the trigger is held for one "Fire once"
 SPARE_ROUNDS = 100                  # the gun is given more spare rounds whenever it is about to run dry
-KICK_DECAY = 8.0                    # how fast the weapon settles after a shot, per second (as in the game)
 RATE_WINDOW = 1.0                   # seconds the "shots in the last second" count looks back over
 
 
@@ -105,7 +104,7 @@ class GunPreview:
             self.kick = 1.0
             self.total_shots += events.fired
             self.shots.extend([self.clock] * events.fired)
-        self.kick = max(0.0, self.kick - dt * KICK_DECAY)
+        self.kick = max(0.0, self.kick - dt * hud.KICK_DECAY)
         while self.shots and self.clock - self.shots[0] > RATE_WINDOW:
             self.shots.popleft()
 

@@ -40,8 +40,8 @@ from buymenu import BuyMenu
 from character import character_tiles, sheet_tiles
 from constants import FPS_CAP, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
 from game import NO_TEAM, Events, Game, Inputs, next_watch
-from hud import (draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact, draw_names, draw_offer, draw_rebuild,
-                 draw_round, hurt_flash)
+from hud import (KICK_DECAY, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact, draw_names, draw_offer,
+                 draw_rebuild, draw_round, hurt_flash)
 from home import Home
 from mapfile import KOTH_NAMES, MAP_PATH, TEAM_TITLES, load_or_default
 from menu import DIM, GameSettings, Menu
@@ -527,7 +527,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
             quit_all = quit_all or not from_home
         if happened.fired:
             kick = 1.0
-        kick = max(0.0, kick - dt * 8.0)
+        kick = max(0.0, kick - dt * KICK_DECAY)
         hurt = hurt_flash(hurt, happened.hurt, dt)
         if happened.picked:
             message, message_left = ", ".join(happened.picked), 1.5
