@@ -193,3 +193,30 @@ def test_a_joiner_sees_the_gun_in_the_hosts_hands():
     finally:
         host.close()
         client.close()
+
+
+def test_make_held_paints_into_the_weapons_sheet(tmp_path, monkeypatch):
+    import shutil
+    import atlas
+    import make_held
+    import sheets
+    from make_atlas import missing
+    (tmp_path / "sheets").mkdir()
+    shutil.copy(atlas.ATLAS_PATH, tmp_path / "textures.png")
+    monkeypatch.setattr(atlas, "ATLAS_PATH", str(tmp_path / "textures.png"))
+    pygame.display.init()
+    pygame.display.set_mode((1, 1))
+    pygame.image.save(sheets.unused_sheet(), str(tmp_path / "sheets" / "weapons.png"))
+    with open(tmp_path / sheets.LIST_FILE, "w", encoding="utf-8") as f:
+        json.dump({"sheets": [{"name": "weapons", "file": "sheets/weapons.png", "slot": 1, "scope": "global"}]}, f)
+    main_before = pygame.image.tobytes(pygame.image.load(str(tmp_path / "textures.png")), "RGBA")
+    painted = make_held.main()
+    first_side = 256 + make_held.SIDE_ROW * 16 + 1                 # (map ids: the weapons sheet is slot 1)
+    assert painted[:2] == [first_side, first_side + 16] and len(painted) == 2 * len(GUNS)
+    picture = pygame.image.load(str(tmp_path / "sheets" / "weapons.png")).convert_alpha()
+    side = picture.subsurface((0, make_held.SIDE_ROW * 32, 32, 32))
+    assert pygame.image.tobytes(side, "RGBA") == pygame.image.tobytes(held_tiles()[0][1].convert_alpha(), "RGBA")
+    checker = pygame.image.tobytes(missing().convert_alpha(), "RGBA")
+    assert pygame.image.tobytes(picture.subsurface((0, 0, 32, 32)), "RGBA") == checker    # (only those rows)
+    assert make_held.main() == []                                  # painted tiles are left alone without --force
+    assert pygame.image.tobytes(pygame.image.load(str(tmp_path / "textures.png")), "RGBA") == main_before

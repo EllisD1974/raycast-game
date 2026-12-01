@@ -282,9 +282,9 @@ of the character pictures (a 32 pixel tile is a whole player) with the grip at t
 side with its muzzle to the left, and seen along the barrel. The side picture is shown as you turn (mirrored when you
 face the other way, narrower when you turn toward or away from the viewer), the end-on one when you face the viewer
 or face away (then it is behind your body). Each shot kicks it back and up for a moment, and each swing of a melee
-weapon jabs it forward. `python make_held.py` painted the stock guns' pictures into
-`textures.png` (rows 11 and 12, the same columns as their first-person pictures); repaint them in any image editor,
-keeping the grip at the middle of the tile.
+weapon jabs it forward. `python make_held.py` paints the stock guns' pictures into the global texture sheet
+`weapons` (`assets/sheets/weapons.png`, rows 11 and 12, the same columns as their first-person pictures); repaint them
+in any image editor, keeping the grip at the middle of the tile.
 
 **Ammunition** is defined in the same section (the Ammunition list under the guns). An ammo type has
 the bullet's sprite, size, speed and range and a damage multiplier (an armour-piercing round might be
@@ -417,7 +417,7 @@ room. Barriers only work on the ground floor (floor 1); they fill its room from 
 
     main.py, map_editor.py, ...   game and editor source
     assets/                       textures.png (the main texture sheet), character.png (other players' pictures: make_character.py; the pictures of guns
-                                  in their hands in textures.png: make_held.py), texture_sheets.json (the global texture sheets:
+                                  in their hands in sheets/weapons.png: make_held.py), texture_sheets.json (the global texture sheets:
                                   the main one and those in assets/sheets/)
     maps/                         map.json (default map) and the other maps the game lists; a map's own texture sheets are in
                                   its <name>_textures folder

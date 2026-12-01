@@ -1,6 +1,7 @@
-"""Paints the pictures of guns in other players' hands (see game.held_sprite) into assets/textures.png.
+"""Paints the pictures of guns in other players' hands (see game.held_sprite) into the global texture sheet "weapons"
+(assets/sheets/weapons.png; see sheets.py), where the maps' gun pictures are.
 
-Run once:  python make_held.py            (paints only slots that still hold the placeholder checkerboard)
+Run once:  python make_held.py            (paints only slots that still hold the "missing texture" checker)
            python make_held.py --force    paints over the slots whatever is in them
 
 Each gun gets two tiles, drawn at the scale of the character pictures (assets/character.png: a 32 pixel tile is a
@@ -10,22 +11,24 @@ whole player), not the big first-person pictures at the bottom of the screen:
               the game mirrors and narrows it as they turn), in row SIDE_ROW
     end on    seen along the barrel (held by someone facing the viewer, or facing away), in row END_ROW
 
-in the same columns as the first-person pictures in the atlas's last row (shotgun, pistol, MP5, sniper rifle,
-rocket launcher, crossbow, ray gun, knife). The hand holds the gun at the middle of the tile (pixel HAND): the
+in the same columns as the first-person pictures in the sheet's last row (shotgun, pistol, MP5, sniper rifle,
+rocket launcher, crossbow, ray gun, knife). A tile's map id counts from the sheet's first (sheets.Sheet.first), so
+the printout says which ids were painted. The hand holds the gun at the middle of the tile (pixel HAND): the
 grip's top is drawn there, so the game puts that pixel in the character's hand. Hand-edit the tiles freely after,
 keeping the grip at HAND; a gun's Held pictures (the editor's Guns section) pick which tiles a gun uses.
 """
-import os
 import sys
 
 import pygame
+
+import sheets
+from make_atlas import missing
 
 TILE = 32
 COLUMNS = 16
 SIDE_ROW, END_ROW = 10, 11
 HAND = (16, 16)                                     # the pixel of a tile the character's hand holds
-PLACEHOLDER = 9                                     # an atlas tile that is the unused checkerboard
-PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "textures.png")
+SHEET_NAME = "weapons"                              # the global texture sheet painted into
 
 PALETTE = {
     "K": (0, 0, 0),             # the black guns (pistol, MP5, sniper rifle)
@@ -180,31 +183,42 @@ def held_tiles():
     return [(name, paint(side, side_grip), paint(end, end_grip)) for name, side, side_grip, end, end_grip in GUNS]
 
 
-def main():
-    force = "--force" in sys.argv
-    pygame.display.init()
-    pygame.display.set_mode((1, 1), pygame.HIDDEN)
-    atlas = pygame.image.load(PATH).convert_alpha()
+def weapons_sheet():
+    """The global texture sheet SHEET_NAME; exits with a message if there is none."""
+    sheet = next((s for s in sheets.global_sheets() if s.name.lower() == SHEET_NAME), None)
+    if sheet is None:
+        sys.exit(f'there is no global texture sheet called "{SHEET_NAME}": make one in the map editor first')
+    return sheet
+
+
+def main(force=False):
+    """Paint the held pictures into the weapons sheet. Returns the map ids painted."""
+    if not pygame.display.get_surface():
+        pygame.display.init()
+        pygame.display.set_mode((1, 1), pygame.HIDDEN)
+    sheet = weapons_sheet()
+    picture = pygame.image.load(sheet.path).convert_alpha()
 
     def slot(index):
         return pygame.Rect((index % COLUMNS) * TILE, (index // COLUMNS) * TILE, TILE, TILE)
 
-    placeholder = pygame.image.tobytes(atlas.subsurface(slot(PLACEHOLDER)), "RGBA")
-    painted, kept = 0, []
+    placeholder = pygame.image.tobytes(missing().convert_alpha(), "RGBA")
+    painted, kept = [], []
     for column, (name, side, end) in enumerate(held_tiles()):
         for row, tile in ((SIDE_ROW, side), (END_ROW, end)):
             index = row * COLUMNS + column
-            if not force and pygame.image.tobytes(atlas.subsurface(slot(index)), "RGBA") != placeholder:
-                kept.append(index)
+            if not force and pygame.image.tobytes(picture.subsurface(slot(index)), "RGBA") != placeholder:
+                kept.append(sheet.first + index + 1)
                 continue
-            atlas.fill((0, 0, 0, 0), slot(index))
-            atlas.blit(tile, slot(index))
-            painted += 1
-    pygame.image.save(atlas, PATH)
-    print(f"painted {painted} tiles into {PATH}"
-          + (f"; left {len(kept)} that are not the placeholder (tiles {kept}) - pass --force to paint over them"
+            picture.fill((0, 0, 0, 0), slot(index))
+            picture.blit(tile, slot(index))
+            painted.append(sheet.first + index + 1)
+    pygame.image.save(picture, sheet.path)
+    print(f"painted {len(painted)} tiles into {sheet.path}" + (f" (map ids {painted})" if painted else "")
+          + (f"; left {len(kept)} that are not the checker (map ids {kept}) - pass --force to paint over them"
              if kept else ""))
+    return painted
 
 
 if __name__ == "__main__":
-    main()
+    main(force="--force" in sys.argv)
