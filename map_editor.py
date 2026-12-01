@@ -71,6 +71,9 @@ PNG dropped on the editor's window. A global sheet (in assets/sheets/) can be us
 map's own (in the <map name>_textures folder next to the map file) only by that map. The main sheet
 is always global. Each sheet keeps its own range of map ids (shown in the list), so making or
 removing one never changes the tiles already painted with another (see sheets.py).
+"Open" shows the sheet in the atlas in another program, to draw on it; "..." (or right-clicking Open)
+picks which: the system default, one of the image editors found on this computer, or any program
+(type or paste its path, or drop it on the window). The choice is kept for you in editor.json.
 
 Rulers along the top and left of the map count the cells (a tick on every grid line, numbers as often as
 they fit), light up the cell under the mouse, and mark the middle of the map on each axis with a triangle,
@@ -252,6 +255,7 @@ import pygame
 
 from atlas import ATLAS_PATH, atlas_array, slice_tiles, transparent_tiles
 from character import sheet_names
+import openwith
 import sheets
 from constants import FOV_DEG, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIGHT, TILE, WIDTH
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
@@ -346,7 +350,8 @@ SHADE = (0, 0, 0, 150)                          # dims the editor behind a dialo
 MAP_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_")
 MAX_MAP_NAME = 40                               # characters in a map's file name (without .json)
 SETTINGS_PATH = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".config"),
-                             "raycast-game", "editor.json")    # remembers the map edited last
+                             "raycast-game", "editor.json")    # the person's own: the map edited last, settings
+MAX_APP_PATH = 400                              # characters in the path of the program sheets are opened with
 OPEN_ROWS, OPEN_ROW_H = 12, 26                  # Open dialog: map names shown at once, and their row height
 DOUBLE_CLICK = 0.4                              # seconds between two clicks on a map that open it
 
@@ -606,10 +611,28 @@ def last_map(settings=SETTINGS_PATH):
 
 def remember_map(path, settings=SETTINGS_PATH):
     """Remember `path` in `settings` as the map edited last. Not being able to write it changes nothing else."""
+    save_setting("last_map", os.path.abspath(path), settings)
+
+
+def read_settings(settings=SETTINGS_PATH):
+    """Everything kept in the editor's settings file ({} if there is none or it cannot be read)."""
+    try:
+        with open(settings, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_setting(key, value, settings=SETTINGS_PATH):
+    """Keep `value` under `key` in the settings file, with the rest of it as it was. Not being able to write it
+    changes nothing else."""
+    data = read_settings(settings)
+    data[key] = value
     try:
         os.makedirs(os.path.dirname(settings), exist_ok=True)
         with open(settings, "w", encoding="utf-8") as f:
-            json.dump({"last_map": os.path.abspath(path)}, f)
+            json.dump(data, f, indent=2)
     except OSError:
         pass
 
@@ -628,6 +651,10 @@ class Editor(LogicEditor):
         self.sheet_slot = 0                     # the slot of the texture sheet the atlas panel shows (sheets.py)
         self.sheet_menu_open = False            # the list of texture sheets is open
         self.sheet_dialog = None                # the New / Edit texture sheet dialog's state (a dict), while open
+        app = read_settings(settings).get("sheet_app", "") if settings else ""
+        self.sheet_app = app if isinstance(app, str) else ""    # the program Open shows sheets in ("": the system's)
+        self.open_with = None                   # the Open with dialog's state (a dict), while open
+        self._known_editors = None              # the image editors found here (openwith.known_editors), once looked for
         self.load_textures()
         self.font = pygame.font.SysFont("consolas,dejavusansmono,monospace", 15)
         self.small = pygame.font.SysFont("consolas,dejavusansmono,monospace", 13)
@@ -841,11 +868,13 @@ class Editor(LogicEditor):
         return {self.map_folder(), os.path.dirname(os.path.abspath(MAP_PATH))}
 
     def sheet_bar_rects(self):
-        """(the sheet list button, New, Edit) in the row over the atlas."""
+        """(the sheet list button, New, Edit, Open, the "..." that picks Open's program) in the row over the atlas."""
         y = TOOLBAR_H + 8
-        edit = pygame.Rect(PANEL_W - ATLAS_X - 60, y, 60, 34)
+        choose = pygame.Rect(PANEL_W - ATLAS_X - 34, y, 34, 34)
+        opener = pygame.Rect(choose.x - 2 - 60, y, 60, 34)
+        edit = pygame.Rect(opener.x - 4 - 60, y, 60, 34)
         new = pygame.Rect(edit.x - 4 - 60, y, 60, 34)
-        return pygame.Rect(ATLAS_X, y, new.x - 4 - ATLAS_X, 34), new, edit
+        return pygame.Rect(ATLAS_X, y, new.x - 4 - ATLAS_X, 34), new, edit, opener, choose
 
     def sheet_menu_items(self):
         """[(rect, label, slot)] of the open list of texture sheets: a row for each, then "new" for a new one."""
@@ -855,18 +884,156 @@ class Editor(LogicEditor):
         return [(pygame.Rect(listing.x, listing.bottom + 2 + i * ITEM_H, PANEL_W - 2 * ATLAS_X, ITEM_H), label, key)
                 for i, (label, key) in enumerate(rows)]
 
-    def sheet_bar_click(self, pos):
-        """A click on the row over the atlas; True if it was on one of its buttons."""
-        listing, new, edit = self.sheet_bar_rects()
-        if listing.collidepoint(pos):
+    def sheet_bar_click(self, pos, button=1):
+        """A click on the row over the atlas; True if it was on one of its buttons. A right-click on Open (as a click
+        on the "..." beside it) picks the program it opens sheets in."""
+        listing, new, edit, opener, choose = self.sheet_bar_rects()
+        if button == 3 and opener.collidepoint(pos):
+            self.start_open_with()
+        elif button != 1:
+            return False
+        elif listing.collidepoint(pos):
             self.sheet_menu_open = True
         elif new.collidepoint(pos):
             self.start_sheet_dialog()
         elif edit.collidepoint(pos):
             self.start_sheet_dialog(self.shown_sheet())
+        elif opener.collidepoint(pos):
+            self.open_sheet()
+        elif choose.collidepoint(pos):
+            self.start_open_with()
         else:
             return False
         return True
+
+    # ---------------------------------------------------------------- opening a sheet in another program
+
+    def open_sheet(self):
+        """Open the shown sheet's picture in the program picked for it (the editor picks up the changes once that
+        program saves it)."""
+        sheet = self.shown_sheet()
+        if sheet is None:
+            return
+        name = openwith.app_name(self.sheet_app)
+        try:
+            openwith.open_file(sheet.path, self.sheet_app)
+        except OSError as e:
+            self.say(f"Could not open {os.path.basename(sheet.path)} in {name}: {e.strerror or e}"
+                     " (... or right-click Open picks the program)", 8)
+            return
+        self.say(f"Opened {os.path.basename(sheet.path)} in {name}: saving it there updates the atlas here", 6)
+
+    def known_editors(self):
+        if self._known_editors is None:
+            self._known_editors = openwith.known_editors()
+        return self._known_editors
+
+    def start_open_with(self):
+        """Open the dialog that picks the program Open shows texture sheets in."""
+        self.sheet_menu_open = False
+        self.open_with = {"app": self.sheet_app, "error": ""}
+
+    def finish_open_with(self, commit=True):
+        """Keep the program picked in the dialog (for this person, in the editor's settings file)."""
+        d = self.open_with
+        if not commit:
+            self.open_with = None
+            return
+        app = d["app"].strip().strip('"')
+        if not openwith.usable(app):
+            d["error"] = "There is no program there: pick one above, or type, paste or drop its path"
+            return
+        self.open_with, self.sheet_app = None, app
+        if self.settings:
+            save_setting("sheet_app", app, self.settings)
+        self.say(f"Open shows texture sheets in {openwith.app_name(app)}")
+
+    def open_with_rects(self):
+        """{part: rect} of the Open with dialog: "default", the image editors found ("app0", "app1", ...), the path
+        field, Save and Cancel."""
+        w, h = self._size()
+        apps = self.known_editors()
+        rows = (len(apps) + 1 + 1) // 2                     # (the system default and the editors, two to a row)
+        box = pygame.Rect(0, 0, min(600, w - 20), 62 + rows * 38 + 26 + 32 + 22 + 16 + 32 + 16)
+        box.center = (w // 2, h // 2)
+        half = (box.w - 40 - 8) // 2
+        parts = {"box": box}
+        for i, key in enumerate(["default"] + [f"app{j}" for j in range(len(apps))]):
+            parts[key] = pygame.Rect(box.x + 20 + (i % 2) * (half + 8), box.y + 62 + (i // 2) * 38, half, 32)
+        parts["field"] = pygame.Rect(box.x + 20, box.y + 62 + rows * 38 + 26, box.w - 40, 32)
+        parts["cancel"] = pygame.Rect(box.right - 20 - 100, box.bottom - 16 - 32, 100, 32)
+        parts["ok"] = pygame.Rect(parts["cancel"].x - 12 - 100, parts["cancel"].y, 100, 32)
+        return parts
+
+    def open_with_click(self, pos):
+        d, apps = self.open_with, self.known_editors()
+        for part, rect in self.open_with_rects().items():
+            if part in ("box", "field") or not rect.collidepoint(pos):
+                continue
+            if part == "default":
+                d["app"], d["error"] = "", ""
+            elif part.startswith("app"):
+                d["app"], d["error"] = apps[int(part[3:])][1], ""
+            else:
+                self.finish_open_with(part == "ok")
+            return
+
+    def open_with_key(self, e):
+        d, char = self.open_with, getattr(e, "unicode", "")
+        if e.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            self.finish_open_with(True)
+        elif e.key == pygame.K_ESCAPE:
+            self.finish_open_with(False)
+        elif e.key == pygame.K_BACKSPACE:
+            d["app"], d["error"] = d["app"][:-1], ""
+        elif e.key == pygame.K_v and getattr(e, "mod", 0) & pygame.KMOD_CTRL:
+            try:
+                pasted = pygame.scrap.get_text() or ""
+            except (pygame.error, AttributeError):
+                pasted = ""
+            d["app"], d["error"] = (d["app"] + pasted.strip().strip('"'))[:MAX_APP_PATH], ""
+        elif char and char.isprintable() and len(d["app"]) < MAX_APP_PATH:
+            d["app"], d["error"] = d["app"] + char, ""
+
+    def draw_open_with(self, screen):
+        """The Open with dialog over a dimmed editor."""
+        d = self.open_with
+        if d is None:
+            return
+        self.draw_shade(screen)
+        parts, apps = self.open_with_rects(), self.known_editors()
+        box, field = parts["box"], parts["field"]
+        pygame.draw.rect(screen, PANEL_BG, box, border_radius=6)
+        pygame.draw.rect(screen, GRID, box, 1, border_radius=6)
+        screen.blit(self.font.render("Open texture sheets with", True, ACCENT), (box.x + 20, box.y + 14))
+        screen.blit(self.small.render("What the Open button shows the sheet in (saved for you, on this computer):",
+                                      True, DIM), (box.x + 20, box.y + 40))
+        picked = os.path.normcase(d["app"].strip().strip('"'))
+        choices = [("default", "System default", "")] + [(f"app{i}", name, path) for i, (name, path) in enumerate(apps)]
+        for part, text, path in choices:
+            rect = parts[part]
+            on = picked == os.path.normcase(path)
+            pygame.draw.rect(screen, BUTTON_ON if on else (BUTTON_HOT if rect.collidepoint(self.mouse) else BUTTON),
+                             rect, border_radius=4)
+            shown = self.font.render(text, True, TEXT)
+            screen.blit(shown, shown.get_rect(center=rect.center))
+        screen.blit(self.small.render("Or any program: type or paste (Ctrl+V) its path, or drop it on the window",
+                                      True, DIM), (box.x + 20, field.y - 20))
+        pygame.draw.rect(screen, (24, 26, 32), field, border_radius=4)
+        pygame.draw.rect(screen, ACCENT, field, 2, border_radius=4)
+        caret = "|" if int(time.time() * 2) % 2 == 0 else ""
+        text = d["app"] + caret
+        while text and self.font.size(text)[0] > field.w - 16:      # (a long path shows its end)
+            text = text[1:]
+        screen.blit(self.font.render(text, True, TEXT), (field.x + 8, field.y + 8))
+        note, color = (d["error"], WARN) if d["error"] else (
+            f"Opens in {openwith.app_name(d['app'].strip().strip(chr(34)))}", DIM)
+        self.blit_fitted(screen, self.small, note, color, (box.x + 20, field.bottom + 8), box.right - 20)
+        for part, label in (("ok", "Save"), ("cancel", "Cancel")):
+            rect = parts[part]
+            pygame.draw.rect(screen, BUTTON_HOT if rect.collidepoint(self.mouse) else BUTTON, rect, border_radius=4)
+            shown = self.font.render(label, True, TEXT)
+            screen.blit(shown, shown.get_rect(center=rect.center))
 
     def sheet_menu_click(self, pos):
         self.sheet_menu_open = False
@@ -991,7 +1158,11 @@ class Editor(LogicEditor):
             d["name"], d["error"] = d["name"] + char, ""
 
     def drop_file(self, path):
-        """A file dropped on the window: a PNG is the picture a new texture sheet starts from."""
+        """A file dropped on the window: a PNG is the picture a new texture sheet starts from; in the Open with
+        dialog, any file is the program to open sheets in."""
+        if self.open_with is not None:
+            self.open_with["app"], self.open_with["error"] = path, ""
+            return
         if not path.lower().endswith(".png"):
             self.say("Drop a PNG file on the editor to make a texture sheet from it")
             return
@@ -1002,8 +1173,8 @@ class Editor(LogicEditor):
             self.start_sheet_dialog(source=path)
 
     def draw_sheet_bar(self, screen):
-        """The row over the atlas: which texture sheet it shows (click for the list), New and Edit."""
-        listing, new, edit = self.sheet_bar_rects()
+        """The row over the atlas: which texture sheet it shows (click for the list), New, Edit, Open and "..."."""
+        listing, new, edit, opener, choose = self.sheet_bar_rects()
         sheet = self.shown_sheet()
         color = BUTTON_ON if self.sheet_menu_open else (BUTTON_HOT if listing.collidepoint(self.mouse) else BUTTON)
         pygame.draw.rect(screen, color, listing, border_radius=4)
@@ -1011,7 +1182,7 @@ class Editor(LogicEditor):
         self.blit_fitted(screen, self.font, label, TEXT, (listing.x + 10, listing.y + 8), listing.right - 28)
         cx, cy = listing.right - 16, listing.centery
         pygame.draw.polygon(screen, TEXT, [(cx - 6, cy - 3), (cx + 6, cy - 3), (cx, cy + 4)])
-        for rect, text in ((new, "New"), (edit, "Edit")):
+        for rect, text in ((new, "New"), (edit, "Edit"), (opener, "Open"), (choose, "...")):
             pygame.draw.rect(screen, BUTTON_HOT if rect.collidepoint(self.mouse) else BUTTON, rect, border_radius=4)
             shown = self.font.render(text, True, TEXT)
             screen.blit(shown, shown.get_rect(center=rect.center))
@@ -4828,6 +4999,9 @@ class Editor(LogicEditor):
         if self.sheet_dialog is not None:               # the texture sheet dialog takes every key
             self.sheet_dialog_key(e)
             return
+        if self.open_with is not None:                  # ... and the Open with dialog
+            self.open_with_key(e)
+            return
         if self.sheet_menu_open and e.key == pygame.K_ESCAPE:
             self.sheet_menu_open = False
             return
@@ -4981,6 +5155,10 @@ class Editor(LogicEditor):
             if e.button == 1:
                 self.sheet_dialog_click(e.pos)
             return
+        if self.open_with is not None:                  # ... and the Open with dialog
+            if e.button == 1:
+                self.open_with_click(e.pos)
+            return
         if self.sheet_menu_open:                        # the open list of sheets swallows the next click
             if e.button == 1:
                 self.sheet_menu_click(e.pos)
@@ -5032,7 +5210,7 @@ class Editor(LogicEditor):
             return
         if self.show_legend and self.legend_rect().collidepoint(e.pos):
             return                                      # a floating key sits on the map: don't paint through it
-        if e.button == 1 and self.sheet_bar_click(e.pos):
+        if self.sheet_bar_click(e.pos, e.button):
             return
         area, atlas = self.map_area(), self.atlas_rect()
         if self.over_preview() and e.pos[1] >= TOOLBAR_H:
@@ -5215,9 +5393,11 @@ class Editor(LogicEditor):
         self.draw_dropdown(screen)
         self.draw_sheet_menu(screen)
         if self.dropdown_open or self.menu_open is not None or self.new_name is not None or self.open_maps is not None \
-                or self.importing is not None or self.sheet_menu_open or self.sheet_dialog is not None:
+                or self.importing is not None or self.sheet_menu_open or self.sheet_dialog is not None \
+                or self.open_with is not None:
             self.tips = []                              # (what is under a list or dialog has no tooltips)
         self.draw_sheet_dialog(screen)
+        self.draw_open_with(screen)
         self.draw_new_map_dialog(screen)
         self.draw_open_dialog(screen)
         if self.importing is not None:
@@ -7735,6 +7915,11 @@ class Editor(LogicEditor):
             screen.blit(warn, (w - warn.get_width() - 8, h - STATUS_H + 4))
 
     def hover_info(self):
+        _listing, _new, _edit, opener, choose = self.sheet_bar_rects()
+        sheet = self.shown_sheet()
+        if sheet is not None and (opener.collidepoint(self.mouse) or choose.collidepoint(self.mouse)):
+            return (f"Open: {os.path.basename(sheet.path)} in {openwith.app_name(self.sheet_app)}"
+                    "   (... or right-click Open: pick the program)")
         index = self.tile_index_at(self.mouse)
         if index is not None:
             local = index - self.sheet_base
