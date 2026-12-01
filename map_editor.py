@@ -66,8 +66,9 @@ does it on demand. A file that can't be read leaves the old textures in place.
 Texture sheets: textures.png is the main sheet; the row over the atlas shows which sheet the atlas
 shows (click it for the list of them, and to switch), "New" makes another and "Edit" renames the one
 shown, changes whether it is global or the map's own, or removes it. A sheet is a picture of up to
-16 x 16 tiles; a new one is empty (draw on it in any image editor, as on textures.png) or a copy of a
-PNG dropped on the editor's window. A global sheet (in assets/sheets/) can be used by every map; a
+16 x 16 tiles; a new one shows the magenta/black "missing texture" checker in every tile, as
+textures.png's unused tiles do (draw on it in any image editor, as on textures.png), or is a copy of a
+PNG dropped on the editor's window (the checker in the tiles it does not reach). A global sheet (in assets/sheets/) can be used by every map; a
 map's own (in the <map name>_textures folder next to the map file) only by that map. The main sheet
 is always global. Each sheet keeps its own range of map ids (shown in the list), so making or
 removing one never changes the tiles already painted with another (see sheets.py).
@@ -1047,7 +1048,7 @@ class Editor(LogicEditor):
                 return
 
     def start_sheet_dialog(self, sheet=None, source=None):
-        """Open the dialog that makes a texture sheet (`sheet` None: an empty one, or one starting from the picture at
+        """Open the dialog that makes a texture sheet (`sheet` None: an unused one, or one starting from the picture at
         `source`) or changes one: its name, and whether every map or only this one uses it."""
         self.sheet_menu_open = False
         if sheet is None:
@@ -1229,7 +1230,7 @@ class Editor(LogicEditor):
         if sheet is None:
             source = d["source"]
             lines = [f"Picture: a copy of {os.path.basename(source)}" if source else
-                     "Picture: empty (draw on it in any image editor; the editor picks changes up)",
+                     "Picture: the magenta/black checker in every tile (draw on it in any image editor)",
                      "Drop a PNG file on the window to start from it" + (" instead" if source else "")]
         else:
             lines = [f"Picture: {short_path(sheet.path)}",
@@ -1241,7 +1242,7 @@ class Editor(LogicEditor):
         if d["error"]:
             screen.blit(self.small.render(d["error"], True, WARN), (box.x + 20, y + 40))
         buttons = [("ok", "Create" if sheet is None else "Save"), ("cancel", "Cancel"), ("remove", "Remove"),
-                   ("empty", "Empty")]
+                   ("empty", "Checker")]
         for part, text in buttons:
             if part not in parts:
                 continue

@@ -81,7 +81,8 @@ def test_the_atlas_puts_each_sheet_in_its_slot(assets):
     assert len(tiles) == 2 * sheets.SHEET_TILES
     assert tuple(tiles[256].get_at((5, 5))) == (10, 20, 30, 255)    # its first two tiles: the picture
     assert tuple(tiles[257].get_at((5, 5))) == (10, 20, 30, 255)
-    assert tiles[258].get_at((5, 5)).a == 0                         # the rest of it: empty
+    assert tiles[258].get_at((5, 5)) == (255, 0, 255, 255)          # the rest of it: the unused tiles' checker
+    assert tiles[258].get_at((20, 5)) == (0, 0, 0, 255)
     main = atlas.unpack_atlas(atlas.ATLAS_PATH)
     assert tiles[3].get_at((7, 7)) == main[3].get_at((7, 7))        # the main sheet's tiles keep their ids
 
@@ -297,3 +298,22 @@ def test_see_through_pixels_keep_their_color_and_alpha(assets):
     tiles = atlas.unpack_atlas(sheets.composed_png(map_path))
     assert tuple(tiles[0].get_at((4, 4))) == (200, 100, 50, 90)
     assert tuple(tiles[sheet.first].get_at((4, 4))) == (10, 220, 240, 60)
+
+
+def test_a_new_sheet_shows_the_unused_tiles_checker_of_textures_png(assets):
+    from make_atlas import missing
+    sheet = sheets.create_sheet("Blank", sheets.MAP, str(assets / "maps" / "a.json"))
+    tiles = atlas.slice_tiles(pygame.image.load(sheet.path).convert_alpha())
+    checker = pygame.image.tobytes(missing().convert_alpha(), "RGBA")
+    assert len(tiles) == sheets.SHEET_TILES
+    assert all(pygame.image.tobytes(tile, "RGBA") == checker for tile in tiles)
+    unused = atlas.unpack_atlas(REAL_ATLAS)[9]                      # (one of textures.png's unused tiles)
+    assert pygame.image.tobytes(unused, "RGBA") == checker
+
+
+def test_a_sheet_from_a_picture_keeps_its_see_through_pixels(assets):
+    see_through = picture(assets / "fence.png", (0, 0, 0, 0), (40, 32))     # one tile and a bit of the next
+    sheet = sheets.create_sheet("Fence", sheets.MAP, str(assets / "maps" / "a.json"), see_through)
+    tiles = atlas.slice_tiles(pygame.image.load(sheet.path).convert_alpha())
+    assert tiles[0].get_at((5, 5)).a == 0 and tiles[1].get_at((20, 5)).a == 0     # (the tiles it reaches)
+    assert tiles[2].get_at((5, 5)) == (255, 0, 255, 255) and tiles[16].get_at((5, 5)) == (255, 0, 255, 255)

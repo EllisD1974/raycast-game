@@ -8,7 +8,8 @@ either global or for one map:
             file, and it is listed in that folder's sheets.json.
 
 A sheet holds up to SHEET_TILES tiles (16 x 16, 512 x 512 pixels; a smaller picture leaves the rest empty, a bigger
-one is cut to that). Each sheet has a slot, which fixes its tiles' ids for good: slot s holds the atlas indices
+one is cut to that). A new sheet's tiles show the magenta/black "missing texture" checker, as textures.png's unused
+ones do, until they are drawn on. Each sheet has a slot, which fixes its tiles' ids for good: slot s holds the atlas indices
 s * SHEET_TILES up to s * SHEET_TILES + SHEET_TILES - 1 (map ids one more), so making, renaming or removing one sheet
 never moves another's tiles. The main sheet is slot 0. A map sheet in the slot of a global sheet takes its place in
 that map.
@@ -25,6 +26,7 @@ from dataclasses import dataclass
 import pygame
 
 import atlas
+from make_atlas import missing
 from constants import ATLAS_COLUMNS, MAX_SHEETS, MAX_TILE, SHEET_TILES, TILE  # noqa: F401 (MAX_TILE: for importers)
 
 SHEET_ROWS = SHEET_TILES // ATLAS_COLUMNS       # rows of tiles in a sheet
@@ -270,18 +272,19 @@ def _save_list(scope, map_path, sheets):
 
 
 def create_sheet(name, scope, map_path, source=None, map_folders=()):
-    """Make a sheet called `name`, global or for the map at `map_path`: an empty picture, or a copy of the picture at
-    `source` (cut to a sheet's size). Returns the new Sheet; raises SheetError (or pygame.error / OSError for a
+    """Make a sheet called `name`, global or for the map at `map_path`: every tile the magenta/black "missing texture"
+    checker, or a copy of the picture at `source` (cut to a sheet's size, the tiles it does not reach the checker). Returns the new Sheet; raises SheetError (or pygame.error / OSError for a
     picture that cannot be read or written)."""
     name = check_name(name, map_path)
     list_path, sheets = _list_for(scope, map_path)
     slot = free_slot(scope, map_path, map_folders)
-    picture = pygame.Surface(SHEET_SIZE, pygame.SRCALPHA)
-    picture.fill((0, 0, 0, 0))
+    picture = unused_sheet()
     if source:
         image = _load(source)
         if image.get_width() < TILE or image.get_height() < TILE:
             raise SheetError(f"{os.path.basename(source)} is smaller than one {TILE}x{TILE} tile")
+        covered = (-(-image.get_width() // TILE) * TILE, -(-image.get_height() // TILE) * TILE)  # (whole tiles)
+        picture.fill((0, 0, 0, 0), ((0, 0), covered))   # (the picture's own see-through pixels stay see-through)
         picture.blit(image, (0, 0))
     folder = os.path.dirname(list_path) if scope == MAP else os.path.join(assets_folder(), GLOBAL_FOLDER)
     os.makedirs(folder, exist_ok=True)
@@ -291,6 +294,16 @@ def create_sheet(name, scope, map_path, source=None, map_folders=()):
                   os.path.dirname(list_path))
     _save_list(scope, map_path, sheets + [sheet])
     return sheet
+
+
+def unused_sheet():
+    """A sheet's picture with every tile the magenta/black checker textures.png shows in its unused slots."""
+    picture = pygame.Surface(SHEET_SIZE, pygame.SRCALPHA)
+    tile = missing()
+    for y in range(0, SHEET_SIZE[1], TILE):
+        for x in range(0, SHEET_SIZE[0], TILE):
+            picture.blit(tile, (x, y))
+    return picture
 
 
 def _find(sheet, sheets):
