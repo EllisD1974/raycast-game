@@ -13,6 +13,7 @@ import pytest
 
 import net
 from game import Game, Inputs
+from constants import MAX_TILE
 from mapfile import (ENEMY_SPAWN, Attack, Enemy, Level, MapSettings, Spawner, curve_at, level_text, parse_level,
                      read_curve)
 from session import ClientSession, HostSession
@@ -846,8 +847,8 @@ def test_stages_are_saved_and_kept_apart_in_copies():
     copy.barricades[0].stages.append(10)
     assert level.barricades[0].stages == [8, 9]
     data = json.loads(level_text(level))
-    data["barricades"][0]["stages"] = [1, "x", 999, True] + [2] * 20
-    assert parse_level(data).barricades[0].stages == [1, 255] + [2] * 10
+    data["barricades"][0]["stages"] = [1, "x", 99999, True] + [2] * 20
+    assert parse_level(data).barricades[0].stages == [1, MAX_TILE] + [2] * 10
 
 
 def test_the_editor_adds_stages_and_atlas_clicks_set_them(ed):

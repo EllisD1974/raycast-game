@@ -14,6 +14,7 @@ import pytest
 import map_editor
 import net
 from character import VIEWS
+from constants import MAX_TILE
 from game import HELD_KICK, Inputs, held_sprite
 from make_held import GUNS, HAND, held_tiles
 from mapfile import Gun, Level, level_text, parse_level
@@ -134,7 +135,7 @@ def test_the_held_tiles_load_and_save_with_the_gun():
     level.guns = [RIFLE]
     gun = parse_level(json.loads(level_text(level))).guns[0]
     assert (gun.held_tile, gun.held_end_tile) == (SIDE, END)
-    assert Gun.from_dict({"held_tile": 999}).held_tile == 255 and Gun.from_dict({}).held_tile == -1
+    assert Gun.from_dict({"held_tile": 99999}).held_tile == MAX_TILE and Gun.from_dict({}).held_tile == -1
 
 
 # ------------------------------------------------------------------ the pictures

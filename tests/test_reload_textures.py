@@ -25,7 +25,6 @@ def ed(tmp_path, monkeypatch):
     shutil.copy(REAL_ATLAS, copy)
     monkeypatch.setattr(map_editor, "ATLAS_PATH", str(copy))
     monkeypatch.setattr(atlas, "ATLAS_PATH", str(copy))
-    monkeypatch.setattr(map_editor, "unpack_atlas", lambda path=str(copy): atlas.unpack_atlas(path))
     pygame.init()
     pygame.display.set_mode((1600, 900), pygame.RESIZABLE)
     editor = map_editor.Editor(str(tmp_path / "m.json"))

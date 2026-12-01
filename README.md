@@ -86,10 +86,10 @@ milliseconds to a frame. Like particles, lights are only for looks and are worke
 ## Multiplayer
 
 One player hosts with a password and the others join with it. The host runs the game and sends its map
-(guns, items, effects, lights and all) and its `textures.png` to every joiner as they join, so joiners need
-no map or textures of their own, only the same code.
+(guns, items, effects, lights and all) and its textures (`textures.png` and any other texture sheets the map
+uses) to every joiner as they join, so joiners need no map or textures of their own, only the same code.
 
-To publish an update, save the map (from the editor) or `textures.png` on the host's machine. The host
+To publish an update, save the map (from the editor) or one of its texture sheets on the host's machine. The host
 notices within a second, loads them and sends them to everyone playing, who switch over without
 rejoining. A reload starts everyone over at the map's start with full health and no guns (scores are
 kept), because the new map may not have the old guns. A map or picture that cannot be read is reported on
@@ -416,9 +416,11 @@ room. Barriers only work on the ground floor (floor 1); they fill its room from 
 ## Layout
 
     main.py, map_editor.py, ...   game and editor source
-    assets/                       textures.png (the texture atlas), character.png (other players' pictures: make_character.py; the pictures of guns
-                                  in their hands in textures.png: make_held.py)
-    maps/                         map.json (default map) and the other maps the game lists
+    assets/                       textures.png (the main texture sheet), character.png (other players' pictures: make_character.py; the pictures of guns
+                                  in their hands in textures.png: make_held.py), texture_sheets.json (the global texture sheets:
+                                  the main one and those in assets/sheets/)
+    maps/                         map.json (default map) and the other maps the game lists; a map's own texture sheets are in
+                                  its <name>_textures folder
     maps/tests/                   maps made for testing, which the game and editor do not list (items.json has
                                   pickups, guns.json guns, an inventory item and prefabs)
     tests/

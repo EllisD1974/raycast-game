@@ -50,7 +50,7 @@ import math
 import os
 from dataclasses import asdict, dataclass, field, replace
 
-from constants import PLAYER_HEIGHT
+from constants import MAX_TILE, PLAYER_HEIGHT
 
 MAP_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps", "map.json")
 FORMAT_VERSION = 7
@@ -217,7 +217,7 @@ class Door:
             return max(1, min(MAX_DOOR_SIZE, int(value))) if isinstance(value, (int, float)) else 1
         cost = data.get("cost", 750.0)
         return cls(str(data.get("name", ""))[:MAX_NAME] or "Door", max(0, int(data["x"])), max(0, int(data["y"])),
-                   size("width"), size("height"), max(0, min(255, int(data.get("tile", DOOR_TILE)))),
+                   size("width"), size("height"), max(0, min(MAX_TILE, int(data.get("tile", DOOR_TILE)))),
                    bool(data.get("buyable", True)),
                    max(0.0, min(1000000.0, float(cost))) if isinstance(cost, (int, float)) else 750.0,
                    data.get("cost_kind") if data.get("cost_kind") in ("free", "money", "score") else "money",
@@ -434,7 +434,7 @@ class Interact:
                    data.get("cost_kind") if data.get("cost_kind") in ("free", "money", "score") else "free",
                    text_field(data, "needs"), number_field(data, "needs_amount", 1.0, 1.0, 1000.0),
                    bool(data.get("consume", True)), bool(data.get("once", False)),
-                   int(number_field(data, "tile", -1, -1, 255)), number_field(data, "size", 0.5, 0.1, 3.0))
+                   int(number_field(data, "tile", -1, -1, MAX_TILE)), number_field(data, "size", 0.5, 0.1, 3.0))
 
 
 @dataclass
@@ -599,7 +599,7 @@ class Barricade:
         return cls(max(0, int(data["x"])), max(0, int(data["y"])),
                    boards=max(1, min(MAX_BARRICADE_BOARDS, int(data.get("boards", 6)))),
                    reward_kind=data.get("reward_kind") if data.get("reward_kind") in REWARD_KINDS else "money",
-                   tile=max(0, min(255, int(data.get("tile", BARRICADE_TILE)))),
+                   tile=max(0, min(MAX_TILE, int(data.get("tile", BARRICADE_TILE)))),
                    stages=read_stages(data.get("stages")), kind=str(data.get("kind", ""))[:MAX_NAME],
                    tall=read_tall(data.get("tall")),
                    **clamped_numbers(cls, data, BARRICADE_NUMBERS))
@@ -609,7 +609,7 @@ def read_stages(stages):
     """A barricade's stage tiles from a file: atlas tile indices, at most MAX_BARRICADE_STAGES."""
     if not isinstance(stages, list):
         return []
-    return [max(0, min(255, int(t))) for t in stages
+    return [max(0, min(MAX_TILE, int(t))) for t in stages
             if isinstance(t, (int, float)) and not isinstance(t, bool)][:MAX_BARRICADE_STAGES]
 
 
@@ -722,7 +722,7 @@ class Light:
         return cls(name=name, r=number("r", 0, 255, int), g=number("g", 0, 255, int), b=number("b", 0, 255, int),
                    intensity=number("intensity", 0.0, 20.0), radius=number("radius", 0.5, 20.0),
                    flicker=number("flicker", 0.0, 1.0), flicker_speed=number("flicker_speed", 0.1, 60.0),
-                   duration=number("duration", 0.02, 5.0), wall_tile=number("wall_tile", -1, 255, int))
+                   duration=number("duration", 0.02, 5.0), wall_tile=number("wall_tile", -1, MAX_TILE, int))
 
 
 @dataclass
@@ -870,7 +870,7 @@ class Effect:
             except (TypeError, ValueError):
                 return getattr(base, key)
         name = str(data.get("name", base.name)).strip()[:MAX_NAME] or base.name
-        return cls(name=name, tile=number("tile", 0, 255, int),
+        return cls(name=name, tile=number("tile", 0, MAX_TILE, int),
                    kind=data.get("kind") if data.get("kind") in EFFECT_KINDS else base.kind,
                    count=number("count", 1, 200, int), rate=number("rate", 0.5, 500.0),
                    duration=number("duration", 0.0, 60.0), interval=number("interval", 0.0, 600.0),
@@ -970,7 +970,7 @@ class AmmoType:
             old = data.get(old_key)
             return (old[:MAX_NAME],) if key not in data and isinstance(old, str) and old else ()
         name = str(data.get("name", base.name)).strip()[:MAX_NAME] or base.name
-        return cls(name=name, tile=number("tile", 0, 255, int), size=number("size", 0.01, 2.0),
+        return cls(name=name, tile=number("tile", 0, MAX_TILE, int), size=number("size", 0.01, 2.0),
                    speed=number("speed", 0.5, 200.0), range=number("range", 0.5, 200.0),
                    damage_mult=number("damage_mult", 0.0, 100.0), trail=str(data.get("trail", ""))[:MAX_NAME],
                    light=str(data.get("light", ""))[:MAX_NAME], trail_override=bool(data.get("trail_override", False)),
@@ -1132,7 +1132,7 @@ class Gun:
             except (TypeError, ValueError):
                 return getattr(base, key)
         name = str(data.get("name", base.name)).strip()[:MAX_NAME] or base.name
-        return cls(name=name, tile=int(number("tile", 0, 255, int)),
+        return cls(name=name, tile=int(number("tile", 0, MAX_TILE, int)),
                    size=number("size", 0.2, 20.0), mode=data.get("mode") if data.get("mode") in GUN_MODES else base.mode,
                    damage=number("damage", 0.0, 10000.0), fire_rate=number("fire_rate", 0.1, 100.0),
                    mag_size=number("mag_size", 1, 1000, int), start_ammo=number("start_ammo", 0, 100000, int),
@@ -1149,11 +1149,11 @@ class Gun:
                    flash=str(data.get("flash", ""))[:MAX_NAME], muzzle_override=bool(data.get("muzzle_override", False)),
                    muzzle_offset_x=number("muzzle_offset_x", -10.0, 10.0), muzzle_offset_y=number("muzzle_offset_y", -10.0, 10.0),
                    muzzle_offset_z=number("muzzle_offset_z", -10.0, 10.0), reach=number("reach", 0.2, 10.0),
-                   arc=number("arc", 0.0, 180.0), held_tile=number("held_tile", -1, 255, int),
-                   held_end_tile=number("held_end_tile", -1, 255, int), powa_boost=number("powa_boost", *POWA_BOOST),
-                   powa=powa_overrides(data.get("powa")), powa_tile=number("powa_tile", -1, 255, int),
-                   powa_held_tile=number("powa_held_tile", -1, 255, int),
-                   powa_held_end_tile=number("powa_held_end_tile", -1, 255, int),
+                   arc=number("arc", 0.0, 180.0), held_tile=number("held_tile", -1, MAX_TILE, int),
+                   held_end_tile=number("held_end_tile", -1, MAX_TILE, int), powa_boost=number("powa_boost", *POWA_BOOST),
+                   powa=powa_overrides(data.get("powa")), powa_tile=number("powa_tile", -1, MAX_TILE, int),
+                   powa_held_tile=number("powa_held_tile", -1, MAX_TILE, int),
+                   powa_held_end_tile=number("powa_held_end_tile", -1, MAX_TILE, int),
                    powa_glow=glow_from(data.get("powa_glow", base.powa_glow)))
 
 
@@ -1413,7 +1413,7 @@ class BuyItem:
                    kind=data.get("kind") if data.get("kind") in BUY_KINDS else base.kind,
                    gun=str(data.get("gun", ""))[:MAX_NAME],
                    item=str(data.get("item", ""))[:MAX_NAME], amount=number("amount", 0.0, 100000.0),
-                   price=number("price", 0.0, MAX_MONEY), tile=int(number("tile", -1, 255)),
+                   price=number("price", 0.0, MAX_MONEY), tile=int(number("tile", -1, MAX_TILE)),
                    team=data.get("team") if data.get("team") in SPAWN_TEAMS else 0)
 
 

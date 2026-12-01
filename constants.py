@@ -5,6 +5,9 @@ which matches how walls looked before heights existed.
 """
 TILE = 32                       # texture size in pixels
 ATLAS_COLUMNS = 16              # tiles in one row of the texture atlas (assets/textures.png is 512 pixels wide)
+SHEET_TILES = 256               # tiles in one texture sheet (16 x 16), so in each sheet's slot of the atlas (sheets.py)
+MAX_SHEETS = 16                 # texture sheets a map can be drawn with, the main one included
+MAX_TILE = MAX_SHEETS * SHEET_TILES - 1     # the highest atlas tile index (0-based) anything can name
 
 # view
 WIDTH, HEIGHT = 640, 360        # internal render resolution (16:9)

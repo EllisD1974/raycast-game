@@ -48,6 +48,7 @@ from menu import DIM, GameSettings, Menu
 from physics import look
 from renderer import BACKGROUND, Renderer, fit_rect  # noqa: F401  (re-exported: main.Renderer etc.)
 from session import ClientSession, HostSession, LocalSession
+from sheets import composed_png, watched_files
 from version import label as version_label
 from watch import FileWatcher
 from window import maximize
@@ -253,6 +254,13 @@ class Graphics:
         self.see_through = transparent_tiles(textures)[:len(tiles)]   # tiles with alpha make see-through walls
         self.renderer = Renderer(textures)
 
+    def load_map(self, map_path):
+        """Load the textures the map at `map_path` is drawn with (the main sheet, the global ones and its own: see
+        sheets.py), and return them as the PNG joiners are sent."""
+        png = composed_png(map_path)
+        self.load(png)
+        return png
+
     def make_world(self, level):
         if self.renderer is None:
             raise ValueError("no textures: the host sent none and textures.png is missing here")
@@ -299,13 +307,17 @@ def start_host(graphics, map_path, password, port=net.DEFAULT_PORT, bind="0.0.0.
     """A HostSession playing the map at `map_path`, letting in up to max_players - 1 others who know `password`
     (over Steam with `steam`: they join with our SteamID). Raises if the map or the textures cannot be read, or
     nothing can listen on the port (or Steam cannot be used)."""
-    graphics.load(ATLAS_PATH)                           # (back to our own textures after having joined someone)
+    png = graphics.load_map(map_path)                   # (back to our own textures after having joined someone)
     level = load_or_default(map_path)
     game = Game(level, graphics.make_world(level), character_tile=graphics.character_tile)
     max_clients = max(1, max_players - 1)
     host = steamnet.SteamHost(password, max_clients) if steam else net.Host(password, port, bind, max_clients)
-    with open(ATLAS_PATH, "rb") as f:                   # joiners draw with the host's textures
-        return HostSession(game, host, f.read(), name)
+    return HostSession(game, host, png, name)           # joiners draw with the host's textures
+
+
+def map_watcher(map_path):
+    """A FileWatcher on the map file and every file its textures are read from."""
+    return FileWatcher([map_path] + watched_files(map_path))
 
 
 def reload_game(session, graphics, map_path):
@@ -313,9 +325,7 @@ def reload_game(session, graphics, map_path):
     that changes the map for everyone (the host's Change map). Raises if either cannot be read, leaving the game
     as it was."""
     level = load_or_default(map_path)
-    with open(ATLAS_PATH, "rb") as f:
-        png = f.read()
-    graphics.load(png)
+    png = graphics.load_map(map_path)
     session.reload(level, graphics.make_world(level), graphics.character_tile, png)
 
 
@@ -361,7 +371,8 @@ def home_screen(screen, clock, graphics, settings, note="", events=None):
                 settings.save()
                 try:
                     level = load_or_default(home.map_path())
-                except (OSError, ValueError, KeyError, TypeError) as e:
+                    graphics.load_map(home.map_path())
+                except (OSError, ValueError, KeyError, TypeError, pygame.error) as e:
                     home.say(f"Could not open the map: {e}"[:60], warn=True)
                 else:
                     game = Game(level, graphics.make_world(level), character_tile=graphics.character_tile)
@@ -415,7 +426,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
     """Play `session` until it ends. Returns (quit, why): quit is True when the whole program should close (the
     window was closed, or Exit was picked in a game not started from the home screen); why says why the game
     ended, if not by the player's choice (the host left, the connection dropped)."""
-    watcher = FileWatcher([map_path, ATLAS_PATH]) if map_path else None    # a joiner is sent new maps instead
+    watcher = map_watcher(map_path) if map_path else None                  # a joiner is sent new maps instead
     kick = 0.0                                   # 1 right after a shot, fading to 0 (the gun's recoil)
     hurt = 0.0                                   # the red flash after being hurt, 1 fading to 0
     font = pygame.font.Font(None, 22)
@@ -461,7 +472,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
                         menu.say(f"Could not load it: {e}"[:60], warn=True)
                     else:
                         map_path = menu.map_path = action[4:]
-                        watcher = FileWatcher([map_path, ATLAS_PATH])   # live reload follows the new map
+                        watcher = map_watcher(map_path)                 # live reload follows the new map
                         message, message_left = f"Map changed to {os.path.basename(map_path)}", 3.0
                         menu.hide()
                         mouse.set_captured(True)
@@ -513,6 +524,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
         if watcher and watcher.changed():
             try:
                 reload_game(session, graphics, map_path)
+                watcher = map_watcher(map_path)                 # (a sheet may have been added)
                 message, message_left = "Map reloaded", 2.0
             except (OSError, ValueError, KeyError, TypeError, pygame.error) as e:   # keep playing the old map
                 print(f"Reload failed: {e}")
@@ -642,6 +654,7 @@ def main():
             print(f"Hosting on {bind}:{session.host.port}; others join with --join <your address> <password>")
         else:
             level = load_or_default(map_path)
+            graphics.load_map(map_path)
             session = LocalSession(Game(level, graphics.make_world(level), character_tile=graphics.character_tile),
                                    settings.name)
 

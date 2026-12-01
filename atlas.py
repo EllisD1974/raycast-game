@@ -1,4 +1,5 @@
-"""Loading the texture atlas (assets/textures.png), shared by the game and the editor.
+"""Loading the texture atlas (assets/textures.png, with any other texture sheets put under it: see sheets.py),
+shared by the game and the editor.
 
 The atlas may have an alpha channel (paint it with transparent pixels in any image editor). Tiles
 with any transparent or semi-transparent pixel are see-through when used as walls: fully transparent
@@ -26,10 +27,15 @@ def unpack_atlas(source=ATLAS_PATH, tile=TILE):
         source = io.BytesIO(source)
     atlas = pygame.image.load(source, "textures.png")
     atlas = atlas.convert_alpha() if pygame.display.get_surface() else atlas.convert(32, pygame.SRCALPHA)
+    return slice_tiles(atlas, tile)
+
+
+def slice_tiles(atlas, tile=TILE):
+    """The tile x tile pictures of an atlas picture, row by row."""
     return [
         atlas.subsurface((x, y, tile, tile)).copy()
-        for y in range(0, atlas.get_height(), tile)
-        for x in range(0, atlas.get_width(), tile)
+        for y in range(0, atlas.get_height() - tile + 1, tile)
+        for x in range(0, atlas.get_width() - tile + 1, tile)
     ]
 
 

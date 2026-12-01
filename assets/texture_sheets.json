@@ -1,0 +1,6 @@
+{
+  "sheets": [
+    {"name": "Main", "file": "textures.png", "slot": 0, "scope": "global"},
+    {"name": "weapons", "file": "sheets/weapons.png", "slot": 1, "scope": "global"}
+  ]
+}
