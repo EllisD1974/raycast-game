@@ -1,9 +1,10 @@
 """Menus drawn over the game window: the in-game menu (Esc) and, built the same way, the home screen (home.py).
 
-Pages lays out a page's rows of buttons, text, text boxes and a slider in the middle of the window, draws them, and
+Pages lays out a page's rows of buttons, text, text boxes and sliders in the middle of the window, draws them, and
 turns clicks and keys into actions; a page's rows come from lines(). The in-game Menu has the main page (Resume,
 Settings, Host settings for the host, Exit or Leave game), Settings (mouse sensitivity: a slider to drag and a box to
-type the number in; fullscreen), Host settings (who is playing, Change map) and the list of maps to change to.
+type the number in; the volume and the sound effects' volume, as sliders; fullscreen), Host settings (who is playing,
+Change map) and the list of maps to change to.
 Menu.handle() returns "resume", "exit", "settings" (a setting changed: apply and save them) or "map:<path>" (the
 host wants everyone moved to that map), and main.py does it. The player's settings are kept between runs in a
 small file (GameSettings).
@@ -18,6 +19,9 @@ SETTINGS_PATH = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(os.p
                              "raycast-game", "game.json")
 MIN_SENSITIVITY, MAX_SENSITIVITY = 0.1, 5.0     # times the standard mouse sensitivity
 SLIDER_STEP = 0.05                              # the slider moves the sensitivity in steps of this
+SLIDERS = {"sensitivity": (MIN_SENSITIVITY, MAX_SENSITIVITY, SLIDER_STEP),     # setting -> (least, most, step)
+           "volume": (0.0, 1.0, 0.05), "effects_volume": (0.0, 1.0, 0.05)}
+VOLUME_LABEL_W = 150                            # the name and percent beside a volume slider
 MIN_PLAYERS, MAX_PLAYERS = 2, 16                # the most players a host may let in (themselves included)
 BUTTON_W, BUTTON_H, GAP = 360, 46, 12
 INPUT_W = 90                                    # the box the sensitivity can be typed into, beside its slider
@@ -41,6 +45,8 @@ class GameSettings:
     max_players: int = 8                        # the most players last allowed in when hosting
     name: str = ""                              # what the player is called in the game
     network: str = "ip"                         # how to host and join: "ip" (address and port) or "steam"
+    volume: float = 1.0                         # the master volume, 0 to 1
+    effects_volume: float = 1.0                 # the sound effects' volume, 0 to 1 (times the master volume)
 
     @classmethod
     def load(cls, path=SETTINGS_PATH):
@@ -59,7 +65,8 @@ class GameSettings:
                 setattr(settings, f.name, type(getattr(settings, f.name))(value))
             except (TypeError, ValueError):
                 pass
-        settings.sensitivity = max(MIN_SENSITIVITY, min(MAX_SENSITIVITY, settings.sensitivity))
+        for name, (low, high, _step) in SLIDERS.items():
+            setattr(settings, name, max(low, min(high, getattr(settings, name))))
         settings.max_players = max(MIN_PLAYERS, min(MAX_PLAYERS, settings.max_players))
         if settings.network not in ("ip", "steam"):
             settings.network = "ip"
@@ -143,7 +150,7 @@ class Pages:
         self.list_size = None                   # (rows in that list, rows shown at once), or None: no such list
         self.scroll_grab = None                 # while its bar is dragged: how far down the thumb it was grabbed
         self.message, self.message_color = "", DIM
-        self.dragging = False                   # the sensitivity slider is being dragged
+        self.dragging = None                    # the setting whose slider is being dragged (None: none)
         self.typing = None                      # text being typed into a box (None: not typing)
         self.typing_field = None                # ... and which box
         self.font = pygame.font.Font(None, 30)
@@ -151,7 +158,7 @@ class Pages:
 
     def show(self):
         self.open, self.page, self.message = True, self.FIRST, ""
-        self.dragging, self.typing = False, None
+        self.dragging, self.typing = None, None
 
     def hide(self):
         self.open = False
@@ -176,6 +183,10 @@ class Pages:
         return [[cell("Mouse sensitivity")],
                 [cell("", "slider:sensitivity", width=BUTTON_W - INPUT_W - GAP),
                  cell(shown, "input:sensitivity", width=INPUT_W)],
+                [cell(f"Volume {round(self.settings.volume * 100)}%", width=VOLUME_LABEL_W),
+                 cell("", "slider:volume")],
+                [cell(f"Effects {round(self.settings.effects_volume * 100)}%", width=VOLUME_LABEL_W),
+                 cell("", "slider:effects_volume")],
                 [cell(f"Fullscreen: {'on' if self.settings.fullscreen else 'off'}", "fullscreen")],
                 [cell("Back", "back")]]
 
@@ -272,7 +283,7 @@ class Pages:
             if event.type == pygame.MOUSEMOTION:
                 self.slide_to(event.pos[0], size)
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-                self.dragging = False
+                self.dragging = None
                 return "settings"                       # (applied and saved once, when it is let go)
             return None
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
@@ -289,7 +300,7 @@ class Pages:
             for item in self.items(size):
                 if item.action and item.enabled and item.rect.collidepoint(event.pos):
                     if item.kind == "slider":
-                        self.dragging = True
+                        self.dragging = item.action[7:]
                         self.slide_to(event.pos[0], size)
                         return None
                     if item.kind == "input":
@@ -377,10 +388,10 @@ class Pages:
         text, name, self.typing = self.typing, self.typing_field, None
         return self.set_field(name, text) if keep else None
 
-    # ------------------------------------------------------------------ the sensitivity slider
+    # ------------------------------------------------------------------ the sliders
 
-    def slider_rect(self, size):
-        return next(item.rect for item in self.items(size) if item.kind == "slider")
+    def slider_rect(self, size, name):
+        return next(item.rect for item in self.items(size) if item.action == f"slider:{name}")
 
     @staticmethod
     def track(rect):
@@ -388,12 +399,13 @@ class Pages:
         return rect.x + 14, rect.right - 14
 
     def slide_to(self, x, size):
-        """Set the sensitivity from where along the slider screen column `x` is, in steps of SLIDER_STEP."""
-        start, end = self.track(self.slider_rect(size))
+        """Set the setting whose slider is being dragged from where along it screen column `x` is, in its steps."""
+        name = self.dragging
+        low, high, step = SLIDERS[name]
+        start, end = self.track(self.slider_rect(size, name))
         fraction = max(0.0, min(1.0, (x - start) / max(1, end - start)))
-        value = MIN_SENSITIVITY + fraction * (MAX_SENSITIVITY - MIN_SENSITIVITY)
-        value = round(round(value / SLIDER_STEP) * SLIDER_STEP, 4)
-        self.settings.sensitivity = max(MIN_SENSITIVITY, min(MAX_SENSITIVITY, value))
+        value = round(round((low + fraction * (high - low)) / step) * step, 4)
+        setattr(self.settings, name, max(low, min(high, value)))
 
     # ------------------------------------------------------------------ drawing
 
@@ -420,7 +432,7 @@ class Pages:
         tip = None                                      # the whole text of a cut-short label under the mouse
         for item in self.items(size):
             if item.kind == "slider":
-                self.draw_slider(surface, item.rect, mouse)
+                self.draw_slider(surface, item.rect, mouse, item.action[7:])
                 continue
             if item.kind == "input":
                 self.draw_input(surface, item)
@@ -454,15 +466,16 @@ class Pages:
         hot = self.scroll_grab is not None or track.inflate(12, 0).collidepoint(mouse)
         pygame.draw.rect(surface, TEXT if hot else SCROLL_THUMB, thumb, border_radius=3)
 
-    def draw_slider(self, surface, rect, mouse):
-        """The sensitivity slider: a track filled up to the handle, which sits at the current value."""
+    def draw_slider(self, surface, rect, mouse, name):
+        """A setting's slider: a track filled up to the handle, which sits at the current value."""
         start, end = self.track(rect)
-        fraction = (self.settings.sensitivity - MIN_SENSITIVITY) / (MAX_SENSITIVITY - MIN_SENSITIVITY)
+        low, high, _step = SLIDERS[name]
+        fraction = (getattr(self.settings, name) - low) / (high - low)
         handle = round(start + fraction * (end - start))
         middle = rect.centery
         pygame.draw.rect(surface, TRACK, (start, middle - 3, end - start, 6), border_radius=3)
         pygame.draw.rect(surface, ACCENT, (start, middle - 3, handle - start, 6), border_radius=3)
-        hot = self.dragging or rect.collidepoint(mouse)
+        hot = self.dragging == name or rect.collidepoint(mouse)
         pygame.draw.circle(surface, TEXT if hot else (200, 200, 208), (handle, middle), 11)
         pygame.draw.circle(surface, ACCENT, (handle, middle), 11, 2)
 

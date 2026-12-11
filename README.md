@@ -83,13 +83,42 @@ Walls stop light (a lit room does not light the room behind its wall), but light
 below apart. Only the 12 strongest lights near the camera are used for a picture, and lighting adds a few
 milliseconds to a frame. Like particles, lights are only for looks and are worked out on each player's machine.
 
+## Sound
+
+The game plays a sound when a gun fires (`shot`) or a melee weapon swings (`swing`), a bullet or swing strikes a wall
+(`impact`) or a player or enemy (`hit`), ammo explodes (`explosion`), a gun starts reloading (`reload`), an item is
+picked up or bought (`pickup`), something is bought from the buy menu (`buy`) and a player is hurt (`hurt`).
+Footsteps (`step`, every 1.5 cells walked; further when sprinting, not at all crouched) and landing from a jump or a
+fall (`land`) are off for now: set `FOOTSTEPS = True` in `sound.py` to hear them.
+
+Each is heard from where it happened: quieter with distance (to nothing at its reach, 40 cells for a shot, 60 for an
+explosion), louder in the ear on its side, and muffled through walls, floors and ceilings. Out of a round, you hear
+what the player you watch hears. **Settings** in the Esc menu has a **Volume** and an **Effects** slider, kept between
+runs. Like particles and lights, sounds are worked out on each player's machine; a host tells joiners what to play,
+except their own shots and footsteps, which a joiner plays itself the moment it fires or steps (it does not wait for
+the host to say so).
+
+**A gun's or ammo type's own sounds**: in the editor's Guns section a gun has **Fire sound** (**Swing sound** for a
+melee weapon) and **Reload sound**, and an ammo type **Player hit sound**, **World hit sound** and (when it explodes)
+**Explosion sound**. Each lists every sound in `assets/sounds/`; *(stock ...)* plays the stock one, and picking a sound
+plays it. When you host, joiners are sent the files of the sounds your map names that are not stock ones, as they are
+sent its textures.
+
+The sounds are `assets/sounds/<name>.wav`, made by `python make_sounds.py` from the sfxr settings beside them
+(`<name>.json`). To change one, or make a new one for a gun, design it at [sfxr.me](https://sfxr.me) (jsfxr), copy it
+as JSON, paste it into `<name>.json` and run `python make_sounds.py` again: it renders the `.json` files newer than
+their `.wav` (`--force` renders all of them). A name is letters, digits and `_`. A `.wav` made any other way can be
+dropped in too (mono, 16 bit, 44100 Hz is best); keep it newer than its `.json`, or delete the `.json`, so it is not
+rendered over. A sound can have variants, `<name>-2.wav`, `<name>-3.wav`...: one of them is picked at random each time
+it plays (make_sounds.py renders four footsteps and two landings this way). A sound with no `.wav` is not played.
+
 ## Multiplayer
 
 One player hosts with a password and the others join with it. The host runs the game and sends its map
-(guns, items, effects, lights and all) and its `textures.png` to every joiner as they join, so joiners need
-no map or textures of their own, only the same code.
+(guns, items, effects, lights and all) and its textures (`textures.png` and any other texture sheets the map
+uses) to every joiner as they join, so joiners need no map or textures of their own, only the same code.
 
-To publish an update, save the map (from the editor) or `textures.png` on the host's machine. The host
+To publish an update, save the map (from the editor) or one of its texture sheets on the host's machine. The host
 notices within a second, loads them and sends them to everyone playing, who switch over without
 rejoining. A reload starts everyone over at the map's start with full health and no guns (scores are
 kept), because the new map may not have the old guns. A map or picture that cannot be read is reported on
@@ -282,9 +311,9 @@ of the character pictures (a 32 pixel tile is a whole player) with the grip at t
 side with its muzzle to the left, and seen along the barrel. The side picture is shown as you turn (mirrored when you
 face the other way, narrower when you turn toward or away from the viewer), the end-on one when you face the viewer
 or face away (then it is behind your body). Each shot kicks it back and up for a moment, and each swing of a melee
-weapon jabs it forward. `python make_held.py` painted the stock guns' pictures into
-`textures.png` (rows 11 and 12, the same columns as their first-person pictures); repaint them in any image editor,
-keeping the grip at the middle of the tile.
+weapon jabs it forward. `python make_held.py` paints the stock guns' pictures into the global texture sheet
+`weapons` (`assets/sheets/weapons.png`, rows 11 and 12, the same columns as their first-person pictures); repaint them
+in any image editor, keeping the grip at the middle of the tile.
 
 **Ammunition** is defined in the same section (the Ammunition list under the guns). An ammo type has
 the bullet's sprite, size, speed and range and a damage multiplier (an armour-piercing round might be
@@ -416,9 +445,11 @@ room. Barriers only work on the ground floor (floor 1); they fill its room from 
 ## Layout
 
     main.py, map_editor.py, ...   game and editor source
-    assets/                       textures.png (the texture atlas), character.png (other players' pictures: make_character.py; the pictures of guns
-                                  in their hands in textures.png: make_held.py)
-    maps/                         map.json (default map) and the other maps the game lists
+    assets/                       textures.png (the main texture sheet), character.png (other players' pictures: make_character.py; the pictures of guns
+                                  in their hands in sheets/weapons.png: make_held.py), texture_sheets.json (the global texture sheets:
+                                  the main one and those in assets/sheets/), sounds/ (the sound effects: make_sounds.py)
+    maps/                         map.json (default map) and the other maps the game lists; a map's own texture sheets are in
+                                  its <name>_textures folder
     maps/tests/                   maps made for testing, which the game and editor do not list (items.json has
                                   pickups, guns.json guns, an inventory item and prefabs)
     tests/

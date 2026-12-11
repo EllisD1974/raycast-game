@@ -21,6 +21,10 @@ HIGHLIGHT = (255, 240, 120)
 DIM = (170, 170, 180)
 PERK = (120, 220, 140)
 UNIT = HEIGHT / 8                      # a gun's size of 1.0 draws its 32 pixel tile this many pixels tall
+KICK_DECAY = 6.0                       # kick runs from 1 (a shot) to 0 (settled) in 1 / KICK_DECAY seconds
+KICK_DROP, KICK_SIDE = 0.16, 0.06      # how far a shot throws the gun down and to the right, of its height
+KICK_TILT = 7.0                        # how far a shot tips the gun's muzzle up and out, in degrees
+KICK_GROW = 0.07                       # how much bigger the gun is drawn kicked back toward the eye
 NAME_TEAMMATE, NAME_OPPONENT = (235, 235, 240), (255, 70, 70)   # a name over a teammate's head, and anyone else's
 NAME_DISTANCE = 24.0                   # names further away than this are not shown
 NAME_LIFT = 0.12                       # how far above the head a name floats, in cells
@@ -159,7 +163,8 @@ def ammo_text(state):
 
 def draw_weapon(picture, tiles, state, kick=0.0):
     """The equipped gun at the bottom of the picture (purple and glowing once punched: see powa_art), kicked back by
-    `kick` (0..1) after a shot and dipped while it reloads. A melee weapon swings across to the left and up instead
+    `kick` (0..1) after a shot (thrown down and to the right, tipped up and drawn bigger, as if toward the eye, then
+    easing home) and dipped while it reloads. A melee weapon swings across to the left and up instead
     of kicking back."""
     if state is None:
         return
@@ -175,8 +180,17 @@ def draw_weapon(picture, tiles, state, kick=0.0):
     height = art.get_height() - 2 * margin                  # (the gun's own, without a mo-powa glow around it)
     dip = height * (0.6 if state.reloading else 0.0)
     x = WIDTH // 2 + int(WIDTH * 0.1) - art.get_width() // 2
-    y = HEIGHT - height + 4 + int(kick * height * 0.12) + int(dip) - margin
-    picture.blit(art, (x, y))
+    y = HEIGHT - height + 4 + int(dip) - margin
+    recoil = kick * kick * (3.0 - 2.0 * kick)               # thrown back at once, easing home as kick runs out
+    if recoil <= 0.0:
+        picture.blit(art, (x, y))
+        return
+    center_x = x + art.get_width() / 2 + recoil * height * KICK_SIDE
+    center_y = y + art.get_height() / 2 + recoil * height * KICK_DROP
+    grow = 1.0 + recoil * KICK_GROW
+    kicked = pygame.transform.scale(art, (round(art.get_width() * grow), round(art.get_height() * grow)))
+    kicked = pygame.transform.rotate(kicked, -recoil * KICK_TILT)      # (crisp pixels, as weapon_picture)
+    picture.blit(kicked, kicked.get_rect(center=(round(center_x), round(center_y))))
 
 
 def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0, money=False, team=None, buy_key=False,

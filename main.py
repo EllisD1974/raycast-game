@@ -1,12 +1,13 @@
 """A simple raycaster with textured walls, floors, ceilings, stairs, ramps and variable heights.
 
 Run:  python make_atlas.py   (once: creates assets/textures.png, the 32x32 texture map)
+      python make_sounds.py  (once: creates the sound effects in assets/sounds/)
       python main.py         the home screen: host a game (pick a map, a password and the most players), join one
                              (the host's IP address, port and password), or change the settings; then, in the game:
           mouse            look around (left/right turns, up/down tilts the view, up to 45 degrees)
           WASD / arrows    move (the left/right arrows turn too); hold SHIFT to sprint, CTRL to crouch
           SPACE jump, TAB let go of / take back the mouse, F11 fullscreen
-          ESC the menu: resume, settings (mouse sensitivity, fullscreen), host settings (the host can
+          ESC the menu: resume, settings (mouse sensitivity, volume, fullscreen), host settings (the host can
                         move everyone to another map) and exit
           B   the buy menu, on maps whose settings have one: click an entry to buy it
           E   (hold) plant the bomb in a bomb site, or defuse it; G throws the bomb (bomb defusal)
@@ -40,14 +41,16 @@ from buymenu import BuyMenu
 from character import character_tiles, sheet_tiles
 from constants import FPS_CAP, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
 from game import NO_TEAM, Events, Game, Inputs, next_watch
-from hud import (draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact, draw_names, draw_offer, draw_rebuild,
-                 draw_round, hurt_flash)
+from hud import (KICK_DECAY, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact, draw_names, draw_offer,
+                 draw_rebuild, draw_round, hurt_flash)
 from home import Home
 from mapfile import KOTH_NAMES, MAP_PATH, TEAM_TITLES, load_or_default
 from menu import DIM, GameSettings, Menu
 from physics import look
 from renderer import BACKGROUND, Renderer, fit_rect  # noqa: F401  (re-exported: main.Renderer etc.)
 from session import ClientSession, HostSession, LocalSession
+from sound import Audio
+from sheets import composed_png, watched_files
 from version import label as version_label
 from watch import FileWatcher
 from window import maximize
@@ -253,6 +256,13 @@ class Graphics:
         self.see_through = transparent_tiles(textures)[:len(tiles)]   # tiles with alpha make see-through walls
         self.renderer = Renderer(textures)
 
+    def load_map(self, map_path):
+        """Load the textures the map at `map_path` is drawn with (the main sheet, the global ones and its own: see
+        sheets.py), and return them as the PNG joiners are sent."""
+        png = composed_png(map_path)
+        self.load(png)
+        return png
+
     def make_world(self, level):
         if self.renderer is None:
             raise ValueError("no textures: the host sent none and textures.png is missing here")
@@ -299,13 +309,17 @@ def start_host(graphics, map_path, password, port=net.DEFAULT_PORT, bind="0.0.0.
     """A HostSession playing the map at `map_path`, letting in up to max_players - 1 others who know `password`
     (over Steam with `steam`: they join with our SteamID). Raises if the map or the textures cannot be read, or
     nothing can listen on the port (or Steam cannot be used)."""
-    graphics.load(ATLAS_PATH)                           # (back to our own textures after having joined someone)
+    png = graphics.load_map(map_path)                   # (back to our own textures after having joined someone)
     level = load_or_default(map_path)
     game = Game(level, graphics.make_world(level), character_tile=graphics.character_tile)
     max_clients = max(1, max_players - 1)
     host = steamnet.SteamHost(password, max_clients) if steam else net.Host(password, port, bind, max_clients)
-    with open(ATLAS_PATH, "rb") as f:                   # joiners draw with the host's textures
-        return HostSession(game, host, f.read(), name)
+    return HostSession(game, host, png, name)           # joiners draw with the host's textures
+
+
+def map_watcher(map_path):
+    """A FileWatcher on the map file and every file its textures are read from."""
+    return FileWatcher([map_path] + watched_files(map_path))
 
 
 def reload_game(session, graphics, map_path):
@@ -313,16 +327,16 @@ def reload_game(session, graphics, map_path):
     that changes the map for everyone (the host's Change map). Raises if either cannot be read, leaving the game
     as it was."""
     level = load_or_default(map_path)
-    with open(ATLAS_PATH, "rb") as f:
-        png = f.read()
-    graphics.load(png)
+    png = graphics.load_map(map_path)
     session.reload(level, graphics.make_world(level), graphics.character_tile, png)
 
 
-def apply_settings(settings, screen, mouse=None):
+def apply_settings(settings, screen, mouse=None, audio=None):
     """Use the player's settings (changed in a menu) and keep them for next time."""
     if mouse is not None:
         mouse.sensitivity = MOUSE_SENSITIVITY * settings.sensitivity
+    if audio is not None:
+        audio.set_volume(settings.volume, settings.effects_volume)
     if settings.fullscreen != screen.fullscreen:
         screen.toggle_fullscreen()
     settings.save()
@@ -361,7 +375,8 @@ def home_screen(screen, clock, graphics, settings, note="", events=None):
                 settings.save()
                 try:
                     level = load_or_default(home.map_path())
-                except (OSError, ValueError, KeyError, TypeError) as e:
+                    graphics.load_map(home.map_path())
+                except (OSError, ValueError, KeyError, TypeError, pygame.error) as e:
                     home.say(f"Could not open the map: {e}"[:60], warn=True)
                 else:
                     game = Game(level, graphics.make_world(level), character_tile=graphics.character_tile)
@@ -411,11 +426,14 @@ def home_screen(screen, clock, graphics, settings, note="", events=None):
         screen.show(backdrop, overlay)
 
 
-def play(screen, clock, graphics, settings, session, map_path, from_home=False):
+def play(screen, clock, graphics, settings, session, map_path, from_home=False, audio=None):
     """Play `session` until it ends. Returns (quit, why): quit is True when the whole program should close (the
     window was closed, or Exit was picked in a game not started from the home screen); why says why the game
-    ended, if not by the player's choice (the host left, the connection dropped)."""
-    watcher = FileWatcher([map_path, ATLAS_PATH]) if map_path else None    # a joiner is sent new maps instead
+    ended, if not by the player's choice (the host left, the connection dropped). `audio` (an Audio) plays the
+    game's sounds; without it the game is silent."""
+    if audio is not None:
+        audio.set_volume(settings.volume, settings.effects_volume)
+    watcher = map_watcher(map_path) if map_path else None                  # a joiner is sent new maps instead
     kick = 0.0                                   # 1 right after a shot, fading to 0 (the gun's recoil)
     hurt = 0.0                                   # the red flash after being hurt, 1 fading to 0
     font = pygame.font.Font(None, 22)
@@ -453,7 +471,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
                 elif action == "exit":
                     running, quit_all = False, not from_home    # (from the home screen: back to it)
                 elif action == "settings":
-                    apply_settings(settings, screen, mouse)
+                    apply_settings(settings, screen, mouse, audio)
                 elif action and action.startswith("map:"):
                     try:
                         reload_game(session, graphics, action[4:])      # everyone moves to the new map
@@ -461,7 +479,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
                         menu.say(f"Could not load it: {e}"[:60], warn=True)
                     else:
                         map_path = menu.map_path = action[4:]
-                        watcher = FileWatcher([map_path, ATLAS_PATH])   # live reload follows the new map
+                        watcher = map_watcher(map_path)                 # live reload follows the new map
                         message, message_left = f"Map changed to {os.path.basename(map_path)}", 3.0
                         menu.hide()
                         mouse.set_captured(True)
@@ -513,6 +531,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
         if watcher and watcher.changed():
             try:
                 reload_game(session, graphics, map_path)
+                watcher = map_watcher(map_path)                 # (a sheet may have been added)
                 message, message_left = "Map reloaded", 2.0
             except (OSError, ValueError, KeyError, TypeError, pygame.error) as e:   # keep playing the old map
                 print(f"Reload failed: {e}")
@@ -527,7 +546,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
             quit_all = quit_all or not from_home
         if happened.fired:
             kick = 1.0
-        kick = max(0.0, kick - dt * 8.0)
+        kick = max(0.0, kick - dt * KICK_DECAY)
         hurt = hurt_flash(hurt, happened.hurt, dt)
         if happened.picked:
             message, message_left = ", ".join(happened.picked), 1.5
@@ -551,7 +570,12 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
             watching_id = None
         watch_step = 0
         session.watch(watching_id)
-        picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden), session.lighting())
+        sounds, files = session.take_sounds(), session.take_sound_files()
+        if audio is not None:
+            audio.add_files(files)                          # (a joiner: the map's own sounds, from the host)
+            audio.play(sounds, camera, session.world)       # heard from where we look from (a teammate, when out)
+        picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden), session.lighting(),
+                                         session.lines())
         draw_names(picture, name_font, graphics.renderer, camera, session.labels(hidden), me.team)
         draw_hurt(picture, hurt)                            # (under the HUD, which stays easy to read)
         rules = session.level.settings
@@ -585,6 +609,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
 
 
 def main():
+    pygame.mixer.pre_init(44100, -16, 2, 512)       # (a small buffer: a shot is heard as it is fired)
     pygame.init()
     # A normal resizable window: the picture is scaled onto it by Screen (on the graphics card), not by
     # pygame.display, so mouse movement arrives in plain screen pixels.
@@ -592,6 +617,7 @@ def main():
     clock = pygame.time.Clock()
     graphics = Graphics()
     settings = GameSettings.load()
+    audio = Audio()
     if os.path.exists(ATLAS_PATH):
         graphics.load(ATLAS_PATH)
     # Started with --map (the map editor's Play), --host, --join or --snapshot: straight into that game.
@@ -605,7 +631,7 @@ def main():
             started = home_screen(screen, clock, graphics, settings, why)
             if started is None:
                 break
-            quit_all, why = play(screen, clock, graphics, settings, *started, from_home=True)
+            quit_all, why = play(screen, clock, graphics, settings, *started, from_home=True, audio=audio)
             if quit_all:
                 break
         pygame.quit()
@@ -641,6 +667,7 @@ def main():
             print(f"Hosting on {bind}:{session.host.port}; others join with --join <your address> <password>")
         else:
             level = load_or_default(map_path)
+            graphics.load_map(map_path)
             session = LocalSession(Game(level, graphics.make_world(level), character_tile=graphics.character_tile),
                                    settings.name)
 
@@ -662,7 +689,7 @@ def main():
     maximize(screen.window)          # the game opens maximized; the picture scales to fit
     if settings.fullscreen:
         screen.toggle_fullscreen()
-    play(screen, clock, graphics, settings, session, map_path)
+    play(screen, clock, graphics, settings, session, map_path, audio=audio)
     pygame.quit()
 
 

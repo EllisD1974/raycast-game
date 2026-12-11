@@ -63,6 +63,19 @@ Textures: edit textures.png in any image editor and the editor picks the change 
 within a moment (the atlas, the map and the 3D view all update); F6 or the "Reload tex" button
 does it on demand. A file that can't be read leaves the old textures in place.
 
+Texture sheets: textures.png is the main sheet; the row over the atlas shows which sheet the atlas
+shows (click it for the list of them, and to switch), "New" makes another and "Edit" renames the one
+shown, changes whether it is global or the map's own, or removes it. A sheet is a picture of up to
+16 x 16 tiles; a new one shows the magenta/black "missing texture" checker in every tile, as
+textures.png's unused tiles do (draw on it in any image editor, as on textures.png), or is a copy of a
+PNG dropped on the editor's window (the checker in the tiles it does not reach). A global sheet (in assets/sheets/) can be used by every map; a
+map's own (in the <map name>_textures folder next to the map file) only by that map. The main sheet
+is always global. Each sheet keeps its own range of map ids (shown in the list), so making or
+removing one never changes the tiles already painted with another (see sheets.py).
+"Open" shows the sheet in the atlas in another program, to draw on it; "..." (or right-clicking Open)
+picks which: the system default, one of the image editors found on this computer, or any program
+(type or paste its path, or drop it on the window). The choice is kept for you in editor.json.
+
 Rulers along the top and left of the map count the cells (a tick on every grid line, numbers as often as
 they fit), light up the cell under the mouse, and mark the middle of the map on each axis with a triangle,
 as do small triangles on the map's border.
@@ -174,7 +187,9 @@ its bullets come from (in cells from the usual muzzle point in front
 of the eye; a gun held low and to the right is about 0, 0.3, -0.25), and its muzzle effect and flash come from there
 too; the bullets still fly along the aim. A gun's Muzzle effect, an ammo type's Trail effect and an item's Emits each have a "Start offset" row: leave it on
 "Effect's own", or choose "Override" to say where that effect starts for this gun, ammo type or item (a gun's and an
-ammo type's are ahead, to the right and up of the muzzle or bullet; an item's are east, south and up). Click a Sprite row and then a tile in the atlas to set that picture. A gun's "Held (side)"
+ammo type's are ahead, to the right and up of the muzzle or bullet; an item's are east, south and up). Click a Sprite row and then a tile in the atlas to set that picture. A gun's "Fire sound" ("Swing sound") and "Reload sound",
+and an ammo type's "Player hit sound", "World hit sound" and "Explosion sound", pick one of the sounds in assets/sounds/
+("(stock ...)" plays the game's own); picking one plays it. A gun's "Held (side)"
 and "Held (end on)" rows are the pictures of it in other players' hands (at the character pictures' scale, grip at
 the tile's middle: see make_held.py), set the same way; "none" draws nothing in their hands. Hand a gun
 out with an item whose effect is "Give a gun" (or "Give ammo"); an "Inventory item" effect puts a
@@ -241,8 +256,10 @@ from dataclasses import astuple
 import numpy as np
 import pygame
 
-from atlas import ATLAS_PATH, atlas_array, transparent_tiles, unpack_atlas
+from atlas import ATLAS_PATH, atlas_array, slice_tiles, transparent_tiles
 from character import sheet_names
+import openwith
+import sheets
 from constants import FOV_DEG, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIGHT, TILE, WIDTH
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
@@ -270,6 +287,7 @@ from details import PANE_WIDTH, Field
 from inventory import GunState
 from gunpreview import GunPreview
 from projectiles import MUZZLE
+from sound import Audio, sound_names
 from particles import UP, ParticleSystem, placement
 from preview import Preview
 from trigger_editor import LogicEditor
@@ -278,13 +296,14 @@ from window import maximize
 
 TOOLBAR_H, STATUS_H = 128, 26
 ROW_Y = (6, 47, 88)                             # top of each of the three toolbar rows
-TEXTURE_CHECK_SECONDS = 0.5                    # how often textures.png is checked for changes
+TEXTURE_CHECK_SECONDS = 0.5                    # how often the texture sheets are checked for changes
 REFIT_SECONDS = 1.5                             # after startup, resizes re-fit the map to the window
 RESIZE_EVENTS = tuple(getattr(pygame, name) for name in
                       ("VIDEORESIZE", "WINDOWRESIZED", "WINDOWSIZECHANGED", "WINDOWMAXIMIZED")
                       if hasattr(pygame, name))
 DROPDOWN_W, ITEM_H = 230, 30
-ATLAS_X, ATLAS_Y = 8, TOOLBAR_H + 8
+SHEET_BAR_H = 34 + 8                            # the row of texture sheet controls over the atlas
+ATLAS_X, ATLAS_Y = 8, TOOLBAR_H + 8 + SHEET_BAR_H
 PANEL_W = 512 + 2 * 8
 ATLAS_ZOOMS = (1.0, 1.5, 2.0, 3.0, 4.0)        # how far the atlas panel zooms in (the wheel over it)
 DEFAULT_SHOW_PREVIEW = True                     # the live 3D view opens with the editor (V toggles it)
@@ -335,7 +354,8 @@ SHADE = (0, 0, 0, 150)                          # dims the editor behind a dialo
 MAP_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_")
 MAX_MAP_NAME = 40                               # characters in a map's file name (without .json)
 SETTINGS_PATH = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".config"),
-                             "raycast-game", "editor.json")    # remembers the map edited last
+                             "raycast-game", "editor.json")    # the person's own: the map edited last, settings
+MAX_APP_PATH = 400                              # characters in the path of the program sheets are opened with
 OPEN_ROWS, OPEN_ROW_H = 12, 26                  # Open dialog: map names shown at once, and their row height
 DOUBLE_CLICK = 0.4                              # seconds between two clicks on a map that open it
 
@@ -523,6 +543,11 @@ def barricade_icon(barricade):
     return barricade.stages[0] if barricade.stages else barricade.tile
 
 
+def short_path(path):
+    """The last folder and the file name of a path (how a texture sheet's picture is named to the person editing)."""
+    return "/".join((os.path.basename(os.path.dirname(path)), os.path.basename(path)))
+
+
 def curve_text(points):
     """A curve of rounds (mapfile.curve_at) in words: "6 in round 1, 18 in round 5, 40 in round 10"."""
     return ", ".join(f"{value:g} in round {x}" for x, value in points)
@@ -590,10 +615,28 @@ def last_map(settings=SETTINGS_PATH):
 
 def remember_map(path, settings=SETTINGS_PATH):
     """Remember `path` in `settings` as the map edited last. Not being able to write it changes nothing else."""
+    save_setting("last_map", os.path.abspath(path), settings)
+
+
+def read_settings(settings=SETTINGS_PATH):
+    """Everything kept in the editor's settings file ({} if there is none or it cannot be read)."""
+    try:
+        with open(settings, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_setting(key, value, settings=SETTINGS_PATH):
+    """Keep `value` under `key` in the settings file, with the rest of it as it was. Not being able to write it
+    changes nothing else."""
+    data = read_settings(settings)
+    data[key] = value
     try:
         os.makedirs(os.path.dirname(settings), exist_ok=True)
         with open(settings, "w", encoding="utf-8") as f:
-            json.dump({"last_map": os.path.abspath(path)}, f)
+            json.dump(data, f, indent=2)
     except OSError:
         pass
 
@@ -606,9 +649,17 @@ class Editor(LogicEditor):
         self.settings = settings
         if settings:
             remember_map(path, settings)
+        self.audio = None                       # plays a sound as it is picked for a gun or ammo (see hear())
         self._scaled = {}
-        self._atlas_stamp = None                # modification time of textures.png when last loaded
-        self._atlas_check = 0.0                 # when textures.png was last checked for changes
+        self._atlas_stamp = None                # modification times of the texture sheets' files when last loaded
+        self._atlas_check = 0.0                 # when they were last checked for changes
+        self.sheet_slot = 0                     # the slot of the texture sheet the atlas panel shows (sheets.py)
+        self.sheet_menu_open = False            # the list of texture sheets is open
+        self.sheet_dialog = None                # the New / Edit texture sheet dialog's state (a dict), while open
+        app = read_settings(settings).get("sheet_app", "") if settings else ""
+        self.sheet_app = app if isinstance(app, str) else ""    # the program Open shows sheets in ("": the system's)
+        self.open_with = None                   # the Open with dialog's state (a dict), while open
+        self._known_editors = None              # the image editors found here (openwith.known_editors), once looked for
         self.load_textures()
         self.font = pygame.font.SysFont("consolas,dejavusansmono,monospace", 15)
         self.small = pygame.font.SysFont("consolas,dejavusansmono,monospace", 13)
@@ -727,14 +778,19 @@ class Editor(LogicEditor):
     # ---------------------------------------------------------------- textures
 
     def load_textures(self):
-        """(Re)read textures.png: the tiles, the atlas picture and everything derived from them."""
-        tiles = unpack_atlas(ATLAS_PATH)
-        atlas_img = pygame.image.load(ATLAS_PATH).convert_alpha()           # keeps transparent pixels
-        self.tiles, self.atlas_img = tiles, atlas_img
+        """(Re)read the texture sheets this map is drawn with (textures.png, the global ones and the map's own): the
+        tiles, the atlas picture of the sheet shown and everything derived from them."""
+        self.sheets = sheets.sheets_for(self.path)
+        self.atlas_full = sheets.compose(self.sheets)                       # every sheet in its slot; keeps alpha
+        tiles = slice_tiles(self.atlas_full)
+        self.tiles = tiles
+        if self.shown_sheet() is None:
+            self.sheet_slot = 0
+        self.atlas_img = self.atlas_full.subsurface(self.sheet_band()).copy()
         self.transparent = transparent_tiles(atlas_array(tiles))           # per tile: any see-through pixel?
-        self.atlas_backdrop = self._make_backdrop(atlas_img.get_size())
-        self.atlas_cols = atlas_img.get_width() // TILE
-        self.atlas_rows = atlas_img.get_height() // TILE
+        self.atlas_backdrop = self._make_backdrop(self.atlas_img.get_size())
+        self.atlas_cols = self.atlas_img.get_width() // TILE
+        self.atlas_rows = self.atlas_img.get_height() // TILE
         self.atlas_grid = self._make_atlas_grid()
         self.atlas_zoom = getattr(self, "atlas_zoom", 1.0)              # (a reload keeps the atlas zoom)
         self.atlas_scroll = getattr(self, "atlas_scroll", [0, 0])       # zoomed atlas pixels left of / above the view
@@ -748,27 +804,30 @@ class Editor(LogicEditor):
         if getattr(self, "preview", None) is not None:
             self.preview.set_textures(atlas_array(tiles))
 
-    @staticmethod
-    def _atlas_mtime():
-        try:
-            return os.stat(ATLAS_PATH).st_mtime_ns
-        except OSError:
-            return None
+    def _atlas_mtime(self):
+        """When each file the textures are read from (the sheets and their lists) was last changed."""
+        stamps = []
+        for path in sheets.watched_files(self.path):
+            try:
+                stamps.append(os.stat(path).st_mtime_ns)
+            except OSError:
+                stamps.append(None)
+        return tuple(stamps)
 
     def reload_textures(self, automatic=False):
-        """Reload textures.png after it was edited. A file that cannot be read (missing, or caught
-        half-written) leaves the textures as they were."""
+        """Reload the texture sheets after one was edited. A file that cannot be read (the main sheet missing,
+        or caught half-written) leaves the textures as they were."""
         try:
             self.load_textures()
         except (pygame.error, OSError, ValueError) as error:
             if not automatic:
                 self.say(f"Could not reload the textures: {error}")
             return False
-        self.say("Textures reloaded" + (" (textures.png changed)" if automatic else ""))
+        self.say("Textures reloaded" + (" (a texture sheet changed)" if automatic else ""))
         return True
 
     def watch_textures(self, now=None):
-        """Reload by itself when textures.png changes on disk, checking twice a second."""
+        """Reload by itself when a texture sheet changes on disk, checking twice a second."""
         now = time.time() if now is None else now
         if now - self._atlas_check < TEXTURE_CHECK_SECONDS:
             return
@@ -777,6 +836,425 @@ class Editor(LogicEditor):
         if stamp is not None and stamp != self._atlas_stamp:
             self._atlas_stamp = stamp               # a failed attempt is retried only after another change
             self.reload_textures(automatic=True)
+
+    # ---------------------------------------------------------------- texture sheets
+
+    def shown_sheet(self):
+        """The texture sheet the atlas panel shows (None if it is no longer there)."""
+        return next((s for s in self.sheets if s.slot == self.sheet_slot), None)
+
+    def sheet_band(self, slot=None):
+        """Where a slot's sheet is in the whole atlas picture."""
+        slot = self.sheet_slot if slot is None else slot
+        return pygame.Rect(0, slot * sheets.SHEET_SIZE[1], *sheets.SHEET_SIZE)
+
+    @property
+    def sheet_base(self):
+        """The atlas index of the shown sheet's first tile."""
+        return self.sheet_slot * sheets.SHEET_TILES
+
+    def show_sheet(self, slot):
+        """Show the texture sheet in `slot` in the atlas panel (the selection stays as it is)."""
+        if slot == self.sheet_slot or not any(s.slot == slot for s in self.sheets):
+            return
+        self.sheet_slot = slot
+        self.atlas_img = self.atlas_full.subsurface(self.sheet_band()).copy()
+        self._atlas_zoomed = {}
+        self.atlas_scroll = [0, 0]
+        self.atlas_drag = None
+
+    def follow_selection(self):
+        """Show the sheet the first selected tile is on (after Pick took a tile from the map)."""
+        if self.selection:
+            self.show_sheet(sheets.slot_of(min(self.selection)))
+
+    def map_folders(self):
+        """The folders whose maps' own sheets a new global sheet keeps clear of (see sheets.used_slots)."""
+        return {self.map_folder(), os.path.dirname(os.path.abspath(MAP_PATH))}
+
+    def sheet_bar_rects(self):
+        """(the sheet list button, New, Edit, Open, the "..." that picks Open's program) in the row over the atlas."""
+        y = TOOLBAR_H + 8
+        choose = pygame.Rect(PANEL_W - ATLAS_X - 34, y, 34, 34)
+        opener = pygame.Rect(choose.x - 2 - 60, y, 60, 34)
+        edit = pygame.Rect(opener.x - 4 - 60, y, 60, 34)
+        new = pygame.Rect(edit.x - 4 - 60, y, 60, 34)
+        return pygame.Rect(ATLAS_X, y, new.x - 4 - ATLAS_X, 34), new, edit, opener, choose
+
+    def sheet_menu_items(self):
+        """[(rect, label, slot)] of the open list of texture sheets: a row for each, then "new" for a new one."""
+        listing = self.sheet_bar_rects()[0]
+        rows = [(f"{s.label()}   ids {s.first + 1}-{s.first + sheets.SHEET_TILES}", s.slot) for s in self.sheets]
+        rows.append(("+ New texture sheet...", "new"))
+        return [(pygame.Rect(listing.x, listing.bottom + 2 + i * ITEM_H, PANEL_W - 2 * ATLAS_X, ITEM_H), label, key)
+                for i, (label, key) in enumerate(rows)]
+
+    def sheet_bar_click(self, pos, button=1):
+        """A click on the row over the atlas; True if it was on one of its buttons. A right-click on Open (as a click
+        on the "..." beside it) picks the program it opens sheets in."""
+        listing, new, edit, opener, choose = self.sheet_bar_rects()
+        if button == 3 and opener.collidepoint(pos):
+            self.start_open_with()
+        elif button != 1:
+            return False
+        elif listing.collidepoint(pos):
+            self.sheet_menu_open = True
+        elif new.collidepoint(pos):
+            self.start_sheet_dialog()
+        elif edit.collidepoint(pos):
+            self.start_sheet_dialog(self.shown_sheet())
+        elif opener.collidepoint(pos):
+            self.open_sheet()
+        elif choose.collidepoint(pos):
+            self.start_open_with()
+        else:
+            return False
+        return True
+
+    # ---------------------------------------------------------------- opening a sheet in another program
+
+    def open_sheet(self):
+        """Open the shown sheet's picture in the program picked for it (the editor picks up the changes once that
+        program saves it)."""
+        sheet = self.shown_sheet()
+        if sheet is None:
+            return
+        name = openwith.app_name(self.sheet_app)
+        try:
+            openwith.open_file(sheet.path, self.sheet_app)
+        except OSError as e:
+            self.say(f"Could not open {os.path.basename(sheet.path)} in {name}: {e.strerror or e}"
+                     " (... or right-click Open picks the program)", 8)
+            return
+        self.say(f"Opened {os.path.basename(sheet.path)} in {name}: saving it there updates the atlas here", 6)
+
+    def known_editors(self):
+        if self._known_editors is None:
+            self._known_editors = openwith.known_editors()
+        return self._known_editors
+
+    def start_open_with(self):
+        """Open the dialog that picks the program Open shows texture sheets in."""
+        self.sheet_menu_open = False
+        self.open_with = {"app": self.sheet_app, "error": ""}
+
+    def finish_open_with(self, commit=True):
+        """Keep the program picked in the dialog (for this person, in the editor's settings file)."""
+        d = self.open_with
+        if not commit:
+            self.open_with = None
+            return
+        app = d["app"].strip().strip('"')
+        if not openwith.usable(app):
+            d["error"] = "There is no program there: pick one above, or type, paste or drop its path"
+            return
+        self.open_with, self.sheet_app = None, app
+        if self.settings:
+            save_setting("sheet_app", app, self.settings)
+        self.say(f"Open shows texture sheets in {openwith.app_name(app)}")
+
+    def open_with_rects(self):
+        """{part: rect} of the Open with dialog: "default", the image editors found ("app0", "app1", ...), the path
+        field, Save and Cancel."""
+        w, h = self._size()
+        apps = self.known_editors()
+        rows = (len(apps) + 1 + 1) // 2                     # (the system default and the editors, two to a row)
+        box = pygame.Rect(0, 0, min(600, w - 20), 62 + rows * 38 + 26 + 32 + 22 + 16 + 32 + 16)
+        box.center = (w // 2, h // 2)
+        half = (box.w - 40 - 8) // 2
+        parts = {"box": box}
+        for i, key in enumerate(["default"] + [f"app{j}" for j in range(len(apps))]):
+            parts[key] = pygame.Rect(box.x + 20 + (i % 2) * (half + 8), box.y + 62 + (i // 2) * 38, half, 32)
+        parts["field"] = pygame.Rect(box.x + 20, box.y + 62 + rows * 38 + 26, box.w - 40, 32)
+        parts["cancel"] = pygame.Rect(box.right - 20 - 100, box.bottom - 16 - 32, 100, 32)
+        parts["ok"] = pygame.Rect(parts["cancel"].x - 12 - 100, parts["cancel"].y, 100, 32)
+        return parts
+
+    def open_with_click(self, pos):
+        d, apps = self.open_with, self.known_editors()
+        for part, rect in self.open_with_rects().items():
+            if part in ("box", "field") or not rect.collidepoint(pos):
+                continue
+            if part == "default":
+                d["app"], d["error"] = "", ""
+            elif part.startswith("app"):
+                d["app"], d["error"] = apps[int(part[3:])][1], ""
+            else:
+                self.finish_open_with(part == "ok")
+            return
+
+    def open_with_key(self, e):
+        d, char = self.open_with, getattr(e, "unicode", "")
+        if e.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            self.finish_open_with(True)
+        elif e.key == pygame.K_ESCAPE:
+            self.finish_open_with(False)
+        elif e.key == pygame.K_BACKSPACE:
+            d["app"], d["error"] = d["app"][:-1], ""
+        elif e.key == pygame.K_v and getattr(e, "mod", 0) & pygame.KMOD_CTRL:
+            try:
+                pasted = pygame.scrap.get_text() or ""
+            except (pygame.error, AttributeError):
+                pasted = ""
+            d["app"], d["error"] = (d["app"] + pasted.strip().strip('"'))[:MAX_APP_PATH], ""
+        elif char and char.isprintable() and len(d["app"]) < MAX_APP_PATH:
+            d["app"], d["error"] = d["app"] + char, ""
+
+    def draw_open_with(self, screen):
+        """The Open with dialog over a dimmed editor."""
+        d = self.open_with
+        if d is None:
+            return
+        self.draw_shade(screen)
+        parts, apps = self.open_with_rects(), self.known_editors()
+        box, field = parts["box"], parts["field"]
+        pygame.draw.rect(screen, PANEL_BG, box, border_radius=6)
+        pygame.draw.rect(screen, GRID, box, 1, border_radius=6)
+        screen.blit(self.font.render("Open texture sheets with", True, ACCENT), (box.x + 20, box.y + 14))
+        screen.blit(self.small.render("What the Open button shows the sheet in (saved for you, on this computer):",
+                                      True, DIM), (box.x + 20, box.y + 40))
+        picked = os.path.normcase(d["app"].strip().strip('"'))
+        choices = [("default", "System default", "")] + [(f"app{i}", name, path) for i, (name, path) in enumerate(apps)]
+        for part, text, path in choices:
+            rect = parts[part]
+            on = picked == os.path.normcase(path)
+            pygame.draw.rect(screen, BUTTON_ON if on else (BUTTON_HOT if rect.collidepoint(self.mouse) else BUTTON),
+                             rect, border_radius=4)
+            shown = self.font.render(text, True, TEXT)
+            screen.blit(shown, shown.get_rect(center=rect.center))
+        screen.blit(self.small.render("Or any program: type or paste (Ctrl+V) its path, or drop it on the window",
+                                      True, DIM), (box.x + 20, field.y - 20))
+        pygame.draw.rect(screen, (24, 26, 32), field, border_radius=4)
+        pygame.draw.rect(screen, ACCENT, field, 2, border_radius=4)
+        caret = "|" if int(time.time() * 2) % 2 == 0 else ""
+        text = d["app"] + caret
+        while text and self.font.size(text)[0] > field.w - 16:      # (a long path shows its end)
+            text = text[1:]
+        screen.blit(self.font.render(text, True, TEXT), (field.x + 8, field.y + 8))
+        note, color = (d["error"], WARN) if d["error"] else (
+            f"Opens in {openwith.app_name(d['app'].strip().strip(chr(34)))}", DIM)
+        self.blit_fitted(screen, self.small, note, color, (box.x + 20, field.bottom + 8), box.right - 20)
+        for part, label in (("ok", "Save"), ("cancel", "Cancel")):
+            rect = parts[part]
+            pygame.draw.rect(screen, BUTTON_HOT if rect.collidepoint(self.mouse) else BUTTON, rect, border_radius=4)
+            shown = self.font.render(label, True, TEXT)
+            screen.blit(shown, shown.get_rect(center=rect.center))
+
+    def sheet_menu_click(self, pos):
+        self.sheet_menu_open = False
+        for rect, _label, key in self.sheet_menu_items():
+            if rect.collidepoint(pos):
+                if key == "new":
+                    self.start_sheet_dialog()
+                else:
+                    self.show_sheet(key)
+                    self.say(f"Showing texture sheet {self.shown_sheet().label()}")
+                return
+
+    def start_sheet_dialog(self, sheet=None, source=None):
+        """Open the dialog that makes a texture sheet (`sheet` None: an unused one, or one starting from the picture at
+        `source`) or changes one: its name, and whether every map or only this one uses it."""
+        self.sheet_menu_open = False
+        if sheet is None:
+            names = {s.name.lower() for s in self.sheets}
+            base = os.path.splitext(os.path.basename(source))[0][:sheets.MAX_SHEET_NAME] if source else "Sheet"
+            name, n = base, 2
+            while name.lower() in names:
+                name, n = f"{base[:sheets.MAX_SHEET_NAME - 4]} {n}", n + 1
+            self.sheet_dialog = {"sheet": None, "name": name, "scope": sheets.MAP, "source": source}
+        else:
+            self.sheet_dialog = {"sheet": sheet, "name": sheet.name, "scope": sheet.scope, "source": None}
+        self.sheet_dialog.update(error="", remove=False)
+
+    def set_sheet_scope(self, scope):
+        d = self.sheet_dialog
+        if d["sheet"] is not None and d["sheet"].main:
+            d["error"] = "The main sheet is always global"
+        else:
+            d["scope"], d["error"], d["remove"] = scope, "", False
+
+    def finish_sheet_dialog(self, commit=True):
+        """Make or change the sheet as the dialog says. What cannot be done keeps the dialog open with the reason."""
+        d = self.sheet_dialog
+        if not commit:
+            self.sheet_dialog = None
+            return
+        sheet = d["sheet"]
+        try:
+            if sheet is None:
+                done = sheets.create_sheet(d["name"], d["scope"], self.path, d["source"], self.map_folders())
+                note = (f"Made texture sheet {done.label()}, map ids {done.first + 1}-{done.first + sheets.SHEET_TILES}:"
+                        f" draw on {short_path(done.path)} in any image editor")
+            else:
+                done = sheet
+                if d["name"].strip() != sheet.name:
+                    done = sheets.rename_sheet(done, d["name"], self.path)
+                if d["scope"] != sheet.scope:
+                    done = sheets.set_scope(done, d["scope"], self.path, self.map_folders())
+                note = f"Texture sheet {done.label()}"
+        except (sheets.SheetError, pygame.error, OSError) as e:
+            d["error"] = str(e)[:90]
+            return
+        self.sheet_dialog = None
+        self.reload_textures()
+        self.show_sheet(done.slot)
+        self.say(note, 8)
+
+    def remove_sheet(self):
+        """The dialog's Remove: the first click asks, the second takes the sheet off its list."""
+        d = self.sheet_dialog
+        if not d["remove"]:
+            d["remove"], d["error"] = True, "Click Remove again to take it off the list (its picture stays on disk)"
+            return
+        sheet = d["sheet"]
+        try:
+            sheets.remove_sheet(sheet, self.path)
+        except (sheets.SheetError, OSError) as e:
+            d["error"] = str(e)[:90]
+            return
+        self.sheet_dialog = None
+        self.reload_textures()
+        self.say(f"Removed texture sheet {sheet.label()}: map ids {sheet.first + 1}-{sheet.first + sheets.SHEET_TILES}"
+                 " show nothing where they are used", 8)
+
+    def sheet_dialog_rects(self):
+        """{part: rect} of the texture sheet dialog, in the middle of the window."""
+        w, h = self._size()
+        box = pygame.Rect(0, 0, min(600, w - 20), 290)
+        box.center = (w // 2, h // 2)
+        field = pygame.Rect(box.x + 20, box.y + 62, box.w - 40, 32)
+        half = (field.w - 8) // 2
+        everywhere = pygame.Rect(field.x, field.bottom + 30, half, 32)
+        cancel = pygame.Rect(box.right - 20 - 100, box.bottom - 16 - 32, 100, 32)
+        parts = {"box": box, "field": field, sheets.GLOBAL: everywhere,
+                 sheets.MAP: pygame.Rect(everywhere.right + 8, everywhere.y, half, 32),
+                 "ok": pygame.Rect(cancel.x - 12 - 100, cancel.y, 100, 32), "cancel": cancel}
+        sheet = self.sheet_dialog["sheet"]
+        if sheet is not None and not sheet.main:
+            parts["remove"] = pygame.Rect(box.x + 20, cancel.y, 100, 32)
+        if sheet is None and self.sheet_dialog["source"]:
+            parts["empty"] = pygame.Rect(box.right - 20 - 80, everywhere.bottom + 10, 80, 24)
+        return parts
+
+    def sheet_dialog_click(self, pos):
+        parts = self.sheet_dialog_rects()
+        hit = next((part for part, rect in parts.items() if part not in ("box", "field") and rect.collidepoint(pos)),
+                   None)
+        if hit in (sheets.GLOBAL, sheets.MAP):
+            self.set_sheet_scope(hit)
+        elif hit == "empty":
+            self.sheet_dialog["source"] = None
+        elif hit == "remove":
+            self.remove_sheet()
+        elif hit in ("ok", "cancel"):
+            self.finish_sheet_dialog(hit == "ok")
+
+    def sheet_dialog_key(self, e):
+        d, char = self.sheet_dialog, getattr(e, "unicode", "")
+        if e.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            self.finish_sheet_dialog(True)
+        elif e.key == pygame.K_ESCAPE:
+            self.finish_sheet_dialog(False)
+        elif e.key == pygame.K_TAB:
+            self.set_sheet_scope(sheets.MAP if d["scope"] == sheets.GLOBAL else sheets.GLOBAL)
+        elif e.key == pygame.K_BACKSPACE:
+            d["name"], d["error"] = d["name"][:-1], ""
+        elif char and char.isprintable() and len(d["name"]) < sheets.MAX_SHEET_NAME:
+            d["name"], d["error"] = d["name"] + char, ""
+
+    def drop_file(self, path):
+        """A file dropped on the window: a PNG is the picture a new texture sheet starts from; in the Open with
+        dialog, any file is the program to open sheets in."""
+        if self.open_with is not None:
+            self.open_with["app"], self.open_with["error"] = path, ""
+            return
+        if not path.lower().endswith(".png"):
+            self.say("Drop a PNG file on the editor to make a texture sheet from it")
+            return
+        d = self.sheet_dialog
+        if d is not None and d["sheet"] is None:
+            d["source"], d["error"] = path, ""
+        elif d is None and self.new_name is None and self.open_maps is None and self.importing is None:
+            self.start_sheet_dialog(source=path)
+
+    def draw_sheet_bar(self, screen):
+        """The row over the atlas: which texture sheet it shows (click for the list), New, Edit, Open and "..."."""
+        listing, new, edit, opener, choose = self.sheet_bar_rects()
+        sheet = self.shown_sheet()
+        color = BUTTON_ON if self.sheet_menu_open else (BUTTON_HOT if listing.collidepoint(self.mouse) else BUTTON)
+        pygame.draw.rect(screen, color, listing, border_radius=4)
+        label = f"Sheet: {sheet.label()}" if sheet else "Sheet: ?"
+        self.blit_fitted(screen, self.font, label, TEXT, (listing.x + 10, listing.y + 8), listing.right - 28)
+        cx, cy = listing.right - 16, listing.centery
+        pygame.draw.polygon(screen, TEXT, [(cx - 6, cy - 3), (cx + 6, cy - 3), (cx, cy + 4)])
+        for rect, text in ((new, "New"), (edit, "Edit"), (opener, "Open"), (choose, "...")):
+            pygame.draw.rect(screen, BUTTON_HOT if rect.collidepoint(self.mouse) else BUTTON, rect, border_radius=4)
+            shown = self.font.render(text, True, TEXT)
+            screen.blit(shown, shown.get_rect(center=rect.center))
+
+    def draw_sheet_menu(self, screen):
+        """The open list of texture sheets, drawn over everything."""
+        if not self.sheet_menu_open:
+            return
+        for rect, label, key in self.sheet_menu_items():
+            current = key == self.sheet_slot
+            color = BUTTON_ON if current else (BUTTON_HOT if rect.collidepoint(self.mouse) else PANEL_BG)
+            pygame.draw.rect(screen, color, rect)
+            pygame.draw.rect(screen, GRID, rect, 1)
+            screen.blit(self.font.render(label, True, ACCENT if key == "new" else TEXT), (rect.x + 10, rect.y + 6))
+
+    def draw_sheet_dialog(self, screen):
+        """The New / Edit texture sheet dialog over a dimmed editor."""
+        d = self.sheet_dialog
+        if d is None:
+            return
+        self.draw_shade(screen)
+        parts = self.sheet_dialog_rects()
+        box, field = parts["box"], parts["field"]
+        sheet = d["sheet"]
+        pygame.draw.rect(screen, PANEL_BG, box, border_radius=6)
+        pygame.draw.rect(screen, GRID, box, 1, border_radius=6)
+        title = "New texture sheet" if sheet is None else f"Texture sheet {sheet.name}"
+        screen.blit(self.font.render(title, True, ACCENT), (box.x + 20, box.y + 14))
+        screen.blit(self.small.render("Name (Enter to " + ("create" if sheet is None else "save") + ", Esc to cancel):",
+                                      True, DIM), (box.x + 20, box.y + 40))
+        pygame.draw.rect(screen, (24, 26, 32), field, border_radius=4)
+        pygame.draw.rect(screen, ACCENT, field, 2, border_radius=4)
+        caret = "|" if int(time.time() * 2) % 2 == 0 else " "
+        screen.blit(self.font.render(d["name"] + caret, True, TEXT), (field.x + 8, field.y + 8))
+        screen.blit(self.small.render("Used by (Tab switches):", True, DIM), (box.x + 20, field.bottom + 10))
+        for scope, text in ((sheets.GLOBAL, "Every map (global)"), (sheets.MAP, "This map only")):
+            rect = parts[scope]
+            on = d["scope"] == scope
+            pygame.draw.rect(screen, BUTTON_ON if on else (BUTTON_HOT if rect.collidepoint(self.mouse) else BUTTON),
+                             rect, border_radius=4)
+            shown = self.font.render(text, True, TEXT)
+            screen.blit(shown, shown.get_rect(center=rect.center))
+        y = parts[sheets.GLOBAL].bottom + 12
+        if sheet is None:
+            source = d["source"]
+            lines = [f"Picture: a copy of {os.path.basename(source)}" if source else
+                     "Picture: the magenta/black checker in every tile (draw on it in any image editor)",
+                     "Drop a PNG file on the window to start from it" + (" instead" if source else "")]
+        else:
+            lines = [f"Picture: {short_path(sheet.path)}",
+                     f"Map ids {sheet.first + 1}-{sheet.first + sheets.SHEET_TILES}"
+                     + (" (the main sheet is always global)" if sheet.main else "")]
+        right = parts["empty"].x - 8 if "empty" in parts else box.right - 20
+        for i, line in enumerate(lines):
+            self.blit_fitted(screen, self.small, line, DIM, (box.x + 20, y + i * 18), right if i == 0 else box.right - 20)
+        if d["error"]:
+            screen.blit(self.small.render(d["error"], True, WARN), (box.x + 20, y + 40))
+        buttons = [("ok", "Create" if sheet is None else "Save"), ("cancel", "Cancel"), ("remove", "Remove"),
+                   ("empty", "Checker")]
+        for part, text in buttons:
+            if part not in parts:
+                continue
+            rect = parts[part]
+            color = WARN if part == "remove" and d["remove"] else BUTTON
+            pygame.draw.rect(screen, BUTTON_HOT if rect.collidepoint(self.mouse) else color, rect, border_radius=4)
+            shown = (self.small if part == "empty" else self.font).render(text, True, TEXT)
+            screen.blit(shown, shown.get_rect(center=rect.center))
 
     def start_maximized(self):
         """Maximize the window and fit the map to its new size. The size changes through
@@ -1162,6 +1640,18 @@ class Editor(LogicEditor):
                   field("shot", "Shot type", "enum", choices=SHOT_TYPES, labels=SHOT_LABELS)]
         if g.shot == "multi":
             fields.append(field("pellets", "Bullets / shot", "num", int, step=1.0, low=1, high=100))
+        if g.shot in ("single", "multi"):
+            fields.append(field("raycast", "Bullets", "enum", choices=(False, True),
+                                labels={False: "Fly (speed of the ammo)", True: "Raycast (strike at once)"}))
+            if g.hitscan:
+                fields.append(field("tracer", "Tracer", "enum", choices=(False, True),
+                                    labels={False: "None", True: "Line to the hit"}))
+                if g.tracer:
+                    fields += [field("tracer_r", "Tracer red", "num", int, step=15.0, low=0, high=255),
+                               field("tracer_g", "Tracer green", "num", int, step=15.0, low=0, high=255),
+                               field("tracer_b", "Tracer blue", "num", int, step=15.0, low=0, high=255),
+                               field("tracer_life", "Tracer fade", "num", step=0.02, low=0.01, high=2.0, unit="s"),
+                               field("tracer_width", "Tracer width", "num", step=0.5, low=1.0, high=8.0, unit=" px")]
         fields += [field("damage", "Damage", "num", step=1.0, low=0.0, high=10000.0),
                    field("fire_rate", "Swings / second" if g.melee else "Shots / second", "num", step=0.5, low=0.1,
                          high=100.0, unit="/s")]
@@ -1184,6 +1674,10 @@ class Editor(LogicEditor):
                             labels=self.effect_labels()))
         fields += self.offset_fields(field, "muzzle", ("Offset ahead", "Offset right", "Offset up")) if g.muzzle else []
         fields.append(field("flash", "Muzzle light", "enum", choices=self.light_choices(), labels=self.light_labels()))
+        fields.append(self.sound_field(field, g.fire_sound, "fire_sound", "Swing sound" if g.melee else "Fire sound",
+                                       "swing" if g.melee else "shot"))
+        if not g.melee:
+            fields.append(self.sound_field(field, g.reload_sound, "reload_sound", "Reload sound", "reload"))
         fields += [field("held_tile", "Held (side)", "tile", int, low=-1, high=len(self.tiles) - 1),
                    field("held_end_tile", "Held (end on)", "tile", int, low=-1, high=len(self.tiles) - 1)]
         return fields + self.powa_fields(g, field)
@@ -1253,6 +1747,8 @@ class Editor(LogicEditor):
                 *self.name_list_fields(a, "player_hit_lights", "Player light", self.light_choices(), self.light_labels()),
                 *self.name_list_fields(a, "world_hit_effects", "World effect", self.effect_choices(), self.effect_labels()),
                 *self.name_list_fields(a, "world_hit_lights", "World light", self.light_choices(), self.light_labels()),
+                self.sound_field(field, a.player_hit_sound, "player_hit_sound", "Player hit sound", "hit"),
+                self.sound_field(field, a.world_hit_sound, "world_hit_sound", "World hit sound", "impact"),
                 field("explodes", "Explosion", "enum", choices=(False, True), labels={False: "None", True: "Explodes"}),
                 *(self.explosion_fields(field, a) if a.explodes else [])]
 
@@ -1265,7 +1761,24 @@ class Editor(LogicEditor):
                 field("self_damage_mult", "Self damage x", "num", step=0.05, low=0.0, high=10.0),
                 field("self_knockback_mult", "Self knockback x", "num", step=0.1, low=0.0, high=10.0),
                 *self.name_list_fields(a, "explosion_effects", "Explosion effect", self.effect_choices(), self.effect_labels()),
-                *self.name_list_fields(a, "explosion_lights", "Explosion light", self.light_choices(), self.light_labels())]
+                *self.name_list_fields(a, "explosion_lights", "Explosion light", self.light_choices(), self.light_labels()),
+                self.sound_field(field, a.explosion_sound, "explosion_sound", "Explosion sound", "explosion")]
+
+    def sound_field(self, field, current, key, label, stock):
+        """A row picking one of the sounds in assets/sounds/ (see sound.py) for setting `key`, "" being the stock
+        sound `stock`. Picking one plays it."""
+        names = tuple(sound_names())
+        names += () if not current or current in names else (current,)     # (one whose file is gone: kept)
+        row = field(key, label, "enum", choices=("",) + names, labels={"": f"(stock {stock})", **{n: n for n in names}})
+        store = row.set
+        row.set = lambda value: (store(value), self.hear(value or stock))
+        return row
+
+    def hear(self, name):
+        """Play sound `name` once, as it is picked (the sound device is opened the first time)."""
+        if self.audio is None:
+            self.audio = Audio()
+        self.audio.preview(name)
 
     def name_list_fields(self, a, key, label, choices, labels):
         """One dropdown for each name in an ammo type's list `key` (hit effects or lights), then one more,
@@ -2778,7 +3291,7 @@ class Editor(LogicEditor):
         if not self.atlas_rect().collidepoint(pos):
             return None
         col, row = self.atlas_cell_at(pos)
-        return row * self.atlas_cols + col
+        return self.sheet_base + row * self.atlas_cols + col
 
     def stamp(self):
         """[(dx, dy, map_id)] for the selection, relative to its bounding box's top-left."""
@@ -2804,7 +3317,7 @@ class Editor(LogicEditor):
 
     def drag_indices(self):
         (c0, r0), (c1, r1) = self.atlas_drag
-        return {r * self.atlas_cols + c
+        return {self.sheet_base + r * self.atlas_cols + c
                 for r in range(min(r0, r1), max(r0, r1) + 1)
                 for c in range(min(c0, c1), max(c0, c1) + 1)}
 
@@ -3810,6 +4323,7 @@ class Editor(LogicEditor):
                     self.side_from = self.level.get(f"side_{side}_from", *cell)
                     self.side_to = self.level.get(f"side_{side}_to", *cell)
                 self.tool = "paint"
+                self.follow_selection()
                 self.say(f"Picked tile #{min(self.selection) + 1}")
             return
         value = self.level.get(self.gname(), *cell)
@@ -3818,6 +4332,7 @@ class Editor(LogicEditor):
         if self.layer in STAMP_LAYERS:
             if value > 0:
                 self.selection = {min(value, len(self.tiles)) - 1}
+                self.follow_selection()
         elif self.layer in VALUE_LAYERS:
             low = VALUE_LIMITS[self.layer][0]
             if value >= low:                             # (a wall of height 0 is a full-height wall: no brush)
@@ -4367,6 +4882,10 @@ class Editor(LogicEditor):
         self.path = path
         if self.settings:
             remember_map(path, self.settings)
+        try:
+            self.load_textures()                    # (its own texture sheets)
+        except (pygame.error, OSError, ValueError) as error:
+            self.say(f"Could not load the textures: {error}")
 
     def map_folder(self):
         return os.path.dirname(os.path.abspath(self.path))
@@ -4501,8 +5020,19 @@ class Editor(LogicEditor):
             self.on_mouse_move(e)
         elif e.type == pygame.MOUSEWHEEL:
             self.on_wheel(e)
+        elif e.type == pygame.DROPFILE:
+            self.drop_file(e.file)
 
     def on_key(self, e):
+        if self.sheet_dialog is not None:               # the texture sheet dialog takes every key
+            self.sheet_dialog_key(e)
+            return
+        if self.open_with is not None:                  # ... and the Open with dialog
+            self.open_with_key(e)
+            return
+        if self.sheet_menu_open and e.key == pygame.K_ESCAPE:
+            self.sheet_menu_open = False
+            return
         if self.importing is not None:                  # the Import dialog takes every key
             self.after_import(self.importing.key(e))
             return
@@ -4649,6 +5179,19 @@ class Editor(LogicEditor):
 
     def on_mouse_down(self, e):
         self.mouse = e.pos
+        if self.sheet_dialog is not None:               # the texture sheet dialog takes every click
+            if e.button == 1:
+                self.sheet_dialog_click(e.pos)
+            return
+        if self.open_with is not None:                  # ... and the Open with dialog
+            if e.button == 1:
+                self.open_with_click(e.pos)
+            return
+        if self.sheet_menu_open:                        # the open list of sheets swallows the next click
+            if e.button == 1:
+                self.sheet_menu_click(e.pos)
+            self.sheet_menu_open = False
+            return
         if self.importing is not None:                  # the Import dialog takes every click
             if e.button == 1:
                 self.after_import(self.importing.click(e.pos, self._size()))
@@ -4695,6 +5238,8 @@ class Editor(LogicEditor):
             return
         if self.show_legend and self.legend_rect().collidepoint(e.pos):
             return                                      # a floating key sits on the map: don't paint through it
+        if self.sheet_bar_click(e.pos, e.button):
+            return
         area, atlas = self.map_area(), self.atlas_rect()
         if self.over_preview() and e.pos[1] >= TOOLBAR_H:
             if e.button == 1 and self.preview_rect().collidepoint(e.pos):
@@ -4708,8 +5253,7 @@ class Editor(LogicEditor):
         elif atlas.collidepoint(e.pos) and (e.button == 2 or (e.button == 1 and pygame.key.get_pressed()[pygame.K_SPACE])):
             self.atlas_pan = True                       # move the zoomed atlas around
         elif e.button == 1 and atlas.collidepoint(e.pos):
-            index = self.tile_index_at(e.pos)
-            cell = (index % self.atlas_cols, index // self.atlas_cols)
+            cell = self.atlas_cell_at(e.pos)
             self.atlas_drag = (cell, cell)
         elif area.collidepoint(e.pos):
             if e.button == 2 or (e.button == 1 and pygame.key.get_pressed()[pygame.K_SPACE]):
@@ -4875,9 +5419,13 @@ class Editor(LogicEditor):
         self.draw_status(screen)
         self.draw_toolbar(screen)
         self.draw_dropdown(screen)
+        self.draw_sheet_menu(screen)
         if self.dropdown_open or self.menu_open is not None or self.new_name is not None or self.open_maps is not None \
-                or self.importing is not None:
+                or self.importing is not None or self.sheet_menu_open or self.sheet_dialog is not None \
+                or self.open_with is not None:
             self.tips = []                              # (what is under a list or dialog has no tooltips)
+        self.draw_sheet_dialog(screen)
+        self.draw_open_with(screen)
         self.draw_new_map_dialog(screen)
         self.draw_open_dialog(screen)
         if self.importing is not None:
@@ -5485,6 +6033,8 @@ class Editor(LogicEditor):
                 summary = f"Melee   {g.damage:g} dmg   {g.fire_rate:g}/s   reach {g.reach:g}   arc {g.arc:g} deg"
             elif g.shot != "single":
                 summary += f"   {SHOT_LABELS[g.shot].lower()}" + (f" x{g.pellets}" if g.shot == "multi" else "")
+            if g.hitscan:
+                summary += "   raycast"
             self.blit_fitted(screen, self.small, summary, TEXT if on else DIM, (rect.x + 48, rect.y + 24), rect.right - 8)
             screen.set_clip(area)
         self._draw_add_button(screen, add, "+ Add gun")
@@ -5716,15 +6266,20 @@ class Editor(LogicEditor):
                                           f"(set to {gun.fire_rate:g} a second)", True, DIM), (card.x, below - 4))
         below = self.draw_gizmo(screen, card, gun)["bottom"]
         box = pygame.Rect(card.x, below + 8, 56, 56)
-        self._draw_bullet(screen, box, ammo)
+        if gun.hitscan:                                 # (no bullet to show: it strikes at once)
+            box.h = 0
+        else:
+            self._draw_bullet(screen, box, ammo)
         damage = gun.damage * ammo.damage_mult
         lines = (f"{damage:g} damage a swing, {damage * gun.fire_rate:g} a second at full swing rate",
                  f"reaches {gun.reach:g} cells, {gun.arc:g} degrees across; needs no ammunition",
                  f"a swing every {1 / gun.fire_rate:.2g} s") if gun.melee else (f"{damage:g} damage a bullet, {damage * gun.fire_rate:g} a second at full fire rate",
                  f"{gun.capacity} round{'s' if gun.capacity != 1 else ''} a magazine, {gun.start_ammo} spare "
                  f"({ammo.name}), {gun.reload_time:g}s to reload",
-                 f"a shot every {1 / gun.fire_rate:.2g} s; bullets fly {ammo.speed:g} cells a second for up to "
-                 f"{ammo.range:g} cells")
+                 f"a shot every {1 / gun.fire_rate:.2g} s; " + (f"raycast: strikes at once up to {ammo.range:g} cells"
+                                                                 if gun.hitscan else
+                                                                 f"bullets fly {ammo.speed:g} cells a second for up to "
+                                                                 f"{ammo.range:g} cells"))
         self._draw_wrapped(screen, lines, card.x, box.bottom + 14, card.w)
 
     def draw_ammo_preview(self, screen, card, ammo):
@@ -6706,6 +7261,8 @@ class Editor(LogicEditor):
                      {"single": "One bullet a shot.", "multi": f"{gun.pellets} bullets a shot, each with its own spread.",
                       "projectile": "Projectile: fires as one bullet for now.",
                       "melee": f"Melee: strikes the nearest target within {gun.reach:g} cells, no ammo."}[gun.shot],
+                     *(("Raycast: no bullet flies, each shot", "strikes at once (hit effects still play).")
+                       if gun.hitscan else ()),
                      "Click a Sprite row, then an atlas tile,",
                      "to set that picture.", "Hand the gun out with an item whose", "effect is Give a gun.")
         elif ammo is not None:
@@ -7135,6 +7692,7 @@ class Editor(LogicEditor):
     def draw_panel(self, screen):
         h = self._size()[1]
         pygame.draw.rect(screen, PANEL_BG, (0, TOOLBAR_H, PANEL_W, h - TOOLBAR_H - STATUS_H))
+        self.draw_sheet_bar(screen)
         view = self.atlas_rect()
         screen.set_clip(view)                           # (zoomed in, only part of the atlas is in view)
         backdrop, picture, grid = self.atlas_pictures()
@@ -7147,6 +7705,8 @@ class Editor(LogicEditor):
         veil = pygame.Surface((self.atlas_cell(), self.atlas_cell()), pygame.SRCALPHA)
         veil.fill((255, 205, 60, 70))
         for index in shown:
+            if sheets.slot_of(index) != self.sheet_slot:  # (selected on another sheet)
+                continue
             rect = self.tile_rect(index)
             screen.blit(veil, rect)
             pygame.draw.rect(screen, ACCENT, rect, 2)
@@ -7208,7 +7768,9 @@ class Editor(LogicEditor):
         return y, cell, after, max(after, h - STATUS_H - 56)
 
     def tile_rect(self, index):
+        """Where atlas tile `index` is drawn in the atlas panel (it is on the sheet shown)."""
         (x, y), cell = self.atlas_origin(), self.atlas_cell()
+        index -= self.sheet_base
         return pygame.Rect(x + (index % self.atlas_cols) * cell, y + (index // self.atlas_cols) * cell, cell, cell)
 
     def draw_toolbar(self, screen):
@@ -7381,9 +7943,16 @@ class Editor(LogicEditor):
             screen.blit(warn, (w - warn.get_width() - 8, h - STATUS_H + 4))
 
     def hover_info(self):
+        _listing, _new, _edit, opener, choose = self.sheet_bar_rects()
+        sheet = self.shown_sheet()
+        if sheet is not None and (opener.collidepoint(self.mouse) or choose.collidepoint(self.mouse)):
+            return (f"Open: {os.path.basename(sheet.path)} in {openwith.app_name(self.sheet_app)}"
+                    "   (... or right-click Open: pick the program)")
         index = self.tile_index_at(self.mouse)
         if index is not None:
-            return (f"Atlas tile row {index // self.atlas_cols}, col {index % self.atlas_cols}"
+            local = index - self.sheet_base
+            sheet = self.shown_sheet()
+            return (f"{sheet.name if sheet else 'Sheet'} tile row {local // self.atlas_cols}, col {local % self.atlas_cols}"
                     f"  ->  map id {index + 1}")
         if self.map_area().collidepoint(self.mouse):
             x, y = self.cell_at(self.mouse)

@@ -10,6 +10,7 @@ from raykernel import draw_sprites, render_scene_depth
 from particles import IDENTITY
 from raylight import apply_lights, sprite_light
 from raytilt import TiltScratch, render_scene_tilt
+from tracers import draw_lines
 
 BACKGROUND = np.array((18, 18, 26), np.uint8)       # shown only where the view distance ends
 SHEAR_PITCH = math.radians(5)                       # a view tilted less than this is drawn by the faster column renderer
@@ -47,13 +48,15 @@ class Renderer:
         right, up = -dx * dir_y + dy * dir_x, dz * cp - ahead * sp
         return WIDTH / 2 + right / depth * self.focal, horizon - up / depth * self.focal, depth
 
-    def draw(self, world, player, sprites=(), lighting=None):
+    def draw(self, world, player, sprites=(), lighting=None, lines=()):
         """Render the view from `player` and return the WIDTH x HEIGHT picture. `sprites` are
         (x, y, z, size, tile[, spin[, alpha[, glow[, color[, facing[, (across, down)]]]]]]) items drawn as flat
         pictures that face the player, or with a facing (map angle) hung flat on a wall facing that way (color None:
         its own colors, or see color_rows; facing None: faces the player). (across, down) makes the picture that many
         atlas tiles, `tile` being the top left one (see raykernel.draw_sprites).
         `lighting` (lighting.Lighting, or None for a map with no lights and full ambient) lights the picture.
+        `lines` are tracers, (x0, y0, z0, x1, y1, z1, (r, g, b), alpha, width), drawn over the sprites at full
+        brightness where nothing nearer stands (see tracers.draw_lines).
 
         A view within SHEAR_PITCH of level is drawn a column at a time (fast), with the horizon moved up or down
         the screen: a shear, which near level looks the same as tilting. A view tilted further is drawn as a true
@@ -95,6 +98,9 @@ class Renderer:
                          np.ascontiguousarray(cols[:, 5]), faces, np.ascontiguousarray(cols[:, 6]), lit,
                          np.ascontiguousarray(cols[:, 7]), colors, ambient, self.textures, MAX_DEPTH, FOG_DIST,
                          np.ascontiguousarray(spans[:, 0]), np.ascontiguousarray(spans[:, 1]), ATLAS_COLUMNS)
+        if lines:
+            draw_lines(self.framebuffer, self.depth, lines,
+                       (player.x, player.y, player.eye_z, dir_x, dir_y, pitch, horizon, self.focal))
         pygame.surfarray.blit_array(self.surface, self.framebuffer)
         return self.surface
 

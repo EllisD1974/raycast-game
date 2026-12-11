@@ -112,9 +112,9 @@ def test_add_select_and_delete_guns(ed):
 
 def test_the_pane_lists_every_gun_setting_and_hides_the_magazine_for_single_shot(ed):
     add_gun(ed)
-    assert keys(ed) == ["name", "tile", "size", "mode", "shot", "damage", "fire_rate", "mag_size", "start_ammo",
+    assert keys(ed) == ["name", "tile", "size", "mode", "shot", "raycast", "damage", "fire_rate", "mag_size", "start_ammo",
                         "reload_time", "spread", "bullet_offset_x", "bullet_offset_y", "bullet_offset_z", "ammo", "muzzle", "flash",
-                        "held_tile", "held_end_tile", "powa_header", "powa_boost", "powa.damage", "powa.fire_rate",
+                        "fire_sound", "reload_sound", "held_tile", "held_end_tile", "powa_header", "powa_boost", "powa.damage", "powa.fire_rate",
                         "powa.mag_size", "powa.start_ammo", "powa.reload_time", "powa.spread", "powa_tile",
                         "powa_held_tile", "powa_held_end_tile", "powa_glow"]
     choose(ed, "mode", "single")
@@ -287,6 +287,25 @@ def test_the_shot_type_is_single_bullet_by_default_and_multi_bullet_adds_a_count
     ed.draw(pygame.display.get_surface())
 
 
+def test_a_gun_can_fire_raycast_shots_offered_only_for_bullets(ed):
+    gun = add_gun(ed)
+    assert row(ed, "raycast").field.choices == (False, True) and not gun.raycast
+    choose(ed, "raycast", True)
+    assert gun.raycast and gun.hitscan
+    assert {"tracer", "tracer_r", "tracer_g", "tracer_b", "tracer_life", "tracer_width"} <= set(keys(ed))
+    choose(ed, "tracer", False)
+    assert not gun.tracer and "tracer_r" not in keys(ed)
+    choose(ed, "tracer", True)
+    ed.draw(pygame.display.get_surface())                   # (its preview shows no bullet and no speed)
+    choose(ed, "shot", "multi")
+    assert "raycast" in keys(ed) and gun.hitscan
+    choose(ed, "shot", "melee")
+    assert "raycast" not in keys(ed) and "tracer" not in keys(ed) and not gun.hitscan
+    choose(ed, "shot", "projectile")
+    assert "raycast" not in keys(ed) and not gun.hitscan
+    ed.draw(pygame.display.get_surface())
+
+
 def test_a_melee_weapon_shows_its_reach_and_arc_instead_of_ammunition(ed):
     gun = add_gun(ed)
     assert "reach" not in keys(ed)
@@ -317,7 +336,8 @@ def test_ammo_types_are_added_selected_and_deleted_in_the_guns_section(ed):
     click(ed, rows[0][0].center)
     assert ed.selected_ammo() is first
     assert keys(ed) == ["name", "tile", "size", "speed", "range", "damage_mult", "trail", "light", "player_hit_effects.0", "player_hit_lights.0",
-                      "world_hit_effects.0", "world_hit_lights.0", "explodes"]
+                      "world_hit_effects.0", "world_hit_lights.0", "player_hit_sound",
+                      "world_hit_sound", "explodes"]
     click(ed, details.button_rect(ed.details_rect(), ed.details_rows()).center)
     assert ed.level.ammo_types == [second] and ed.details_rect() is None
     ed.do("undo")
@@ -405,8 +425,9 @@ def test_an_ammo_type_can_play_any_number_of_hit_effects_for_each_kind_of_hit(ed
 def test_an_ammo_type_that_explodes_shows_its_explosion_rows(ed):
     ammo = add_ammo(ed)
     ed.set_ammo("explodes", True)
-    assert keys(ed)[-9:] == ["explodes", "blast_radius", "blast_damage", "knockback", "air_knockback_mult",
-                              "self_damage_mult", "self_knockback_mult", "explosion_effects.0", "explosion_lights.0"]
+    assert keys(ed)[-10:] == ["explodes", "blast_radius", "blast_damage", "knockback", "air_knockback_mult",
+                               "self_damage_mult", "self_knockback_mult", "explosion_effects.0", "explosion_lights.0",
+                               "explosion_sound"]
     ed.set_ammo("knockback", 8.0)
     assert ammo.knockback == 8.0
     ed.set_ammo("explodes", False)

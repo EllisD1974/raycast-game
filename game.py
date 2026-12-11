@@ -17,10 +17,12 @@ from inventory import Inventory
 from koth import HillRound
 from mopowa import powa_sprites
 from respawn import RESPAWN_MODES, Respawns
+from sound import REACH, fire_sound, hit_sound, steps_taken
 from zombies import ZombieRound
 from mapfile import ENEMY_SPAWN, MAX_BUY_ITEMS, MAX_MONEY
 from physics import look, spawn, spawn_at, step
 from projectiles import MUZZLE, Projectiles, melee_strike, muzzle_shift
+from tracers import tracer_event
 
 
 MAX_STEP_DT = 0.05              # longest time one player's step may cover (main.py caps frames at this too)
@@ -104,6 +106,11 @@ def muzzle_event(effect, body, offset=None, shift=(0.0, 0.0, 0.0)):
     event = (effect, body.x + dx * MUZZLE + shift[0], body.y + dy * MUZZLE + shift[1],
              body.eye_z - 0.03 + dz * MUZZLE + shift[2], dx, dy, dz)
     return event + tuple(offset) if offset is not None else event
+
+
+def eye(body):
+    """(x, y, z) of a player's (or an enemy's) eye, where the sounds they make come from."""
+    return body.x, body.y, body.eye_z
 
 
 def character_tile_for(first_tile, player_id, viewer_angle=None, angle=None, crouched=False):
@@ -275,6 +282,7 @@ class PlayerState:
     hit: float = 0.0
     kick: float = 0.0               # seconds the gun in their hands shows kicked from their last shot (HELD_KICK)
     calm: float = 0.0               # seconds until their health starts coming back by itself (the map's regen_delay)
+    stride: float = 0.0             # cells walked since their last footstep
     name: str = ""
     team: int = NO_TEAM
     alive: bool = True
@@ -319,6 +327,9 @@ class Game:
         self.fx = []                # particle effects to play, (name, x, y, z, dx, dy, dz[, ox, oy, oz]), until take_fx()
         self.hurts = {}             # player id -> damage taken, until take_hurts()
         self.flashes = []           # lights to flash, (name, x, y, z), until take_flashes()
+        self.tracers = []           # tracers of raycast shots (see tracers.tracer_event), until take_tracers()
+        self.sounds = []            # sounds to play, (name, x, y, z, reach, owner, predicted) (see sound()), until
+                                    # take_sounds()
         self.notes = {}             # player id -> messages for them (what they bought), until advance_world()
         self.using = set()          # the players holding the use key last step (an item is bought on the press)
         self.clock = 0.0            # seconds the world has run (the planted bomb blinks by it)
@@ -334,7 +345,7 @@ class Game:
             self.character_tile = character_tile
         self.items = Entities(level, world)
         self.projectiles.bullets = []
-        self.fx, self.flashes = [], []
+        self.fx, self.flashes, self.tracers, self.sounds = [], [], [], []
         self.spawns = SpawnOrder(level, self.rng)       # a new round of the new map's spawners
         self.notes = {}
         for state in self.players.values():             # in place: sessions hold on to these PlayerStates
@@ -448,9 +459,12 @@ class Game:
         state = self.players[player_id]
         if self.round is not None:
             wish = self.round.act(player_id, wish, dt)     # (no moving while frozen, planting or out of the round)
-        for index in wish.buy:
-            self.notes.setdefault(player_id, []).append(self.buy(player_id, index))
         body, inventory = state.body, state.inventory
+        for index in wish.buy:
+            said = self.buy(player_id, index)
+            self.notes.setdefault(player_id, []).append(said)
+            if said.startswith("Bought"):
+                self.sound("buy", eye(body), REACH["buy"])
         if wish.use and player_id not in self.using and state.alive:     # (pressed, not held: one buy a press)
             bought = self.items.buy(body, state.stats, inventory, who=player_id)
             if bought is not None:
@@ -460,18 +474,33 @@ class Game:
             inventory.equip(slot)
         if wish.cycle:
             inventory.cycle(wish.cycle)
+        was = (body.x, body.y, body.on_ground, body.vz)
         move_body(self.world.for_team(state.team), body, wish, dt,     # (through their own team's barriers only)
                   speed_of(self.round, player_id))
+        state.stride, steps = steps_taken(state.stride, was, body, wish.sprint)
+        for name, reach in steps:
+            self.sound(name, (body.x, body.y, body.z + 0.05), reach, player_id, predicted=True)
+        held = inventory.current()
+        was_reloading = held is not None and held.reloading
         fired = inventory.update(dt, wish.fire, wish.reload,
                                  max(1.0, state.stats.perks.get("double_tap", 1.0)))    # (the double tap perk)
         if fired:
             state.kick = HELD_KICK
         for gun in fired:
+            name, reach = fire_sound(gun)
+            self.sound(name, eye(body), reach, player_id, predicted=True)
             if gun.melee:
                 hit = melee_strike(self.world.for_team(state.team), body, gun, self.level.ammo_for(gun), self.targets(),
                                    player_id)
                 if hit is not None:
                     self.strike(hit)
+            elif gun.hitscan:
+                for start, end, hit in self.projectiles.raycast(self.world.for_team(state.team), body, gun,
+                                                                self.level.ammo_for(gun), self.targets(), player_id):
+                    if gun.tracer:
+                        self.tracers.append(tracer_event(start, end, gun))
+                    if hit is not None:
+                        self.strike(hit)
             else:
                 self.projectiles.fire(body, gun, self.level.ammo_for(gun), player_id, state.team)
             shift = muzzle_shift(gun, body.angle)
@@ -480,7 +509,14 @@ class Game:
                                             if gun.muzzle_override else None, shift))
             if gun.flash:
                 self.flashes.append(muzzle_event(gun.flash, body, None, shift)[:4])
+        if inventory.current() is held and held is not None and held.reloading and not was_reloading:
+            self.sound(held.gun.reload_sound or "reload", eye(body), REACH["reload"], player_id)
         return len(fired)
+
+    def sound(self, name, at, reach, owner=None, predicted=False):
+        """Play sound `name` at `at` (x, y, z), heard up to `reach` cells away. `predicted` says `owner` plays it for
+        themselves the moment it happens, so a host does not send it back to them (see sound.PREDICTED)."""
+        self.sounds.append((name, *at, reach, owner, predicted))
 
     def hurt(self, player_id, damage, attacker=None):
         """Take `damage` off a player's health. At zero they are out: back in at the next spawner (or the level's
@@ -491,6 +527,7 @@ class Game:
             return                                      # (out of the round: nothing reaches them)
         if damage > 0:
             self.hurts[player_id] = self.hurts.get(player_id, 0.0) + damage
+            self.sound("hurt", eye(state.body), REACH["hurt"])
             state.hit = HIT_FLASH
             state.calm = self.level.settings.regen_delay
         state.stats.health = max(0.0, state.stats.health - damage)
@@ -519,6 +556,7 @@ class Game:
             self.fx.append((effect, hit.x, hit.y, hit.z, -hit.dx, -hit.dy, -hit.dz))
         for light in hit.blast.explosion_lights:
             self.flashes.append((light, hit.x, hit.y, hit.z))
+        self.sound(hit.blast.explosion_sound or "explosion", (hit.x, hit.y, hit.z), REACH["explosion"])
         bodies = [(pid, state.body) for pid, state in self.players.items() if state.alive] + self.other_targets()
         for pid, damage, (vx, vy, vz) in blast_results(self.world, hit.blast, hit.x, hit.y, hit.z, hit.owner, bodies):
             if pid not in self.players:
@@ -556,6 +594,8 @@ class Game:
             self.fx.append((effect, hit.x, hit.y, hit.z, -hit.dx, -hit.dy, -hit.dz))
         for light in hit.lights:
             self.flashes.append((light, hit.x, hit.y, hit.z))
+        name, reach = hit_sound(hit.ammo, hit.target)
+        self.sound(name, (hit.x, hit.y, hit.z), reach)
         if hit.target in self.players:
             if self.can_hurt(hit.owner, hit.target):
                 self.hurt(hit.target, hit.damage, hit.owner)
@@ -579,6 +619,16 @@ class Game:
         out, self.flashes = self.flashes, []
         return out
 
+    def take_sounds(self):
+        """The sounds to play since the last call, (name, x, y, z, reach, owner, predicted) (see sound())."""
+        out, self.sounds = self.sounds, []
+        return out
+
+    def take_tracers(self):
+        """The tracers of the raycast shots fired since the last call (see tracers.py)."""
+        out, self.tracers = self.tracers, []
+        return out
+
     def advance_world(self, dt):
         """The shared part of dt seconds: bullets fly (and hurt the players they strike), items come back,
         players pick up what they touch. Returns {player id: pickup messages}."""
@@ -597,6 +647,9 @@ class Game:
                                            if state.alive else [])
                 for pid, state in self.players.items()}
         picked, self.items.picked = self.items.picked, []
+        for who, _entity in picked:
+            if who in self.players:
+                self.sound("pickup", eye(self.players[who].body), REACH["pickup"])
         hook = getattr(self.round, "picked", None)          # (zombies: pickups set off triggers)
         for who, entity in picked if hook is not None else ():
             hook(who, entity)

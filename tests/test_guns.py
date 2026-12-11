@@ -385,6 +385,27 @@ def test_a_projectile_shot_fires_like_a_single_bullet_until_it_is_built():
     assert len(bullets.bullets) == 1
 
 
+def test_a_raycast_multi_shot_strikes_once_for_every_pellet_and_sends_no_bullets():
+    level = Level.blank(40, 12)
+    level.set("walls", 10, 5, 1)
+    world = World(level, 16)
+    shots = Projectiles()
+    hits = [hit for _, _, hit in shots.raycast(world, physics.Player(2.5, 5.5, 0.0, angle=0.0),
+                                               Gun("Shotgun", shot="multi", pellets=5, damage=4, raycast=True), AmmoType(range=50.0))]
+    assert len(hits) == 5 and all(9.5 < h.x < 10.2 and h.target is None and h.damage == 4 for h in hits)
+    assert shots.bullets == []
+
+
+def test_only_a_single_or_multi_bullet_gun_can_be_raycast_and_it_is_saved(tmp_path):
+    assert Gun(raycast=True).hitscan and Gun(shot="multi", raycast=True).hitscan
+    assert not Gun(shot="melee", raycast=True).hitscan and not Gun(shot="projectile", raycast=True).hitscan
+    assert not Gun().raycast and not Gun.from_dict({}).raycast                  # older maps fly their bullets
+    level = Level.blank(8, 8)
+    level.guns = [Gun("Rail", raycast=True)]
+    save_level(str(tmp_path / "r.json"), level)
+    assert load_level(str(tmp_path / "r.json")).guns[0].raycast
+
+
 def test_a_multi_shot_uses_one_round_of_ammunition():
     inv = Inventory()
     inv.give_gun(Gun("Shotgun", shot="multi", pellets=8, mode="semi", mag_size=6, start_ammo=0, fire_rate=5))
