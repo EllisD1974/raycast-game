@@ -30,6 +30,7 @@ from collections import deque
 import net
 from bomb import BOMB_TILE, RoundView, bomb_sprite
 from entities import Entities, PlayerStats
+from gungame import GunGameView
 from koth import HillView, hill_sprite
 from respawn import RespawnView
 from sound import MAX_FILE, MAX_FILES, VARIANT, fire_sound, level_sounds, sound_files, steps_taken
@@ -607,7 +608,8 @@ class ClientSession:
         if "round" in message:
             teams = {pid: team for pid, (_, team) in self.names.items()}
             data = message["round"]
-            kinds = {HillView.mode: HillView, RespawnView.mode: RespawnView, ZombieView.mode: ZombieView}
+            kinds = {HillView.mode: HillView, RespawnView.mode: RespawnView, ZombieView.mode: ZombieView,
+                     GunGameView.mode: GunGameView}
             kind = kinds.get(data.get("mode"), RoundView) if isinstance(data, dict) else RoundView
             self.round = kind.from_dict(data, teams)
             self.me.alive = self.round is None or self.id in self.round.alive
@@ -644,7 +646,7 @@ class ClientSession:
     def sprites(self, hide=None):
         if self.items is None:
             return []
-        sprites = self.items.sprites()
+        sprites = self.items.sprites(self.me.body.angle)
         for bullet, (x, y, z) in self.bullets_now():
             sprites.append((x, y, z - bullet[6] / 2, bullet[6], bullet[7], 0.0, 1.0, 1.0 if bullet[10] else 0.0))
         if isinstance(self.round, RoundView):
@@ -675,7 +677,7 @@ class ClientSession:
                 since, kick = self.kicks.get(pid, (shown_at, 0.0))
                 sprites += held_gun_sprites(body, gun.powered() if powered else gun, self.me.body.angle,
                                             kick - max(0.0, shown_at - since), powered,
-                                            self.level.glow_for(gun) if powered else None, shown_at)
+                                            self.level.glow_of(gun, powered), shown_at)
         if self.particles is not None:
             sprites += self.particles.sprites()
         return sprites
@@ -872,7 +874,7 @@ def inventory_from(fields, level):
             powered = g.get("powered") is True
             gun = known[g["name"]]
             inventory.guns.append(GunState(gun.powered() if powered else gun, mag=g["mag"], reload_left=g["reload_left"],
-                                           powered=powered, glow=level.glow_for(gun) if powered else None,
+                                           powered=powered, glow=level.glow_of(gun, powered),
                                            inventory=inventory))
     if inventory.equipped is not None and not 0 <= inventory.equipped < len(inventory.guns):
         inventory.equipped = None

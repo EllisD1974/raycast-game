@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from constants import PLAYER_HEIGHT
 from mapfile import EFFECT_LABELS, PERKS, wall_facing
+from mopowa import glow_sprites, picture_color
 
 TOUCH_RADIUS = 0.45             # how close (in cells, on the map) the player must get to an item
 BUY_REACH = 1.0                 # how close they must be to buy one that is for sale (it may hang on a wall)
@@ -120,7 +121,10 @@ class Entities:
         self.picked = []                                    # (who, Entity) picked up or bought, until taken
         self.guns = {g.name: g for g in level.guns}          # what a "gun" or "ammo" pickup refers to
         self.random = random.Random()                        # what a mystery box chooses
-        self.glow_for = level.glow_for                       # the glow a gun has once punched
+        self.glow_for = lambda gun: level.glow_of(gun, True)  # the glow a gun has once punched
+        self.item_glow = level.item_glow                     # the glow an item in the map has
+        self.item_color = level.item_color                   # ... and what its picture's colors come from
+        self.gun_glow = level.glow_of                        # ... and a gun's own (over a mystery box)
         for e in level.entities:
             cx, cy = math.floor(e.x), math.floor(e.y)
             if e.span >= world.floors or not (0 <= cx < world.width and 0 <= cy < world.height):
@@ -131,11 +135,13 @@ class Entities:
             elif world.span_on[e.span, cy, cx]:
                 self.items.append(Item(e, world.floor_of(e.span, e.x, e.y) + e.lift + e.elevation))
 
-    def sprites(self):
+    def sprites(self, viewer_angle=None):
         """(x, y, z, size, tile, spin, alpha, glow) of every item that is there, for the renderer. Animations are
         applied here: a float adds a bob to the height, a rotate sets the spin angle in radians. An item hung on
         a wall also carries the way it faces (and None for its colors), so it is drawn flat against the wall, and
-        one whose picture is several atlas tiles carries (across, down) after that."""
+        one whose picture is several atlas tiles carries (across, down) after that. An item is drawn in its own
+        colors (Level.item_color), and one with a glow effect (Level.item_glow) is lit by it, with its halo behind it
+        as seen from `viewer_angle`."""
         out = []
         for item in self.items:
             if not item.present or not item.entity.shown:
@@ -155,17 +161,21 @@ class Entities:
                 sprite += (None, wall_facing(e.wall) if e.wall else None)
             if (e.tiles_across, e.tiles_down) != (1, 1):
                 sprite += ((e.tiles_across, e.tiles_down),)
-            out.append(sprite)
+            glow, color = self.item_glow(e), picture_color(self.item_color(e))
+            if glow is not None or color is not None:
+                out += glow_sprites(sprite, glow, viewer_angle, self.clock, color)
+            else:
+                out.append(sprite)
         for item in self.items:
             if item.present and item.box_gun:
-                out += self.box_sprite(item)
+                out += self.box_sprite(item, viewer_angle)
         return out
 
     def box_choices(self, entity):
         """The names of the guns a mystery box can give, as far as the map has them."""
         return [name for name in (entity.box_guns or self.guns) if name in self.guns]
 
-    def box_sprite(self, item):
+    def box_sprite(self, item, viewer_angle=None):
         """[] or [sprite] of the gun above a mystery box: while it spins the pictures of the guns it can give, one
         after another and slowing down, rising out of the box; then the gun it chose, bobbing until it is taken."""
         e = item.entity
@@ -184,7 +194,11 @@ class Entities:
             return []
         tile = gun.held_tile if gun.held_tile >= 0 else gun.tile
         top = item.z + e.size
-        return [(e.x, e.y, top + rise - BOX_GUN_SIZE / 2, BOX_GUN_SIZE, tile, 0.0, 1.0, 1.0)]
+        sprite = (e.x, e.y, top + rise - BOX_GUN_SIZE / 2, BOX_GUN_SIZE, tile, 0.0, 1.0, 1.0)
+        glow, color = self.gun_glow(gun), picture_color(gun)
+        if glow is None and color is None:
+            return [sprite]
+        return glow_sprites(sprite, glow, viewer_angle, self.clock, color)
 
     @staticmethod
     def _touched(item, player, reach=TOUCH_RADIUS):

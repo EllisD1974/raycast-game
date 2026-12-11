@@ -85,7 +85,8 @@ _UPPER_DEFAULTS = {"floor_tex": 3, "ceil_tex": 6, "floor_h": 0.0, "ceil_h": 0.0,
 ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
 PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
-                 "counter", "box_guns", "box_spin", "box_wait")
+                 "counter", "box_guns", "box_spin", "box_wait", "glow",
+                 "color", "hue", "tint_r", "tint_g", "tint_b")
 ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box", "punch", "juggernaut",
                   "quick_revive", "double_tap")
 PERKS = ("juggernaut", "quick_revive", "double_tap")     # the effects that give a perk (see Entity)
@@ -729,8 +730,9 @@ class Light:
 @dataclass
 class Glow:
     """A glow effect: a soft halo of one color around a picture, which also lights the picture itself. The map
-    defines them (the editor's Effects section, under the particle effects); a gun's Mo-powa glow names one for when
-    the mo-powa-baby o punch has punched it (see Gun.powa_glow).
+    defines them (the editor's Effects section, under the particle effects); a
+    gun's Glow and an item's Glow name the one they always have (Gun.glow, Entity.glow), and a gun's Mo-powa glow the
+    one for when the mo-powa-baby o punch has punched it (see Gun.powa_glow).
 
     name        what it is called (how a gun refers to it)
     r, g, b     its color
@@ -781,6 +783,24 @@ def glow_from(value):
     if isinstance(value, bool):
         return DEFAULT_GLOW if value else ""
     return str(value)[:MAX_NAME] if isinstance(value, str) else DEFAULT_GLOW
+
+
+def picture_color_from(data):
+    """A gun's or item's color settings (color, hue, tint_r, tint_g, tint_b) from a file, the original colors for
+    anything unusable."""
+    def number(key, low, high, default):
+        try:
+            return max(low, min(high, float(data.get(key, default))))
+        except (TypeError, ValueError):
+            return default
+    return {"color": data.get("color") if data.get("color") in EFFECT_COLORS else "original",
+            "hue": number("hue", -180.0, 180.0, 0.0),
+            **{key: int(number(key, 0, 255, 255)) for key in ("tint_r", "tint_g", "tint_b")}}
+
+
+def own_glow_from(value):
+    """A gun's or item's own glow from a file: a glow's name, DEFAULT_GLOW, or "" for none (the default)."""
+    return str(value)[:MAX_NAME] if isinstance(value, str) else ""
 
 
 @dataclass
@@ -1065,7 +1085,12 @@ class Gun:
                 pictures of the punched gun instead of tile, held_tile and held_end_tile. -1: the gun's own picture,
                 turned purple
     powa_glow   the glow the punched gun has: a Glow of the map's by name, DEFAULT_GLOW for the built-in purple
-                MOPOWA_GLOW, or "" for none (see Level.glow_for)"""
+                MOPOWA_GLOW, or "" for none (see Level.glow_for)
+    glow        the glow the gun always has, in the hand and lying in the map (named the same way; "" for none, the
+                default): punched, its powa_glow takes over unless that is none (see Level.glow_of)
+    color       original: its pictures as drawn; hue: their colors turned round the color wheel by `hue`; rgb:
+                their colors multiplied by the tint (tint_r, tint_g, tint_b), as a particle effect's Color does it
+    hue, tint_r, tint_g, tint_b   (see Effect)"""
     name: str = "Pistol"
     tile: int = 16
     size: float = 5.0
@@ -1107,6 +1132,12 @@ class Gun:
     powa_held_tile: int = -1
     powa_held_end_tile: int = -1
     powa_glow: str = DEFAULT_GLOW
+    glow: str = ""
+    color: str = "original"
+    hue: float = 0.0
+    tint_r: int = 255
+    tint_g: int = 255
+    tint_b: int = 255
 
     @property
     def melee(self):
@@ -1175,7 +1206,8 @@ class Gun:
                    powa=powa_overrides(data.get("powa")), powa_tile=number("powa_tile", -1, MAX_TILE, int),
                    powa_held_tile=number("powa_held_tile", -1, MAX_TILE, int),
                    powa_held_end_tile=number("powa_held_end_tile", -1, MAX_TILE, int),
-                   powa_glow=glow_from(data.get("powa_glow", base.powa_glow)))
+                   powa_glow=glow_from(data.get("powa_glow", base.powa_glow)),
+                   glow=own_glow_from(data.get("glow", base.glow)), **picture_color_from(data))
 
 
 def powa_overrides(data):
@@ -1293,6 +1325,13 @@ class Entity:
     emits_offset_y: float = 0.0
     emits_offset_z: float = 0.0
     light: str = ""                 # the light it gives off
+    glow: str = ""                  # the Glow it has, by name (DEFAULT_GLOW: the built-in purple; "": none, or the
+                                    # gun's own glow for an item that gives a gun; see Level.item_glow)
+    color: str = "original"         # its picture's colors, as a gun's (Gun.color); original: as drawn, or for an
+    hue: float = 0.0                # item that gives a gun the gun's (see Level.item_color)
+    tint_r: int = 255
+    tint_g: int = 255
+    tint_b: int = 255
     counter: str = ""               # effect "counter" (zombies): the Counter it adds amount to (negative: takes)
     box_guns: tuple = ()            # effect "box": the guns it can give (empty: every gun in the map)
     box_spin: float = 4.0           # effect "box": seconds it spins before showing the gun it chose
@@ -1340,15 +1379,16 @@ class Entity:
                        emits_offset_x=float(data.get("emits_offset_x", 0.0)),
                        emits_offset_y=float(data.get("emits_offset_y", 0.0)),
                        emits_offset_z=float(data.get("emits_offset_z", 0.0)),
-                       light=str(data.get("light", ""))[:MAX_NAME],
+                       light=str(data.get("light", ""))[:MAX_NAME], glow=own_glow_from(data.get("glow")),
+                       **picture_color_from(data),
                        name=str(data.get("name", ""))[:MAX_NAME], prefab=str(data.get("prefab", ""))[:MAX_NAME],
                        wall=data.get("wall") if data.get("wall") in WALL_LABELS else "",
                        elevation=max(-MAX_ELEVATION, min(MAX_ELEVATION, float(data.get("elevation", 0.0)))))
 
 
-GAME_MODES = ("ffa", "teams", "coop", "bomb", "koth", "zombies")
+GAME_MODES = ("ffa", "teams", "coop", "bomb", "koth", "zombies", "gungame")
 GAME_MODE_LABELS = {"ffa": "Free for all", "teams": "Two teams", "coop": "Co-op", "bomb": "Bomb defusal",
-                    "koth": "King of the Hill", "zombies": "Zombies"}
+                    "koth": "King of the Hill", "zombies": "Zombies", "gungame": "Gun Game"}
 BUY_COSTS = ("free", "money", "score")
 BUY_COST_LABELS = {"free": "Free", "money": "Money", "score": "Score"}
 DEATH_CAM_WHO = ("team", "all")                 # who a knocked-out player may watch (MapSettings.death_cam_who)
@@ -1441,6 +1481,7 @@ class BuyItem:
 START_KINDS = ("gun", "item", "ammo")
 START_KIND_LABELS = {"gun": "A gun", "item": "Inventory item", "ammo": "Ammo"}
 MAX_START_ITEMS = 64                            # entries a map's starting loadout may have
+MAX_GUN_LIST = 64                               # guns on a Gun Game ladder
 
 
 @dataclass
@@ -1491,8 +1532,8 @@ class MapSettings:
     buy_cost       free: everything in it is free; money / score: each entry costs its price in that, and is
                    only given when the player has enough (score spent on buying goes down)
     buy_items      the menu's entries (BuyItem), in the order they are listed
-    respawn_delay  free for all, two teams and co-op: how long a knocked-out player waits before coming back (0: at
-                   once). King of the Hill has its own respawn_time
+    respawn_delay  free for all, two teams, co-op and Gun Game: how long a knocked-out player waits before coming
+                   back (0: at once). King of the Hill has its own respawn_time
     death_cam      whether a player out of a round (bomb defusal) or waiting to respawn can watch the living players
                    through their eyes; off, they only see where they were knocked out
     death_cam_who  team: only their teammates can be watched; all: their teammates first, then the other team (free
@@ -1549,7 +1590,12 @@ class MapSettings:
     bleed_out seconds unless a teammate revives them by holding the use key (E) beside them for revive_time.
     The reviver earns revive_reward; the revived player gets up with revive_health and cannot be hurt by enemies for
     revive_grace seconds. Nobody standing is game over (alone, going down is). Players who were out come back at
-    the next round with only what a new player carries, unless keep_guns."""
+    the next round with only what a new player carries, unless keep_guns.
+
+    Gun Game (mode "gungame", see gungame.py): everyone against everyone. Each player holds a gun of gun_list (the
+    names of guns, in order), besides the starting loadout, starting with the first; every kill moves them to the
+    next, and the first to make a kill on the last gun wins. The winner shows for round_end_time, then a new game
+    starts on the first gun."""
     mode: str = "ffa"
     friendly_fire: bool = False
     max_health: float = 100.0
@@ -1609,9 +1655,11 @@ class MapSettings:
     revive_grace: float = 2.0
     downed_can_shoot: bool = True
     keep_guns: bool = False
+    gun_list: list = field(default_factory=list)
 
     def copy(self):
         return replace(self, buy_items=[replace(b) for b in self.buy_items], start_items=[replace(i) for i in self.start_items],
+                       gun_list=list(self.gun_list),
                        **{name: [list(p) for p in getattr(self, name)] for name in ZOMBIE_CURVES})
 
     def uses_money(self):
@@ -1622,7 +1670,7 @@ class MapSettings:
     def has_waiting(self):
         """True if knocked-out players are out for a while (bomb defusal, King of the Hill, or a respawn delay), so
         the death camera means something."""
-        return self.mode in ("bomb", "koth", "zombies") or (self.mode in ("ffa", "teams", "coop")
+        return self.mode in ("bomb", "koth", "zombies") or (self.mode in ("ffa", "teams", "coop", "gungame")
                                                             and self.respawn_delay > 0)
 
     def has_teams(self):
@@ -1670,6 +1718,8 @@ class MapSettings:
                    **{key: number(key, low, high) for key, (low, high) in KOTH_NUMBERS.items()},
                    downed_can_shoot=bool(data.get("downed_can_shoot", base.downed_can_shoot)),
                    keep_guns=bool(data.get("keep_guns", base.keep_guns)),
+                   gun_list=[str(name)[:MAX_NAME] for name in data.get("gun_list", [])
+                             if isinstance(name, str)][:MAX_GUN_LIST] if isinstance(data.get("gun_list"), list) else [],
                    **{name: read_curve(data.get(name), default, *CURVE_LIMITS[name])
                       for name, default in ZOMBIE_CURVES.items()},
                    **{key: number(key, low, high) for key, (low, high) in ZOMBIE_NUMBERS.items()})
@@ -1960,6 +2010,31 @@ class Level:
     def glow_for(self, gun):
         """The Glow `gun` has once punched (see Gun.powa_glow), or None for none."""
         return MOPOWA_GLOW if gun.powa_glow == DEFAULT_GLOW else self.glow_named(gun.powa_glow)
+
+    def own_glow(self, name):
+        """The Glow a gun's or item's glow setting names: DEFAULT_GLOW is the built-in purple, "" none."""
+        return MOPOWA_GLOW if name == DEFAULT_GLOW else self.glow_named(name)
+
+    def glow_of(self, gun, powered=False):
+        """The Glow `gun` shows (None for none): once punched (`powered`) its Mo-powa glow, unless that is none,
+        else the glow it always has (Gun.glow)."""
+        if gun is None:
+            return None
+        return (self.glow_for(gun) if powered else None) or self.own_glow(gun.glow)
+
+    def item_color(self, entity):
+        """What an item's picture takes its colors from (its color settings): the item, or for an item that gives a
+        gun and keeps its original colors, the gun."""
+        if entity.color == "original" and entity.effect == "gun":
+            return next((g for g in self.guns if g.name == entity.gun), entity)
+        return entity
+
+    def item_glow(self, entity):
+        """The Glow an item in the map shows: its own, else (an item that hands out a gun) the gun's, or None."""
+        glow = self.own_glow(entity.glow)
+        if glow is None and entity.effect == "gun":
+            glow = self.glow_of(next((g for g in self.guns if g.name == entity.gun), None))
+        return glow
 
     def effect_named(self, name):
         """The Effect with that name, or None (an empty or unknown name is no effect)."""
@@ -2793,9 +2868,10 @@ REFERENCES = {                                              # the fields of each
     "ammo_types": (("trail", "effects"), ("light", "lights"), ("player_hit_effects", "effects"),
                    ("player_hit_lights", "lights"), ("world_hit_effects", "effects"), ("world_hit_lights", "lights"),
                    ("explosion_effects", "effects"), ("explosion_lights", "lights")),
-    "guns": (("ammo", "ammo_types"), ("muzzle", "effects"), ("flash", "lights"), ("powa_glow", "glows")),
+    "guns": (("ammo", "ammo_types"), ("muzzle", "effects"), ("flash", "lights"), ("powa_glow", "glows"),
+             ("glow", "glows")),
     "prefabs": (("light", "lights"), ("emits", "effects"), ("gun", "guns"), ("ammo", "ammo_types"),
-                ("box_guns", "guns")),
+                ("box_guns", "guns"), ("glow", "glows")),
     "barricade_kinds": (),
     "door_kinds": (),
 }

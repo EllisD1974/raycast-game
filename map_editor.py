@@ -210,7 +210,8 @@ Under the particle effects the same section lists the map's glow effects: "+ Add
 color, Strength (how solid the halo is), Size (how far it reaches round the picture, as a share of its
 height), Lights itself (how bright the glowing picture stays in the dark) and Pulses (a second; 0 is
 steady, Pulse fades is how far each pulse dims it) while the card shows a gun of the map glowing with
-it. A gun's Mo-powa glow picks one (or the built-in purple, or none) for when it has been punched.
+it. A gun's or item's Glow picks the one it always has (an item that gives a gun has the
+gun's unless it picks its own), and a gun's Mo-powa glow the one for when it has been punched.
 
 The Lights section (L or the Lights button) is where you design lights: "+ Add light", then set its color,
 brightness, reach, flicker and flash length in the Details pane while a preview shows it from above. Lights
@@ -268,7 +269,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
-                     DEATH_CAM_WHO, DEATH_CAM_WHO_LABELS, MAX_START_ITEMS, START_KIND_LABELS, START_KINDS, StartItem,
+                     DEATH_CAM_WHO, DEATH_CAM_WHO_LABELS, MAX_GUN_LIST, MAX_START_ITEMS, START_KIND_LABELS, START_KINDS, StartItem,
                      BOMB_NUMBERS, SITE_NAMES, SPAWN_TEAMS, SPAWN_TEAM_LABELS, CT_TEAM, T_TEAM,
                      ATTACK_KINDS, ATTACK_KIND_LABELS, ATTACK_NUMBERS, ENEMY_NUMBERS, ENEMY_PATHING,
                      ENEMY_PATHING_LABELS, ENEMY_SPAWN, MAX_ATTACKS, MAX_ENEMIES, SPAWNER_TEAMS, ZOMBIE_NUMBERS,
@@ -282,6 +283,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
 from buymenu import entry_tile, price_text
 import details
 import hud
+from mopowa import TINT, picture_color, then
 from entities import describe
 from details import PANE_WIDTH, Field
 from inventory import GunState
@@ -1494,6 +1496,8 @@ class Editor(LogicEditor):
                    info("emits", "Emits", (e.emits or "none") + (f"  from {e.emits_offset_x:g}, {e.emits_offset_y:g}, "
                                                                   f"{e.emits_offset_z:g}" if e.emits and e.emits_override else "")),
                    info("light", "Light", e.light or "none"),
+                   info("color", "Color", self.picture_color_text(e)),
+                   info("glow", "Glow", self.own_glow_labels(e).get(e.glow, e.glow)),
                    info("animations", "Animations", ", ".join(ANIMATION_LABELS[a.kind] for a in e.animations) or "none")]
         return fields
 
@@ -1575,7 +1579,8 @@ class Editor(LogicEditor):
                    field("shown", "Sprite", "enum", choices=(True, False), labels={True: "Shown", False: "Hidden"}),
                    field("emits", "Emits", "enum", choices=self.effect_choices(), labels=self.effect_labels()),
                    *(self.offset_fields(field, "emits", ("Offset x (east)", "Offset y (south)", "Offset up")) if e.emits else []),
-                   field("light", "Light", "enum", choices=self.light_choices(), labels=self.light_labels())]
+                   field("light", "Light", "enum", choices=self.light_choices(), labels=self.light_labels()),
+                   *self.picture_color_fields(e, self.set_entity), self.own_glow_field(field, e)]
         fields.append(Field("animations", "Animations (none)" if not e.animations else "Animations",
                             "header", None, None))
         for i, a in enumerate(e.animations):
@@ -1679,7 +1684,8 @@ class Editor(LogicEditor):
         if not g.melee:
             fields.append(self.sound_field(field, g.reload_sound, "reload_sound", "Reload sound", "reload"))
         fields += [field("held_tile", "Held (side)", "tile", int, low=-1, high=len(self.tiles) - 1),
-                   field("held_end_tile", "Held (end on)", "tile", int, low=-1, high=len(self.tiles) - 1)]
+                   field("held_end_tile", "Held (end on)", "tile", int, low=-1, high=len(self.tiles) - 1),
+                   *self.picture_color_fields(g, self.set_gun), self.own_glow_field(field, g)]
         return fields + self.powa_fields(g, field)
 
     def powa_fields(self, g, field):
@@ -1896,6 +1902,8 @@ class Editor(LogicEditor):
             for entry in self.level.settings.start_items:
                 if entry.kind == "gun" and entry.name == g.name:
                     entry.name = value
+            settings = self.level.settings
+            settings.gun_list = [value if n == g.name else n for n in settings.gun_list]
         setattr(g, name, value)
 
     def new_ammo_name(self, base="Ammo", skip=None):
@@ -1962,6 +1970,7 @@ class Editor(LogicEditor):
             settings = self.level.settings              # it is no longer handed out at the start or sold
             settings.start_items = [i for i in settings.start_items if not (i.kind == "gun" and i.name == g.name)]
             settings.buy_items = [b for b in settings.buy_items if not (b.kind == "gun" and b.gun == g.name)]
+            settings.gun_list = [n for n in settings.gun_list if n != g.name]
             for e in self.level.entities + self.level.prefabs:  # (and no mystery box gives it)
                 e.box_guns = tuple(n for n in e.box_guns if n != g.name)
             self.gun_selected = None
@@ -2197,12 +2206,51 @@ class Editor(LogicEditor):
         return fields
 
     def glow_choices(self):
-        """A gun's Mo-powa glow choices: the built-in purple, none, then the map's glow effects."""
+        """A gun's (or item's) glow choices: the built-in purple, none, then the map's glow effects."""
         return (DEFAULT_GLOW, "") + tuple(glow.name for glow in self.level.glows)
 
     def glow_labels(self):
         return {DEFAULT_GLOW: "Built-in purple", "": "None",
                 **{glow.name: glow.name for glow in self.level.glows}}
+
+    def own_glow_labels(self, thing):
+        """The labels of a gun's or item's own Glow choices (an item giving a gun has that gun's by default)."""
+        none = "The gun's own" if getattr(thing, "effect", None) == "gun" else "None"
+        return {**self.glow_labels(), "": none}
+
+    def picture_color_fields(self, thing, setter):
+        """A gun's or item's Color (its pictures as drawn, a hue shift or an RGB tint, as a particle effect's), and
+        right below it what the choice needs; `setter(name, value)` changes one (set_gun or set_entity)."""
+        def field(name, label, kind, cast=None, **options):
+            return Field(name, label, kind, (lambda: getattr(thing, name)),
+                         (lambda v: setter(name, cast(v) if cast else v)), **options)
+
+        labels = dict(EFFECT_COLOR_LABELS)
+        if getattr(thing, "effect", None) == "gun":
+            labels["original"] = "The gun's"
+        fields = [field("color", "Color", "enum", choices=EFFECT_COLORS, labels=labels)]
+        if thing.color == "hue":
+            fields.append(field("hue", "Hue shift", "num", step=15.0, low=-180.0, high=180.0, unit=" deg"))
+        elif thing.color == "rgb":
+            fields += [field("tint_r", "Tint red", "num", int, step=15.0, low=0, high=255),
+                       field("tint_g", "Tint green", "num", int, step=15.0, low=0, high=255),
+                       field("tint_b", "Tint blue", "num", int, step=15.0, low=0, high=255)]
+        return fields
+
+    def picture_color_text(self, thing):
+        if thing.color == "hue":
+            return f"hue shift {thing.hue:g} deg"
+        if thing.color == "rgb":
+            return f"tint {thing.tint_r}, {thing.tint_g}, {thing.tint_b}"
+        return "the gun's" if getattr(thing, "effect", None) == "gun" else "original"
+
+    def own_glow_field(self, field, thing):
+        """The Glow a gun or item always has (Gun.glow, Entity.glow): none, the built-in purple or one of the map's
+        glow effects."""
+        glows = self.glow_choices()
+        glows += () if thing.glow in glows else (thing.glow,)          # (a name the map no longer has: none)
+        return field("glow", "Glow", "enum", choices=glows,
+                     labels={thing.glow: f"{thing.glow} (missing: none)", **self.own_glow_labels(thing)})
 
     def new_glow_name(self, base="Glow", skip=None):
         taken = {glow.name for i, glow in enumerate(self.level.glows) if i != skip} | {DEFAULT_GLOW}
@@ -2236,6 +2284,11 @@ class Editor(LogicEditor):
             for g in self.level.guns:
                 if g.powa_glow == glow.name:
                     g.powa_glow = value
+                if g.glow == glow.name:
+                    g.glow = value
+            for e in self.level.entities + self.level.prefabs:
+                if e.glow == glow.name:
+                    e.glow = value
         setattr(glow, name, value)
 
     def delete_glow(self):
@@ -2246,12 +2299,21 @@ class Editor(LogicEditor):
         for g in self.level.guns:                       # a gun that used it glows no more
             if g.powa_glow == glow.name:
                 g.powa_glow = ""
+            if g.glow == glow.name:
+                g.glow = ""
+        for e in self.level.entities + self.level.prefabs:     # (nor does an item)
+            if e.glow == glow.name:
+                e.glow = ""
         self.level.glows.remove(glow)
         self.glow_selected = None
 
     def glow_users(self, glow):
-        """The names of the guns that glow with `glow` once punched."""
-        return [g.name for g in self.level.guns if g.powa_glow == glow.name]
+        """The names of the guns that glow with `glow` (always, or once punched), and of the prefabs and how many
+        items that do."""
+        users = [g.name for g in self.level.guns if glow.name in (g.glow, g.powa_glow)]
+        users += [p.name for p in self.level.prefabs if p.glow == glow.name]
+        items = sum(1 for e in self.level.entities if e.glow == glow.name)
+        return users + ([f"{items} item{'' if items == 1 else 's'}"] if items else [])
 
     def glow_summary(self, glow):
         pulse = f"   pulses {glow.pulse:g}/s" if glow.pulse > 0 else ""
@@ -2259,24 +2321,28 @@ class Editor(LogicEditor):
 
     def glow_preview_gun(self, glow):
         """The gun the glow preview shows: the first that uses it, else the map's first gun (None: no guns)."""
-        return next((g for g in self.level.guns if g.powa_glow == glow.name), self.level.guns[0] if self.level.guns
-                    else None)
+        return next((g for g in self.level.guns if glow.name in (g.glow, g.powa_glow)),
+                    self.level.guns[0] if self.level.guns else None)
 
     def draw_glow_preview(self, screen, card, glow):
-        """A gun of the map glowing with `glow`, as the player holding it sees it once punched (pulsing)."""
+        """A gun of the map glowing with `glow`, as the player holding it sees it (pulsing): punched, when that gun
+        only has it as its Mo-powa glow."""
         pygame.draw.rect(screen, (22, 24, 30), card)
         gun = self.glow_preview_gun(glow)
+        punched = gun is not None and gun.powa_glow == glow.name and gun.glow != glow.name
         tile = self.tiles[max(0, min(gun.tile if gun is not None else 0, len(self.tiles) - 1))]
         art = hud.weapon_picture(tile, 4.0)
         if art is not None:
             scale = min(1.0, (card.w - 60) / art.get_width(), (card.h - 80) / art.get_height())
             art = pygame.transform.scale(art, (max(1, round(art.get_width() * scale)),
                                                max(1, round(art.get_height() * scale))))
-            picture, halo, margin = hud.powa_art(art, gun is None or not gun.powa_picture(gun.tile), glow)
+            purple = punched and not gun.powa_picture(gun.tile)
+            tint = then(picture_color(gun), TINT if purple else None)
+            picture, halo, margin = hud.powa_art(art, tint, glow)
             shown = hud.glowing(picture, halo, margin, glow.fade(pygame.time.get_ticks() / 1000.0))
             screen.blit(shown, shown.get_rect(center=card.center))
         pygame.draw.rect(screen, GRID, card.inflate(2, 2), 1)
-        what = f"{gun.name}, punched" if gun is not None else "a gun, punched (the map has no guns yet)"
+        what = (f"{gun.name}, punched" if punched else gun.name) if gun is not None else "a gun (the map has no guns yet)"
         self.blit_fitted(screen, self.small, what, DIM, (card.x + 8, card.bottom - 20), card.right - 8)
 
     # ---------------------------------------------------------------- lights
@@ -2431,7 +2497,7 @@ class Editor(LogicEditor):
                          (lambda v, n=name: self.set_rule(n, v)), **options)
 
         fields = [field("mode", "Game mode", "enum", choices=GAME_MODES, labels=GAME_MODE_LABELS)]
-        if rules.mode != "ffa":
+        if rules.mode not in ("ffa", "gungame"):
             fields.append(field("friendly_fire", "Friendly fire", "enum", choices=(False, True),
                                 labels={False: "Off", True: "On"}))
         if rules.mode == "bomb":
@@ -2443,12 +2509,12 @@ class Editor(LogicEditor):
         if rules.mode == "zombies":
             fields.append(Field("zombies_note", "Enemies", "info",
                                 (lambda: "come in at Enemies spawn points (Spawn tool, Team)"), None))
-        if rules.mode in ("ffa", "teams", "coop"):
+        if rules.mode in ("ffa", "teams", "coop", "gungame"):
             fields.append(field("respawn_delay", "Respawn time (s)", "num", step=1.0, low=0.0, high=60.0))
         if rules.has_waiting():                             # (a knocked-out player is out for a while)
             fields.append(field("death_cam", "Death camera", "enum", choices=(False, True),
                                 labels={False: "Off", True: "On (watch others when out)"}))
-            if rules.death_cam and rules.mode != "ffa":     # (free for all: no teammates, everyone can be watched)
+            if rules.death_cam and rules.mode not in ("ffa", "gungame"):    # (no teammates: everyone can be watched)
                 fields.append(field("death_cam_who", "Who can be watched", "enum", choices=DEATH_CAM_WHO,
                                     labels=DEATH_CAM_WHO_LABELS))
         fields += [field("max_health", "Max health", "num", step=10.0, low=1.0, high=10000.0),
@@ -2485,7 +2551,49 @@ class Editor(LogicEditor):
                              labels={False: "Only the starting loadout", True: "Their guns"})]
             if self.curve_shown != "weight":                # (the Waves card's curve, typed exactly)
                 fields += self.curve_point_fields(self.curve_shown)
+        if rules.mode == "gungame":
+            low, high = BOMB_NUMBERS["round_end_time"]
+            fields.append(field("round_end_time", "Winner shown for (s)", "num", step=1.0, low=low, high=high))
+            fields += self.gun_list_fields()
         return fields
+
+    def gun_list_fields(self):
+        """Gun Game's ladder, for the Details pane in the Map settings section: a header, the gun on each rung (with a
+        remove button), then a list to add one of the map's guns to the end."""
+        rules = self.level.settings
+        fields = [Field("gun_list", "Gun Game guns, in order" if rules.gun_list else "Gun Game guns: none yet",
+                        "header", None, None)]
+        guns = tuple(g.name for g in self.level.guns)
+        for i, name in enumerate(rules.gun_list):
+            names = tuple(dict.fromkeys(guns + (name,)))
+            last = " (a kill with it wins)" if i == len(rules.gun_list) - 1 else ""
+            fields += [Field(f"g{i}", f"{i + 1}. {name}{last}", "header", None, None,
+                             action=(lambda i=i: self.remove_ladder_gun(i))),
+                       Field(f"g{i}_name", "Gun", "enum", (lambda name=name: name),
+                             (lambda v, i=i: self.set_ladder_gun(i, v)), choices=names,
+                             labels={n: n if n in guns else f"{n} (gone)" for n in names})]
+        if guns and len(rules.gun_list) < MAX_GUN_LIST:
+            fields.append(Field("add_ladder", "Add", "menu", None, self.add_ladder_gun, choices=guns,
+                                labels={n: n for n in guns}, text_override="+ Add a gun to the end"))
+        return fields
+
+    def add_ladder_gun(self, name):
+        rules = self.level.settings
+        if len(rules.gun_list) < MAX_GUN_LIST and any(g.name == name for g in self.level.guns):
+            self.begin_edit()
+            rules.gun_list.append(name)
+
+    def remove_ladder_gun(self, i):
+        rules = self.level.settings
+        if 0 <= i < len(rules.gun_list):
+            self.begin_edit()
+            del rules.gun_list[i]
+
+    def set_ladder_gun(self, i, name):
+        rules = self.level.settings
+        if 0 <= i < len(rules.gun_list) and rules.gun_list[i] != name:
+            self.begin_edit()
+            rules.gun_list[i] = name
 
     def start_item_fields(self):
         """The map's starting loadout (what every player starts and comes back with), for the Details pane in the Map
@@ -6243,7 +6351,7 @@ class Editor(LogicEditor):
             picture = pygame.Surface((640, 360))
             picture.fill((44, 48, 60))
             pygame.draw.rect(picture, (64, 60, 52), (0, 300, 640, 60))
-            hud.draw_weapon(picture, self.tiles, GunState(gun, mag=gun.capacity), 0.0)
+            hud.draw_weapon(picture, self.tiles, GunState(gun, mag=gun.capacity), 0.0, self.level.glow_of(gun))
         screen.blit(pygame.transform.smoothscale(picture, card.size), card)
         pygame.draw.rect(screen, GRID, card.inflate(2, 2), 1)
         controls, below = self.gun_controls(card)
@@ -6381,7 +6489,7 @@ class Editor(LogicEditor):
         if name == "effects" and self.selected_glow() is not None:
             thing, add = self.selected_glow(), self.glow_rows()[1]
             users = self.glow_users(thing)
-            lines = (self.glow_summary(thing), "used by: " + (", ".join(users) if users else "no gun yet"))
+            lines = (self.glow_summary(thing), "used by: " + (", ".join(users) if users else "nothing yet"))
         elif name == "effects":
             thing, add = self.selected_effect(), self.effect_rows()[1]
             if thing is None:
@@ -7059,7 +7167,7 @@ class Editor(LogicEditor):
 
     def rules_summary(self):
         rules = self.level.settings
-        text = GAME_MODE_LABELS[rules.mode] + (", friendly fire" if rules.mode != "ffa" and rules.friendly_fire else "")
+        text = GAME_MODE_LABELS[rules.mode] + (", friendly fire" if rules.mode not in ("ffa", "gungame") and rules.friendly_fire else "")
         text += f"   health {rules.max_health:g}"
         if rules.regen_rate:
             text += f" (+{rules.regen_rate:g}/s after {rules.regen_delay:g}s)"
@@ -7076,10 +7184,12 @@ class Editor(LogicEditor):
                      f" {rules.win_limit:g} rounds to win")
         if rules.mode == "zombies":
             text += (f"   enemies: {curve_text(rules.zombie_count)}, {rules.intermission:g}s between rounds")
-        if rules.mode in ("ffa", "teams", "coop") and rules.respawn_delay > 0:
+        if rules.mode == "gungame":
+            text += f"   {len(rules.gun_list)} gun{'' if len(rules.gun_list) == 1 else 's'} to climb"
+        if rules.mode in ("ffa", "teams", "coop", "gungame") and rules.respawn_delay > 0:
             text += f"   respawn {rules.respawn_delay:g}s"
         if rules.has_waiting():
-            who = "everyone" if rules.mode == "ffa" else DEATH_CAM_WHO_LABELS[rules.death_cam_who].lower()
+            who = "everyone" if rules.mode in ("ffa", "gungame") else DEATH_CAM_WHO_LABELS[rules.death_cam_who].lower()
             text += f"   death cam: {who}" if rules.death_cam else "   no death cam"
         return text
 
@@ -7235,8 +7345,8 @@ class Editor(LogicEditor):
                      "Give it to a gun (Muzzle light), ammo", "(Bullet light), an effect (Particle", "light) or an item (Light).")
         elif glow is not None:
             notes = ("A soft halo of its color round a", "picture, which it also lights. Give it",
-                     "to a gun as its Mo-powa glow: the gun", "glows with it once the mo-powa-baby",
-                     "o punch has punched it.")
+                     "to a gun or an item (Glow) to have", "it always, or to a gun as its Mo-powa",
+                     "glow for once the mo-powa-baby o", "punch has punched it.")
         elif effect is not None:
             notes = ("Plays on every player's own screen:", "it never changes the game.",
                      "Click an atlas tile to set the particle.", "Give it to a gun (Muzzle effect), an ammo",

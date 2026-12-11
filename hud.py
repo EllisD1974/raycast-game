@@ -8,11 +8,12 @@ import pygame
 
 from bomb import can_defuse, can_plant, clock_text, site_under
 from constants import HEIGHT, WIDTH
+from gungame import GunGameView
 from koth import HillView, on_hill
 from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
                      nearest_interact)
-from mopowa import tint_pixels
+from mopowa import TINT, picture_color, then, tint_pixels
 from mapfile import CT_TEAM, DEFUSE_KIT, EFFECT_LABELS, KOTH_NAMES, SITE_NAMES, T_TEAM, TEAM_NAMES
 
 TEXT = (255, 255, 255)
@@ -104,13 +105,15 @@ _powa_art = {}                         # (picture's id, tile, size, tint, glow's
 
 
 def powa_art(art, tint, glow):
-    """(picture, halo, margin) of a gun's first person picture `art` once punched (mo-powa): turned purple when
-    `tint`, and the soft halo of `glow` (a mapfile.Glow; None: no halo) to draw behind it, `margin` pixels bigger on
-    each side than the picture (the glow's size of its height). Without a halo it is None and the margin 0."""
+    """(picture, halo, margin) of a gun's first person picture `art` glowing (or punched, mo-powa): its colors turned
+    by `tint` (a sprite color: the gun's own colors, then mopowa.TINT for the purple; None keeps them), and the soft
+    halo of
+    `glow` (a mapfile.Glow; None: no halo) to draw behind it, `margin` pixels bigger on each side than the picture
+    (the glow's size of its height). Without a halo it is None and the margin 0."""
     out = art.copy()
-    if tint:
+    if tint is not None:
         pixels = pygame.surfarray.pixels3d(out)
-        pixels[...] = tint_pixels(pixels)
+        pixels[...] = tint_pixels(pixels, tint)
         del pixels
     if glow is None or glow.size <= 0.0 or glow.strength <= 0.0:
         return out, None, 0
@@ -136,16 +139,18 @@ def glowing(art, halo, margin, fade=1.0):
     return out
 
 
-def weapon_art(tiles, state, clock=0.0):
-    """(picture, margin) of the gun in the hands at the bottom of the picture (see weapon_picture), punched: purple
-    with its glow (GunState.glow) round it, pulsing by `clock` (seconds), or (None, 0)."""
+def weapon_art(tiles, state, clock=0.0, glow=None):
+    """(picture, margin) of the gun in the hands at the bottom of the picture (see weapon_picture), or (None, 0): in
+    its own colors (Gun.color), with its glow round it (GunState.glow, else `glow`: the map's Level.glow_of) pulsing
+    by `clock` (seconds), and purple once punched."""
     gun = state.gun
     tile = tiles[max(0, min(gun.tile, len(tiles) - 1))]
     art = weapon_picture(tile, gun.size)
-    if art is None or not state.powered:
+    glow = state.glow or glow
+    tint = then(picture_color(gun), TINT if state.powered and not gun.powa_picture(gun.tile) else None)
+    if art is None or (tint is None and glow is None):
         return art, 0
-    glow = state.glow
-    key = (id(tile), gun.tile, gun.size, not gun.powa_picture(gun.tile), astuple(glow) if glow is not None else None)
+    key = (id(tile), gun.tile, gun.size, tint, astuple(glow) if glow is not None else None)
     if key not in _powa_art:
         if len(_powa_art) > 64:
             _powa_art.clear()
@@ -161,15 +166,16 @@ def ammo_text(state):
     return "reloading" if state.reloading else f"{state.mag}/{state.reserve}"
 
 
-def draw_weapon(picture, tiles, state, kick=0.0):
-    """The equipped gun at the bottom of the picture (purple and glowing once punched: see powa_art), kicked back by
+def draw_weapon(picture, tiles, state, kick=0.0, glow=None):
+    """The equipped gun at the bottom of the picture (with its glow, `glow` unless its GunState has one, and purple
+    once punched: see powa_art), kicked back by
     `kick` (0..1) after a shot (thrown down and to the right, tipped up and drawn bigger, as if toward the eye, then
     easing home) and dipped while it reloads. A melee weapon swings across to the left and up instead
     of kicking back."""
     if state is None:
         return
     gun = state.gun
-    art, margin = weapon_art(tiles, state, pygame.time.get_ticks() / 1000.0)
+    art, margin = weapon_art(tiles, state, pygame.time.get_ticks() / 1000.0, glow)
     if art is None:
         return
     if gun.melee and kick > 0.0:
@@ -177,7 +183,7 @@ def draw_weapon(picture, tiles, state, kick=0.0):
         x = WIDTH // 2 + int(WIDTH * (0.1 - 0.25 * kick)) - art.get_width() // 2
         picture.blit(art, (x, HEIGHT - art.get_height() + 4 + margin - int(kick * art.get_height() * 0.2)))
         return
-    height = art.get_height() - 2 * margin                  # (the gun's own, without a mo-powa glow around it)
+    height = art.get_height() - 2 * margin                  # (the gun's own, without its glow around it)
     dip = height * (0.6 if state.reloading else 0.0)
     x = WIDTH // 2 + int(WIDTH * 0.1) - art.get_width() // 2
     y = HEIGHT - height + 4 + int(dip) - margin
@@ -194,10 +200,11 @@ def draw_weapon(picture, tiles, state, kick=0.0):
 
 
 def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0, money=False, team=None, buy_key=False,
-             score=True):
+             score=True, level=None):
     """`score` and `money` show the player's score and money (on maps where they mean something), `team` their team
-    (None: not on one), and `buy_key` a reminder that B opens the buy menu. The player's perks are listed under them."""
-    shadowed(picture, font, f"Health {stats.health:g}", (8, 8))
+    (None: not on one), and `buy_key` a reminder that B opens the buy menu. The player's perks are listed under them.
+    `level` gives the gun in their hands its glow (Level.glow_of)."""
+    shadowed(picture, font, f"Health {math.ceil(stats.health)}", (8, 8))
     y = 26
     if score:
         shadowed(picture, font, f"Score {stats.score:g}", (8, y))
@@ -231,7 +238,9 @@ def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0
         shadowed(picture, font, text, (picture.get_width() - label.get_width() - 8, 8 + slot * 18),
                  HIGHLIGHT if out else DIM)
     if tiles is not None:
-        draw_weapon(picture, tiles, inventory.current(), kick)
+        current = inventory.current()
+        glow = level.glow_of(current.gun, current.powered) if level is not None and current is not None else None
+        draw_weapon(picture, tiles, current, kick, glow)
 
 
 def draw_bar(picture, font, text, share):
@@ -257,6 +266,9 @@ def draw_round(picture, font, big, view, me_id, me, level, watching=None):
         return
     if isinstance(view, ZombieView):
         draw_zombies(picture, font, big, view, me_id, watching, level)
+        return
+    if isinstance(view, GunGameView):
+        draw_gungame(picture, font, big, view, me_id, watching)
         return
     settings = level.settings
     middle = WIDTH // 2
@@ -462,6 +474,29 @@ def draw_respawn(picture, font, view, me_id, watching=None):
     if watching:
         text += f" - watching {watching} (left / right click: next / previous)"
     shadowed(picture, font, text, (WIDTH // 2, HEIGHT - 70), DIM, center=True)
+
+
+def draw_gungame(picture, font, big, view, me_id, watching=None):
+    """Gun Game: this player's place on the ladder and the gun after it at the top, who leads under them, the winner
+    in the middle, and how long until they respawn."""
+    middle = WIDTH // 2
+    if view.guns:
+        rung = min(view.rungs.get(me_id, 0), len(view.guns) - 1)
+        last = rung == len(view.guns) - 1
+        shadowed(picture, big, f"Gun {rung + 1} of {len(view.guns)}", (middle, 6), DANGER if last else TEXT,
+                 center=True)
+        under = "Last gun: a kill wins" if last else f"Next: {view.guns[rung + 1]}"
+        if view.phase == "over":
+            under = f"New game in {max(1, math.ceil(view.clock))}"
+        elif view.leader:
+            top = max(view.rungs.values(), default=0)
+            under += f"   Leader: {view.leader} ({min(top, len(view.guns) - 1) + 1}/{len(view.guns)})"
+        shadowed(picture, font, under, (middle, 32), DIM, center=True)
+    else:
+        shadowed(picture, font, "This map has no Gun Game guns", (middle, 10), DIM, center=True)
+    if view.message and view.message_left > 0:
+        shadowed(picture, big, view.message, (middle, HEIGHT // 2 - 70), HIGHLIGHT, center=True)
+    draw_respawn(picture, font, view, me_id, watching)
 
 
 def draw_hill(picture, font, big, view, me_id, me, level, watching=None):

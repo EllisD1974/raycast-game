@@ -584,12 +584,12 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             team = {"bomb": TEAM_TITLES, "koth": KOTH_NAMES}.get(rules.mode, {}).get(me.team, me.team)
         if hidden is not None and shown is not None:        # watching someone: their HUD and the gun in their hand
             draw_hud(picture, font, shown.stats, message if message_left > 0 else "", shown.inventory, graphics.tiles,
-                     money=session.level.uses_money(), score=session.level.uses_score())
+                     money=session.level.uses_money(), score=session.level.uses_score(), level=session.level)
         else:
             draw_hud(picture, font, me.stats, message if message_left > 0 else "", me.inventory if hidden is None and
                      (view is None or session.id in view.alive) else None, graphics.tiles, kick,
                      money=session.level.uses_money(), score=session.level.uses_score(), team=team,
-                     buy_key=rules.buy_menu and not buy.open and (view is None or view.can_buy))
+                     buy_key=rules.buy_menu and not buy.open and (view is None or view.can_buy), level=session.level)
         draw_round(picture, font, big_font, view, session.id, me, session.level, watching)
         if hidden is None:
             draw_downed(picture, font, big_font, graphics.renderer, camera, view, session.id, me, session.level)
