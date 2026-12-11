@@ -115,6 +115,18 @@ def test_sound_events_from_a_host_are_checked():
 
 # ------------------------------------------------------------------ footsteps
 
+@pytest.fixture
+def footsteps(monkeypatch):
+    monkeypatch.setattr(sound, "FOOTSTEPS", True)
+
+
+def test_there_are_no_footsteps_or_landings_while_they_are_off(monkeypatch):
+    monkeypatch.setattr(sound, "FOOTSTEPS", False)
+    body = walker()
+    assert walk(body, STRIDE - 0.01, 0.25) == (STRIDE - 0.01, [])
+    assert steps_taken(1.0, (5.0, 5.0, False, -LAND_SPEED - 0.5), body)[1] == []
+
+
 def walker(x=5.0, y=5.0):
     body = Player(x, y, 0.0)
     body.on_ground = True
@@ -127,7 +139,7 @@ def walk(body, stride, cells, sprint=False):
     return steps_taken(stride, was, body, sprint)
 
 
-def test_a_footstep_every_stride_walked_on_the_ground():
+def test_a_footstep_every_stride_walked_on_the_ground(footsteps):
     body, stride, heard = walker(), 0.0, []
     for _ in range(30):
         stride, steps = walk(body, stride, 0.25)
@@ -137,7 +149,7 @@ def test_a_footstep_every_stride_walked_on_the_ground():
     assert steps == [("step", SPRINT_REACH)]                            # sprinting is heard further
 
 
-def test_no_footsteps_crouched_in_the_air_or_when_moved_far_at_once():
+def test_no_footsteps_crouched_in_the_air_or_when_moved_far_at_once(footsteps):
     body = walker()
     body.crouched = True
     assert walk(body, STRIDE - 0.01, 0.25)[1] == []
@@ -147,7 +159,7 @@ def test_no_footsteps_crouched_in_the_air_or_when_moved_far_at_once():
     assert walk(body, STRIDE - 0.01, 5.0)[1] == []                       # (a respawn, not a step)
 
 
-def test_landing_is_heard_after_a_jump_or_a_fall_not_a_step_down():
+def test_landing_is_heard_after_a_jump_or_a_fall_not_a_step_down(footsteps):
     body = walker()
     assert steps_taken(1.0, (5.0, 5.0, False, -LAND_SPEED - 0.5), body) == (0.0, [("land", REACH["land"])])
     assert steps_taken(1.0, (5.0, 5.0, False, -0.5), body) == (0.0, [])
@@ -211,7 +223,7 @@ def test_sounds_are_made_where_they_happen_and_say_who_made_them():
     assert shot[0] == "shot" and shot[1:] == pytest.approx((body.x, body.y, body.eye_z, REACH["shot"], 0, True))
 
 
-def test_walking_makes_footsteps():
+def test_walking_makes_footsteps(footsteps):
     game = new_game()
     session = LocalSession(game)
     for _ in range(120):
@@ -356,7 +368,7 @@ def test_a_joiner_hears_its_own_shot_before_the_host_answers():
         host.close()
 
 
-def test_a_joiner_hears_its_own_footsteps_as_it_walks(host_session):
+def test_a_joiner_hears_its_own_footsteps_as_it_walks(host_session, footsteps):
     client = join(host_session)
     client.take_sounds()
     for _ in range(60):

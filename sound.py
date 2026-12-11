@@ -11,6 +11,7 @@ The stock sounds, played unless a gun or an ammo type names another:
     explosion   ammo explodes                       reload      a gun starts reloading
     pickup      an item is picked up or bought      buy         something is bought from the buy menu
     hurt        a player takes damage               step, land  a footstep, and landing from a jump or a fall
+                                                                (only with FOOTSTEPS on)
 
 A sound fades out with distance, to nothing at its reach, is panned to the ear on its side, and is muffled when a
 wall, a floor or a ceiling is between it and the listener. The sounds are the WAV files in assets/sounds/, by name
@@ -39,6 +40,7 @@ CLEAR_STEP = 0.25               # cells between the points checked along the lin
 CHANNELS = 32                   # sounds playing at once, at most
 MAX_SAME = 4                    # times one sound plays at once, at most (a fast gun does not take every channel)
 SAME_FRAME = 2                  # times one sound starts in one frame, at most (the loudest: a shotgun's pellets)
+FOOTSTEPS = False               # whether players make footsteps and land with a thud (off for now: True turns them on)
 STRIDE = 1.5                    # cells walked between two footsteps
 LAND_SPEED = 2.0                # cells per second falling, at least, for landing to be heard (a jump lands at 2.6)
 TELEPORT = 2.0                  # cells moved in one step that are not walking (a respawn): no footstep
@@ -66,9 +68,10 @@ def hit_sound(ammo, target):
 def steps_taken(stride, was, body, sprint=False):
     """Footsteps for one move of `body` (a Player), from `was` (x, y, on_ground, vz before it): returns the stride
     walked since the last footstep and [(name, reach)] of the sounds to play. On the ground every STRIDE cells is a
-    footstep (heard further when sprinting, not at all crouched); coming down fast enough is a landing."""
+    footstep (heard further when sprinting, not at all crouched); coming down fast enough is a landing. With FOOTSTEPS
+    off there are none."""
     x, y, grounded, vz = was
-    if not body.on_ground:
+    if not FOOTSTEPS or not body.on_ground:
         return stride, []
     if not grounded:
         return 0.0, [("land", REACH["land"])] if vz <= -LAND_SPEED else []

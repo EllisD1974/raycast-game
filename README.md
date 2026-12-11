@@ -87,9 +87,9 @@ milliseconds to a frame. Like particles, lights are only for looks and are worke
 
 The game plays a sound when a gun fires (`shot`) or a melee weapon swings (`swing`), a bullet or swing strikes a wall
 (`impact`) or a player or enemy (`hit`), ammo explodes (`explosion`), a gun starts reloading (`reload`), an item is
-picked up or bought (`pickup`), something is bought from the buy menu (`buy`), a player is hurt (`hurt`), and as
-players walk (`step`, every 1.5 cells; further when sprinting, not at all crouched) and land from a jump or a fall
-(`land`).
+picked up or bought (`pickup`), something is bought from the buy menu (`buy`) and a player is hurt (`hurt`).
+Footsteps (`step`, every 1.5 cells walked; further when sprinting, not at all crouched) and landing from a jump or a
+fall (`land`) are off for now: set `FOOTSTEPS = True` in `sound.py` to hear them.
 
 Each is heard from where it happened: quieter with distance (to nothing at its reach, 40 cells for a shot, 60 for an
 explosion), louder in the ear on its side, and muffled through walls, floors and ceilings. Out of a round, you hear
