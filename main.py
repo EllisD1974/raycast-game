@@ -1,4 +1,4 @@
-"""A simple raycaster with textured walls, floors, ceilings, stairs, ramps and variable heights.
+"""BOP: a raycaster with textured walls, floors, ceilings, stairs, ramps and variable heights.
 
 Run:  python make_atlas.py   (once: creates assets/textures.png, the 32x32 texture map)
       python make_sounds.py  (once: creates the sound effects in assets/sounds/)
@@ -39,7 +39,7 @@ import steamnet
 from atlas import ATLAS_PATH, atlas_array, transparent_tiles, unpack_atlas
 from buymenu import BuyMenu
 from character import character_tiles, sheet_tiles
-from constants import FPS_CAP, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
+from constants import FPS_CAP, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
 from game import NO_TEAM, Events, Game, Inputs, next_watch
 from hud import (KICK_DECAY, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact, draw_names, draw_offer,
                  draw_rebuild, draw_round, hurt_flash)
@@ -351,7 +351,7 @@ def home_screen(screen, clock, graphics, settings, note="", events=None):
     backdrop = pygame.Surface((WIDTH, HEIGHT))
     backdrop.fill(HOME_BACKDROP)
     joining, give_up = None, 0.0
-    screen.title = f"simple raycaster {version_label()}"
+    screen.title = f"{GAME_NAME} {version_label()}"
     version_font = pygame.font.Font(None, 22)
     events = events or pygame.event.get                 # (tests hand in their own)
     while True:
@@ -602,7 +602,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)
             (menu if menu.open else buy).draw(overlay, pygame.mouse.get_pos())
         screen.show(picture, overlay)
-        screen.title = f"simple raycaster {version_label()} - {clock.get_fps():.0f} fps{session.status()}"
+        screen.title = f"{GAME_NAME} {version_label()} - {clock.get_fps():.0f} fps{session.status()}"
     mouse.set_captured(False)
     session.close()
     return quit_all, why
@@ -613,7 +613,7 @@ def main():
     pygame.init()
     # A normal resizable window: the picture is scaled onto it by Screen (on the graphics card), not by
     # pygame.display, so mouse movement arrives in plain screen pixels.
-    screen = Screen(f"simple raycaster {version_label()}", (WIDTH * 2, HEIGHT * 2))
+    screen = Screen(f"{GAME_NAME} {version_label()}", (WIDTH * 2, HEIGHT * 2))
     clock = pygame.time.Clock()
     graphics = Graphics()
     settings = GameSettings.load()

@@ -1,19 +1,19 @@
-; Inno Setup recipe: turns the PyInstaller build (dist\RaycastGame\) into one installer, dist\RaycastGameSetup.exe.
+; Inno Setup recipe: turns the PyInstaller build (dist\BOP\) into one installer, dist\BOPSetup.exe.
 ;
 ;     uv run pyinstaller raycast-game.spec --noconfirm
 ;     ISCC packaging\installer.iss
 ;
 ; (Inno Setup 6: winget install JRSoftware.InnoSetup; ISCC.exe is in its folder.) It installs for the player only, in
-; %LOCALAPPDATA%\Programs\RaycastGame - no administrator prompt, and the map editor can save maps next to the game,
+; %LOCALAPPDATA%\Programs\BOP - no administrator prompt, and the map editor can save maps next to the game,
 ; which it could not under Program Files. Start menu shortcuts for the game and the editor, an optional desktop
 ; shortcut and an uninstaller come with it. Not needed for Steam, which installs the build folder itself.
 
-#define AppName "Raycast Game"
-; AppVersion: the version the build was given (dist\RaycastGame\_internal\version.txt): ISCC /DAppVersion=0.8b ...
+#define AppName "BOP"
+; AppVersion: the version the build was given (dist\BOP\_internal\version.txt): ISCC /DAppVersion=0.8b ...
 #ifndef AppVersion
   #define AppVersion "0.0-dev"
 #endif
-#define Build "..\dist\RaycastGame"
+#define Build "..\dist\BOP"
 
 [Setup]
 AppId={{4832B085-E88F-446B-AA6B-170382C2E991}
@@ -21,16 +21,16 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=Nathan Loewenthal
 PrivilegesRequired=lowest
-DefaultDirName={autopf}\RaycastGame
+DefaultDirName={autopf}\BOP
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=RaycastGameSetup
+OutputBaseFilename=BOPSetup
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\RaycastGame.exe
+UninstallDisplayIcon={app}\BOP.exe
 WizardStyle=modern
 
 [Tasks]
@@ -41,10 +41,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#Build}\*"; DestDir: "{app}"; Excludes: "steam_appid.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\RaycastGame.exe"
-Name: "{group}\{#AppName} Map Editor"; Filename: "{app}\RaycastEditor.exe"
+Name: "{group}\{#AppName}"; Filename: "{app}\BOP.exe"
+Name: "{group}\{#AppName} Map Editor"; Filename: "{app}\BOPEditor.exe"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\RaycastGame.exe"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\BOP.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\RaycastGame.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\BOP.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

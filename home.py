@@ -6,6 +6,9 @@ the host's IP address (empty to start with), its port (7777 to start with) and i
 out and says what was asked for: handle() returns "solo", "host", "join", "cancel" (stop joining), "settings" or "exit", and
 main.py does it, reading what was chosen from the Home and its GameSettings.
 
+The home page has the title banner (assets/title.png) above its box instead of a title in it: as big as the picture
+is, or smaller to fit the room above the box. Without the picture the page is titled with the game's name.
+
 Both pages can connect by IP address or over Steam (the choice is kept in the settings). Over Steam a joiner picks the
 host from their Steam friends in the game (those hosting first) or types its SteamID, and the Host page shows our
 SteamID to hand out. `steam` is called for Steam (steamnet.default_network) the first time it is wanted; it raises
@@ -15,6 +18,7 @@ import os
 
 import pygame
 
+from constants import GAME_NAME
 from game import MAX_PLAYER_NAME, clean_name
 from menu import DIM, MAX_PLAYERS, MIN_PLAYERS, WARN, Pages, cell, map_files
 from net import DEFAULT_PORT
@@ -25,10 +29,24 @@ HOST_LIST_ROWS = 4                              # maps shown at once on the Host
 SOLO_LIST_ROWS = 6                              # ... and on the Play solo page
 FRIEND_ROWS = 4                                 # Steam friends listed on the Join page
 NETWORKS = (("ip", "IP address"), ("steam", "Steam"))
+BANNER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "title.png")
+BANNER_MARGIN = 16                              # around the banner, above the home page's box
+NO_TITLE_TRIM = 56                              # the home page's box is this much shorter without its title
+
+
+def load_banner(path=BANNER_PATH):
+    """The title banner (a 32-bit picture, so it can be scaled smoothly), or None if it is missing or unreadable."""
+    try:
+        image = pygame.image.load(path)
+    except (pygame.error, OSError):
+        return None
+    banner = pygame.Surface(image.get_size(), pygame.SRCALPHA)
+    banner.blit(image, (0, 0))
+    return banner
 
 
 class Home(Pages):
-    TITLES = {"home": "Raycaster", "settings": "Settings", "host": "Host a game", "join": "Join a game",
+    TITLES = {"home": GAME_NAME, "settings": "Settings", "host": "Host a game", "join": "Join a game",
               "solo": "Play solo",
               "connecting": "Joining"}
     BACK = {"settings": "home", "host": "home", "join": "home", "connecting": "join", "solo": "home"}
@@ -47,6 +65,8 @@ class Home(Pages):
         self.steam_problem = ""                 # why Steam cannot be used, if it could not
         self.friends = []                       # [steamnet.Friend] in the game, as of the last look
         self.open = True
+        self.banner = load_banner()             # (None: the home page is titled with the game's name instead)
+        self.banner_shown = None                # (size, the banner scaled to it), kept while the room is the same
 
     @property
     def network(self):
@@ -129,6 +149,35 @@ class Home(Pages):
         out.append([cell("SteamID", width=LABEL_W), cell(self.shown("steam_id", self.join_steam_id), "input:steam_id")])
         out.append([cell("Look for friends again", "friends")])
         return out
+
+    def title(self):
+        return "" if self.page == "home" and self.banner else super().title()
+
+    def panel(self, size):
+        box = super().panel(size)
+        if self.page == "home" and self.banner:         # (no title in it: the banner above says it)
+            box.y, box.h = box.y + NO_TITLE_TRIM, box.h - NO_TITLE_TRIM
+        return box
+
+    def draw(self, surface, mouse=(-1, -1), shade=True):
+        super().draw(surface, mouse, shade)
+        if self.page == "home" and self.banner:
+            self.draw_banner(surface)
+
+    def draw_banner(self, surface):
+        """The banner just above the home page's box, in the middle: its own size, or smaller to fit the room there."""
+        width, height = surface.get_size()
+        bottom = self.panel((width, height)).top - BANNER_MARGIN
+        w, h = self.banner.get_size()
+        scale = min(1.0, (bottom - BANNER_MARGIN) / h, (width - 2 * BANNER_MARGIN) / w)
+        size = round(w * scale), round(h * scale)
+        if size[0] < 1 or size[1] < 1:
+            return
+        if self.banner_shown is None or self.banner_shown[0] != size:
+            picture = self.banner if size == (w, h) else pygame.transform.smoothscale(self.banner, size)
+            self.banner_shown = size, picture
+        picture = self.banner_shown[1]
+        surface.blit(picture, picture.get_rect(midbottom=(width // 2, bottom)))
 
     def lines(self):
         if self.page == "home":

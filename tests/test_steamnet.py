@@ -300,7 +300,7 @@ def test_the_steam_library_is_found_in_the_steamworks_folder_or_the_built_game(t
     if sys.platform.startswith("linux"):
         assert os.path.isfile(steamnet.library_path())                  # (the copy kept in steamworks/linux64)
     assert os.path.join("steamworks", "") in steamnet.library_path()
-    bundled, program = tmp_path / "_internal", tmp_path / "RaycastGame.exe"
+    bundled, program = tmp_path / "_internal", tmp_path / "BOP.exe"
     bundled.mkdir()
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(bundled), raising=False)

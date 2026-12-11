@@ -1,7 +1,7 @@
 [project]
 name = "raycast-game"
 version = "0.1.0"
-description = "A raycaster with stacked floors, ramps and a built-in map editor"
+description = "BOP: a raycaster shooter with stacked floors, ramps and a built-in map editor"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
