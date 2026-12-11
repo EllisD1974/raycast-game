@@ -337,8 +337,8 @@ def test_f11_fills_the_screen_and_back_and_the_title_shows_what_it_is_given():
         assert screen.fullscreen
         screen.toggle_fullscreen()
         assert not screen.fullscreen and screen.window.size == (800, 450)
-        screen.title = "simple raycaster - 120 fps"
-        assert screen.window.title == screen.title == "simple raycaster - 120 fps"
+        screen.title = "BOP - 120 fps"
+        assert screen.window.title == screen.title == "BOP - 120 fps"
     finally:
         screen.window.destroy()
 

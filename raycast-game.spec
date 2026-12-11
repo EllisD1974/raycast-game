@@ -1,12 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller recipe: builds the game and the map editor as two programs in one folder (dist/RaycastGame/).
+"""PyInstaller recipe: builds the game and the map editor as two programs in one folder (dist/BOP/).
 
     uv run pyinstaller raycast-game.spec --noconfirm
 
-dist/RaycastGame/RaycastGame.exe   the game          (RaycastGame.exe --map maps/other.json, --host ..., --join ...)
-dist/RaycastGame/RaycastEditor.exe the map editor    (its "Play" button starts RaycastGame.exe next to it)
+dist/BOP/BOP.exe       the game          (BOP.exe --map maps/other.json, --host ..., --join ...)
+dist/BOP/BOPEditor.exe the map editor    (its "Play" button starts BOP.exe next to it)
 
-On Linux the same command makes dist/RaycastGame/RaycastGame and RaycastEditor (no .exe), with libsteam_api.so in place
+On Linux the same command makes dist/BOP/BOP and BOPEditor (no .exe), with libsteam_api.so in place
 of steam_api64.dll. PyInstaller cannot cross-build: the Linux build is made on Linux (.github/workflows/build-linux.yml).
 
 The folder carries the pictures in assets/ (textures.png, the global texture sheets, character.png and the enemies'
@@ -62,14 +62,14 @@ analysis_options = dict(
 
 game = Analysis([os.path.join(root, "main.py")], **analysis_options)
 editor = Analysis([os.path.join(root, "map_editor.py")], **analysis_options)
-MERGE((game, "main", "RaycastGame"), (editor, "map_editor", "RaycastEditor"))
+MERGE((game, "main", "BOP"), (editor, "map_editor", "BOPEditor"))
 
 game_pyz = PYZ(game.pure)
 editor_pyz = PYZ(editor.pure)
 
-game_exe = EXE(game_pyz, game.scripts, [], exclude_binaries=True, name="RaycastGame", console=False, upx=False)
-editor_exe = EXE(editor_pyz, editor.scripts, [], exclude_binaries=True, name="RaycastEditor", console=False, upx=False)
+game_exe = EXE(game_pyz, game.scripts, [], exclude_binaries=True, name="BOP", console=False, upx=False)
+editor_exe = EXE(editor_pyz, editor.scripts, [], exclude_binaries=True, name="BOPEditor", console=False, upx=False)
 
 COLLECT(game_exe, game.binaries, game.datas,
         editor_exe, editor.binaries, editor.datas,
-        strip=False, upx=False, name="RaycastGame")
+        strip=False, upx=False, name="BOP")

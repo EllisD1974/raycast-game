@@ -3,9 +3,9 @@ name: Build
 # Run by hand: GitHub > Actions > "Build" > Run workflow (pick the branch or tag to build). Builds the game and the map
 # editor for every platform at once, each in its own job with its own artifact, downloaded as the file itself (not
 # wrapped in another zip):
-#   RaycastGame-windows-<version>-<run>.zip     a zip of RaycastGame/ with RaycastGame.exe and RaycastEditor.exe
-#   RaycastGame-linux-<version>-<run>.tar.gz    a tarball of RaycastGame/ with RaycastGame and RaycastEditor (a zip would
-#                                               lose their executable bit)
+#   BOP-windows-<version>-<run>.zip     a zip of BOP/ with BOP.exe and BOPEditor.exe
+#   BOP-linux-<version>-<run>.tar.gz    a tarball of BOP/ with BOP and BOPEditor (a zip would
+#                                       lose their executable bit)
 # PyInstaller cannot cross-build, so each platform is built on its own.
 #
 # The version comes from the tag: built from a tag (v0.8b), the programs are version 0.8b; built from anything else, they
@@ -51,16 +51,16 @@ jobs:
       - name: Check the built game runs (it renders one frame and exits)
         shell: bash
         run: |
-          dist/RaycastGame/RaycastGame.exe --snapshot smoke.png
+          dist/BOP/BOP.exe --snapshot smoke.png
           test -s smoke.png
 
       - name: Zip it
         shell: pwsh
-        run: Compress-Archive -Path dist/RaycastGame -DestinationPath RaycastGame-windows-${{ env.RAYCAST_VERSION }}-${{ github.run_number }}.zip
+        run: Compress-Archive -Path dist/BOP -DestinationPath BOP-windows-${{ env.RAYCAST_VERSION }}-${{ github.run_number }}.zip
 
       - uses: actions/upload-artifact@v7
         with:
-          path: RaycastGame-windows-${{ env.RAYCAST_VERSION }}-${{ github.run_number }}.zip
+          path: BOP-windows-${{ env.RAYCAST_VERSION }}-${{ github.run_number }}.zip
           archive: false              # upload the zip as it is, not wrapped in another zip (the file name names it)
           if-no-files-found: error
           retention-days: 30
@@ -103,15 +103,15 @@ jobs:
 
       - name: Check the built game runs (it renders one frame and exits)
         run: |
-          dist/RaycastGame/RaycastGame --snapshot smoke.png
+          dist/BOP/BOP --snapshot smoke.png
           test -s smoke.png
 
       - name: Pack it
-        run: tar -czf "RaycastGame-linux-${RAYCAST_VERSION}-${{ github.run_number }}.tar.gz" -C dist RaycastGame
+        run: tar -czf "BOP-linux-${RAYCAST_VERSION}-${{ github.run_number }}.tar.gz" -C dist BOP
 
       - uses: actions/upload-artifact@v7
         with:
-          path: RaycastGame-linux-${{ env.RAYCAST_VERSION }}-${{ github.run_number }}.tar.gz
+          path: BOP-linux-${{ env.RAYCAST_VERSION }}-${{ github.run_number }}.tar.gz
           archive: false              # upload the tarball as it is, not wrapped in a zip (the file name names it)
           if-no-files-found: error
           retention-days: 30

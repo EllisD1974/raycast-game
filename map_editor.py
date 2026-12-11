@@ -1,4 +1,4 @@
-"""Map editor for the simple raycaster.
+"""Map editor for BOP.
 
 Run:  python map_editor.py [maps/map.json]      (opens maximized)
       Without a map it opens the one edited last (made, opened or given here), or maps/map.json the first
@@ -260,7 +260,7 @@ from atlas import ATLAS_PATH, atlas_array, slice_tiles, transparent_tiles
 from character import sheet_names
 import openwith
 import sheets
-from constants import FOV_DEG, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIGHT, TILE, WIDTH
+from constants import FOV_DEG, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIGHT, TILE, WIDTH
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
@@ -4976,10 +4976,10 @@ class Editor(LogicEditor):
     @staticmethod
     def game_command():
         """(the command that starts the game, the folder to start it in): main.py with this Python, or when running
-        from the built programs, RaycastGame (RaycastGame.exe on Windows) in the same folder as this one."""
+        from the built programs, BOP (BOP.exe on Windows) in the same folder as this one."""
         if getattr(sys, "frozen", False):
             folder = os.path.dirname(sys.executable)
-            return [os.path.join(folder, "RaycastGame" + (".exe" if os.name == "nt" else ""))], folder
+            return [os.path.join(folder, "BOP" + (".exe" if os.name == "nt" else ""))], folder
         game = os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")
         return [sys.executable, game], os.path.dirname(game)
 
@@ -5432,7 +5432,7 @@ class Editor(LogicEditor):
             self.draw_shade(screen)
             self.tips += self.importing.draw(screen, self._size(), self.mouse) or []
         self.draw_tip(screen)
-        title = f"Map editor {version_label()} - {os.path.basename(self.path)}{' *' if self.dirty else ''}"
+        title = f"{GAME_NAME} map editor {version_label()} - {os.path.basename(self.path)}{' *' if self.dirty else ''}"
         if pygame.display.get_caption()[0] != title:
             pygame.display.set_caption(title)
 

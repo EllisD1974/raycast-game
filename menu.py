@@ -176,6 +176,10 @@ class Pages:
         """The rows of the open page: each a list of cell()s."""
         return []
 
+    def title(self):
+        """The open page's title, drawn at the top of its box ("" for none)."""
+        return self.TITLES.get(self.page, "")
+
     def settings_lines(self):
         """The Settings page's rows (both menus have it)."""
         shown = self.typing if self.typing_field == "sensitivity" and self.typing is not None \
@@ -427,7 +431,7 @@ class Pages:
         pygame.draw.rect(back, PANEL, back.get_rect(), border_radius=10)
         surface.blit(back, box)
         pygame.draw.rect(surface, EDGE, box, 1, border_radius=10)
-        title = self.title_font.render(self.TITLES.get(self.page, ""), True, ACCENT)
+        title = self.title_font.render(self.title(), True, ACCENT)
         surface.blit(title, title.get_rect(midtop=(box.centerx, box.y + 22)))
         tip = None                                      # the whole text of a cut-short label under the mouse
         for item in self.items(size):
