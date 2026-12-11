@@ -50,9 +50,16 @@ transparent edges works best).
 ### Glow effects
 
 The Effects section also lists the map's **glow effects**, under the particle effects ("+ Add glow"). A glow is a
-soft halo of one color round a picture, which also lights the picture so it shows in the dark. For now it is what
-a gun glows with once the mo-powa-baby o punch has punched it: pick it as the gun's **Mo-powa glow** in the Guns
-section. The card beside the list shows a gun of the map glowing with it.
+soft halo of one color round a picture, which also lights the picture so it shows in the dark. Give one to:
+
+- a **gun** as its **Glow** (Guns section): the gun always has it, in the hands (yours and other players'), lying
+  in the map and over a mystery box;
+- an **item** or prefab as its **Glow** (Items section). An item that gives a gun has the gun's glow unless it picks
+  its own;
+- a **gun** as its **Mo-powa glow**, for once the mo-powa-baby o punch has punched it (a punched gun whose Mo-powa
+  glow is None keeps its own Glow).
+
+The card beside the list shows a gun of the map glowing with it.
 
 | Setting | |
 |---|---|
@@ -62,8 +69,8 @@ section. The card beside the list shows a gun of the map glowing with it.
 | Lights itself | how bright the glowing picture stays however dark it is around it (0 to 1) |
 | Pulses, Pulse fades | pulses a second (0 is steady), and how far each pulse dims the halo (0 to 1) |
 
-Renaming a glow keeps the guns that use it pointing at it; deleting it leaves them without a glow. Importing a
-gun from another map brings its glow too.
+Renaming a glow keeps the guns and items that use it pointing at it; deleting it leaves them without a glow.
+Importing a gun or prefab from another map brings its glows too.
 
 ## Lighting
 
@@ -204,6 +211,10 @@ Details pane's "+ Add animation" list and each one has its own settings:
 | Rotate | speed (turns per second) |
 
 Add both for an item that floats and spins.
+
+An item's **Color** recolors its picture: **Original**, **Hue shift** or **RGB tint**, as a particle effect's Color
+(an item that gives a gun has the gun's colors unless it sets its own), and its **Glow** gives it a glow effect (see
+Glow effects).
 `maps/tests/items.json` is a small example.
 
 ## Prefabs
@@ -287,6 +298,8 @@ the Details pane:
 | Spread | random aim error in degrees |
 | Reach, Swing arc | melee only: how far a swing reaches (cells from the eye to the target's body) and how wide it is (degrees across) |
 | Held (side), Held (end on) | the gun in your hands as the other players see it (see below); *none* shows nothing |
+| Color | the colors of all its pictures (in your hands, in other players' hands, lying in the map): **Original**, **Hue shift** (turned round the color wheel by up to 180 degrees either way) or **RGB tint** (multiplied by a color), as a particle effect's Color. A punched gun turns purple on top of it |
+| Glow | a glow effect the gun always has (see Glow effects) |
 
 At the bottom of a gun's pane, the **Mo-powa** section says what the mo-powa-baby o punch makes of it:
 

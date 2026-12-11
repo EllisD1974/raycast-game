@@ -16,7 +16,7 @@ from explosions import blast_results
 from inventory import Inventory
 from gungame import GunGameRound
 from koth import HillRound
-from mopowa import powa_sprites
+from mopowa import glow_sprites, picture_color, powa_sprites
 from respawn import RESPAWN_MODES, Respawns
 from sound import REACH, fire_sound, hit_sound, steps_taken
 from zombies import ZombieRound
@@ -210,13 +210,18 @@ def held_sprite(body, gun, viewer_angle=None, kick=0.0):
 
 
 def held_gun_sprites(body, gun, viewer_angle=None, kick=0.0, powered=False, glow=None, clock=0.0):
-    """[] or the sprites of `gun` in a player's hand (see held_sprite): one, or for a gun the mo-powa-baby o punch
-    punched (`powered`: `gun` is then its Gun.powered()) purple and glowing with `glow` at game time `clock` (see
-    mopowa.powa_sprites)."""
+    """[] or the sprites of `gun` in a player's hand (see held_sprite), in its own colors (Gun.color), glowing with
+    `glow` (Level.glow_of) at game time `clock`, and purple too for a gun the mo-powa-baby o punch punched
+    (`powered`: `gun` is then its Gun.powered()) (see mopowa.powa_sprites)."""
     sprite = held_sprite(body, gun, viewer_angle, kick)
     if sprite is None:
         return []
-    return powa_sprites(sprite, gun, viewer_angle, glow, clock) if powered else [sprite]
+    if powered:
+        return powa_sprites(sprite, gun, viewer_angle, glow, clock)
+    color = picture_color(gun)
+    if glow is None and color is None:
+        return [sprite]
+    return glow_sprites(sprite, glow, viewer_angle, clock, color)
 
 
 class SpawnOrder:
@@ -687,7 +692,7 @@ class Game:
         being watched, whose eyes the picture is seen from) as the renderer wants them."""
         looking = self.players[viewer].body.angle if viewer in self.players else None
         enemies = getattr(self.round, "enemy_sprites", None)
-        return (self.items.sprites() + self.projectiles.sprites() + self.player_sprites(viewer, hide)
+        return (self.items.sprites(looking) + self.projectiles.sprites() + self.player_sprites(viewer, hide)
                 + self.held_sprites(viewer, hide)
                 + (self.round.sprites(self.clock) if self.round is not None else [])
                 + (enemies(self.character_tile, looking) if enemies is not None else []))
@@ -715,5 +720,6 @@ class Game:
                 current = state.inventory.current()
                 sprites += held_gun_sprites(state.body, current.gun if current is not None else None, looking,
                                             state.kick, current is not None and current.powered,
-                                            current.glow if current is not None else None, self.clock)
+                                            self.level.glow_of(current.gun, current.powered)
+                                            if current is not None else None, self.clock)
         return sprites

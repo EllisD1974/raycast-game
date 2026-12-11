@@ -114,7 +114,7 @@ def test_the_pane_lists_every_gun_setting_and_hides_the_magazine_for_single_shot
     add_gun(ed)
     assert keys(ed) == ["name", "tile", "size", "mode", "shot", "raycast", "damage", "fire_rate", "mag_size", "start_ammo",
                         "reload_time", "spread", "bullet_offset_x", "bullet_offset_y", "bullet_offset_z", "ammo", "muzzle", "flash",
-                        "fire_sound", "reload_sound", "held_tile", "held_end_tile", "powa_header", "powa_boost", "powa.damage", "powa.fire_rate",
+                        "fire_sound", "reload_sound", "held_tile", "held_end_tile", "color", "glow", "powa_header", "powa_boost", "powa.damage", "powa.fire_rate",
                         "powa.mag_size", "powa.start_ammo", "powa.reload_time", "powa.spread", "powa_tile",
                         "powa_held_tile", "powa_held_end_tile", "powa_glow"]
     choose(ed, "mode", "single")

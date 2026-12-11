@@ -118,7 +118,8 @@ class GunPreview:
         picture = self.renderer.draw(session.world, session.me.body, session.sprites(), session.lighting(),
                                      session.lines())
         state = session.me.inventory.current()
-        hud.draw_weapon(picture, tiles, state, self.kick)
+        hud.draw_weapon(picture, tiles, state, self.kick,
+                        session.level.glow_of(state.gun, state.powered) if state is not None else None)
         if font is not None and state is not None:
             hud.shadowed(picture, font, f"{state.gun.name}  {hud.ammo_text(state)}".rstrip(), (8, picture.get_height() - 22), hud.HIGHLIGHT)
         return picture
