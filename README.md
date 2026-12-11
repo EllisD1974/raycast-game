@@ -344,7 +344,7 @@ The editor's **Map settings** section (`J`) says how a map is played; the settin
 
 | Setting | |
 | --- | --- |
-| Game mode | **Free for all** (everyone against everyone), **Two teams** (players are split between team 1 and team 2 as they join; a teammate's name shows white), **Co-op** (everyone on one team), **Bomb defusal** (rounds, as in Counter-Strike: see below) or **King of the Hill** (a capture point, as in Team Fortress 2: see below) |
+| Game mode | **Free for all** (everyone against everyone), **Two teams** (players are split between team 1 and team 2 as they join; a teammate's name shows white), **Co-op** (everyone on one team), **Bomb defusal** (rounds, as in Counter-Strike: see below) or **King of the Hill** (a capture point, as in Team Fortress 2: see below), **Zombies** or **Gun Game** (a kill moves you to the next gun on a list: see below) |
 | Friendly fire | whether bullets and blasts hurt teammates (your own blast always hurts you) |
 | Max health | the health every player starts and comes back with |
 | Start money | money a player has when they join |
@@ -430,6 +430,21 @@ All of these are **Map settings** with King of the Hill chosen. In the editor, p
 (`9`): `R` steps through bomb site A, B and **Hill** (green, marked H). The Spawn tool's **Team** button gives spawn points to
 RED or BLU, and the buy menu works as in the other modes. The marker's pictures are tiles 27-29 of `textures.png`
 (neutral, RED, BLU).
+
+## Gun Game
+
+Everyone against everyone, climbing a ladder of guns. Every player starts holding the first gun on the map's **Gun Game
+guns** list; each opponent they knock out takes that gun away and puts the next one in their hands, and the first to
+knock someone out while holding the last gun wins. Killing yourself does not move you. The winner is announced for the
+**winner shown for** time (nobody else can shoot meanwhile), then a new game starts with everyone back on the first gun.
+
+- **The list**: in the Map settings with Gun Game chosen, add the map's guns in order with **+ Add a gun to the end**,
+  change each rung's gun, and remove one with its header's button. A gun can be on it more than once.
+- **Players start with** still applies: a knife there is kept the whole game, beside the ladder gun.
+- **Respawn time** works as in free for all (0: straight back), and a player comes back on the gun they had.
+- The buy menu stays closed, since buying guns would skip the ladder.
+
+The game shows your place on the ladder at the top (red on the last gun), the next gun, and who is leading.
 
 ## Barriers (spawn protection)
 

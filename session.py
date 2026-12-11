@@ -30,6 +30,7 @@ from collections import deque
 import net
 from bomb import BOMB_TILE, RoundView, bomb_sprite
 from entities import Entities, PlayerStats
+from gungame import GunGameView
 from koth import HillView, hill_sprite
 from respawn import RespawnView
 from sound import MAX_FILE, MAX_FILES, VARIANT, fire_sound, level_sounds, sound_files, steps_taken
@@ -607,7 +608,8 @@ class ClientSession:
         if "round" in message:
             teams = {pid: team for pid, (_, team) in self.names.items()}
             data = message["round"]
-            kinds = {HillView.mode: HillView, RespawnView.mode: RespawnView, ZombieView.mode: ZombieView}
+            kinds = {HillView.mode: HillView, RespawnView.mode: RespawnView, ZombieView.mode: ZombieView,
+                     GunGameView.mode: GunGameView}
             kind = kinds.get(data.get("mode"), RoundView) if isinstance(data, dict) else RoundView
             self.round = kind.from_dict(data, teams)
             self.me.alive = self.round is None or self.id in self.round.alive

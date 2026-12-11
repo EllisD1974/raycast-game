@@ -1346,9 +1346,9 @@ class Entity:
                        elevation=max(-MAX_ELEVATION, min(MAX_ELEVATION, float(data.get("elevation", 0.0)))))
 
 
-GAME_MODES = ("ffa", "teams", "coop", "bomb", "koth", "zombies")
+GAME_MODES = ("ffa", "teams", "coop", "bomb", "koth", "zombies", "gungame")
 GAME_MODE_LABELS = {"ffa": "Free for all", "teams": "Two teams", "coop": "Co-op", "bomb": "Bomb defusal",
-                    "koth": "King of the Hill", "zombies": "Zombies"}
+                    "koth": "King of the Hill", "zombies": "Zombies", "gungame": "Gun Game"}
 BUY_COSTS = ("free", "money", "score")
 BUY_COST_LABELS = {"free": "Free", "money": "Money", "score": "Score"}
 DEATH_CAM_WHO = ("team", "all")                 # who a knocked-out player may watch (MapSettings.death_cam_who)
@@ -1441,6 +1441,7 @@ class BuyItem:
 START_KINDS = ("gun", "item", "ammo")
 START_KIND_LABELS = {"gun": "A gun", "item": "Inventory item", "ammo": "Ammo"}
 MAX_START_ITEMS = 64                            # entries a map's starting loadout may have
+MAX_GUN_LIST = 64                               # guns on a Gun Game ladder
 
 
 @dataclass
@@ -1491,8 +1492,8 @@ class MapSettings:
     buy_cost       free: everything in it is free; money / score: each entry costs its price in that, and is
                    only given when the player has enough (score spent on buying goes down)
     buy_items      the menu's entries (BuyItem), in the order they are listed
-    respawn_delay  free for all, two teams and co-op: how long a knocked-out player waits before coming back (0: at
-                   once). King of the Hill has its own respawn_time
+    respawn_delay  free for all, two teams, co-op and Gun Game: how long a knocked-out player waits before coming
+                   back (0: at once). King of the Hill has its own respawn_time
     death_cam      whether a player out of a round (bomb defusal) or waiting to respawn can watch the living players
                    through their eyes; off, they only see where they were knocked out
     death_cam_who  team: only their teammates can be watched; all: their teammates first, then the other team (free
@@ -1549,7 +1550,12 @@ class MapSettings:
     bleed_out seconds unless a teammate revives them by holding the use key (E) beside them for revive_time.
     The reviver earns revive_reward; the revived player gets up with revive_health and cannot be hurt by enemies for
     revive_grace seconds. Nobody standing is game over (alone, going down is). Players who were out come back at
-    the next round with only what a new player carries, unless keep_guns."""
+    the next round with only what a new player carries, unless keep_guns.
+
+    Gun Game (mode "gungame", see gungame.py): everyone against everyone. Each player holds a gun of gun_list (the
+    names of guns, in order), besides the starting loadout, starting with the first; every kill moves them to the
+    next, and the first to make a kill on the last gun wins. The winner shows for round_end_time, then a new game
+    starts on the first gun."""
     mode: str = "ffa"
     friendly_fire: bool = False
     max_health: float = 100.0
@@ -1609,9 +1615,11 @@ class MapSettings:
     revive_grace: float = 2.0
     downed_can_shoot: bool = True
     keep_guns: bool = False
+    gun_list: list = field(default_factory=list)
 
     def copy(self):
         return replace(self, buy_items=[replace(b) for b in self.buy_items], start_items=[replace(i) for i in self.start_items],
+                       gun_list=list(self.gun_list),
                        **{name: [list(p) for p in getattr(self, name)] for name in ZOMBIE_CURVES})
 
     def uses_money(self):
@@ -1622,7 +1630,7 @@ class MapSettings:
     def has_waiting(self):
         """True if knocked-out players are out for a while (bomb defusal, King of the Hill, or a respawn delay), so
         the death camera means something."""
-        return self.mode in ("bomb", "koth", "zombies") or (self.mode in ("ffa", "teams", "coop")
+        return self.mode in ("bomb", "koth", "zombies") or (self.mode in ("ffa", "teams", "coop", "gungame")
                                                             and self.respawn_delay > 0)
 
     def has_teams(self):
@@ -1670,6 +1678,8 @@ class MapSettings:
                    **{key: number(key, low, high) for key, (low, high) in KOTH_NUMBERS.items()},
                    downed_can_shoot=bool(data.get("downed_can_shoot", base.downed_can_shoot)),
                    keep_guns=bool(data.get("keep_guns", base.keep_guns)),
+                   gun_list=[str(name)[:MAX_NAME] for name in data.get("gun_list", [])
+                             if isinstance(name, str)][:MAX_GUN_LIST] if isinstance(data.get("gun_list"), list) else [],
                    **{name: read_curve(data.get(name), default, *CURVE_LIMITS[name])
                       for name, default in ZOMBIE_CURVES.items()},
                    **{key: number(key, low, high) for key, (low, high) in ZOMBIE_NUMBERS.items()})

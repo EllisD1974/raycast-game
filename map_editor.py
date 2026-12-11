@@ -268,7 +268,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
-                     DEATH_CAM_WHO, DEATH_CAM_WHO_LABELS, MAX_START_ITEMS, START_KIND_LABELS, START_KINDS, StartItem,
+                     DEATH_CAM_WHO, DEATH_CAM_WHO_LABELS, MAX_GUN_LIST, MAX_START_ITEMS, START_KIND_LABELS, START_KINDS, StartItem,
                      BOMB_NUMBERS, SITE_NAMES, SPAWN_TEAMS, SPAWN_TEAM_LABELS, CT_TEAM, T_TEAM,
                      ATTACK_KINDS, ATTACK_KIND_LABELS, ATTACK_NUMBERS, ENEMY_NUMBERS, ENEMY_PATHING,
                      ENEMY_PATHING_LABELS, ENEMY_SPAWN, MAX_ATTACKS, MAX_ENEMIES, SPAWNER_TEAMS, ZOMBIE_NUMBERS,
@@ -1896,6 +1896,8 @@ class Editor(LogicEditor):
             for entry in self.level.settings.start_items:
                 if entry.kind == "gun" and entry.name == g.name:
                     entry.name = value
+            settings = self.level.settings
+            settings.gun_list = [value if n == g.name else n for n in settings.gun_list]
         setattr(g, name, value)
 
     def new_ammo_name(self, base="Ammo", skip=None):
@@ -1962,6 +1964,7 @@ class Editor(LogicEditor):
             settings = self.level.settings              # it is no longer handed out at the start or sold
             settings.start_items = [i for i in settings.start_items if not (i.kind == "gun" and i.name == g.name)]
             settings.buy_items = [b for b in settings.buy_items if not (b.kind == "gun" and b.gun == g.name)]
+            settings.gun_list = [n for n in settings.gun_list if n != g.name]
             for e in self.level.entities + self.level.prefabs:  # (and no mystery box gives it)
                 e.box_guns = tuple(n for n in e.box_guns if n != g.name)
             self.gun_selected = None
@@ -2431,7 +2434,7 @@ class Editor(LogicEditor):
                          (lambda v, n=name: self.set_rule(n, v)), **options)
 
         fields = [field("mode", "Game mode", "enum", choices=GAME_MODES, labels=GAME_MODE_LABELS)]
-        if rules.mode != "ffa":
+        if rules.mode not in ("ffa", "gungame"):
             fields.append(field("friendly_fire", "Friendly fire", "enum", choices=(False, True),
                                 labels={False: "Off", True: "On"}))
         if rules.mode == "bomb":
@@ -2443,12 +2446,12 @@ class Editor(LogicEditor):
         if rules.mode == "zombies":
             fields.append(Field("zombies_note", "Enemies", "info",
                                 (lambda: "come in at Enemies spawn points (Spawn tool, Team)"), None))
-        if rules.mode in ("ffa", "teams", "coop"):
+        if rules.mode in ("ffa", "teams", "coop", "gungame"):
             fields.append(field("respawn_delay", "Respawn time (s)", "num", step=1.0, low=0.0, high=60.0))
         if rules.has_waiting():                             # (a knocked-out player is out for a while)
             fields.append(field("death_cam", "Death camera", "enum", choices=(False, True),
                                 labels={False: "Off", True: "On (watch others when out)"}))
-            if rules.death_cam and rules.mode != "ffa":     # (free for all: no teammates, everyone can be watched)
+            if rules.death_cam and rules.mode not in ("ffa", "gungame"):    # (no teammates: everyone can be watched)
                 fields.append(field("death_cam_who", "Who can be watched", "enum", choices=DEATH_CAM_WHO,
                                     labels=DEATH_CAM_WHO_LABELS))
         fields += [field("max_health", "Max health", "num", step=10.0, low=1.0, high=10000.0),
@@ -2485,7 +2488,49 @@ class Editor(LogicEditor):
                              labels={False: "Only the starting loadout", True: "Their guns"})]
             if self.curve_shown != "weight":                # (the Waves card's curve, typed exactly)
                 fields += self.curve_point_fields(self.curve_shown)
+        if rules.mode == "gungame":
+            low, high = BOMB_NUMBERS["round_end_time"]
+            fields.append(field("round_end_time", "Winner shown for (s)", "num", step=1.0, low=low, high=high))
+            fields += self.gun_list_fields()
         return fields
+
+    def gun_list_fields(self):
+        """Gun Game's ladder, for the Details pane in the Map settings section: a header, the gun on each rung (with a
+        remove button), then a list to add one of the map's guns to the end."""
+        rules = self.level.settings
+        fields = [Field("gun_list", "Gun Game guns, in order" if rules.gun_list else "Gun Game guns: none yet",
+                        "header", None, None)]
+        guns = tuple(g.name for g in self.level.guns)
+        for i, name in enumerate(rules.gun_list):
+            names = tuple(dict.fromkeys(guns + (name,)))
+            last = " (a kill with it wins)" if i == len(rules.gun_list) - 1 else ""
+            fields += [Field(f"g{i}", f"{i + 1}. {name}{last}", "header", None, None,
+                             action=(lambda i=i: self.remove_ladder_gun(i))),
+                       Field(f"g{i}_name", "Gun", "enum", (lambda name=name: name),
+                             (lambda v, i=i: self.set_ladder_gun(i, v)), choices=names,
+                             labels={n: n if n in guns else f"{n} (gone)" for n in names})]
+        if guns and len(rules.gun_list) < MAX_GUN_LIST:
+            fields.append(Field("add_ladder", "Add", "menu", None, self.add_ladder_gun, choices=guns,
+                                labels={n: n for n in guns}, text_override="+ Add a gun to the end"))
+        return fields
+
+    def add_ladder_gun(self, name):
+        rules = self.level.settings
+        if len(rules.gun_list) < MAX_GUN_LIST and any(g.name == name for g in self.level.guns):
+            self.begin_edit()
+            rules.gun_list.append(name)
+
+    def remove_ladder_gun(self, i):
+        rules = self.level.settings
+        if 0 <= i < len(rules.gun_list):
+            self.begin_edit()
+            del rules.gun_list[i]
+
+    def set_ladder_gun(self, i, name):
+        rules = self.level.settings
+        if 0 <= i < len(rules.gun_list) and rules.gun_list[i] != name:
+            self.begin_edit()
+            rules.gun_list[i] = name
 
     def start_item_fields(self):
         """The map's starting loadout (what every player starts and comes back with), for the Details pane in the Map
@@ -7059,7 +7104,7 @@ class Editor(LogicEditor):
 
     def rules_summary(self):
         rules = self.level.settings
-        text = GAME_MODE_LABELS[rules.mode] + (", friendly fire" if rules.mode != "ffa" and rules.friendly_fire else "")
+        text = GAME_MODE_LABELS[rules.mode] + (", friendly fire" if rules.mode not in ("ffa", "gungame") and rules.friendly_fire else "")
         text += f"   health {rules.max_health:g}"
         if rules.regen_rate:
             text += f" (+{rules.regen_rate:g}/s after {rules.regen_delay:g}s)"
@@ -7076,10 +7121,12 @@ class Editor(LogicEditor):
                      f" {rules.win_limit:g} rounds to win")
         if rules.mode == "zombies":
             text += (f"   enemies: {curve_text(rules.zombie_count)}, {rules.intermission:g}s between rounds")
-        if rules.mode in ("ffa", "teams", "coop") and rules.respawn_delay > 0:
+        if rules.mode == "gungame":
+            text += f"   {len(rules.gun_list)} gun{'' if len(rules.gun_list) == 1 else 's'} to climb"
+        if rules.mode in ("ffa", "teams", "coop", "gungame") and rules.respawn_delay > 0:
             text += f"   respawn {rules.respawn_delay:g}s"
         if rules.has_waiting():
-            who = "everyone" if rules.mode == "ffa" else DEATH_CAM_WHO_LABELS[rules.death_cam_who].lower()
+            who = "everyone" if rules.mode in ("ffa", "gungame") else DEATH_CAM_WHO_LABELS[rules.death_cam_who].lower()
             text += f"   death cam: {who}" if rules.death_cam else "   no death cam"
         return text
 

@@ -8,6 +8,7 @@ import pygame
 
 from bomb import can_defuse, can_plant, clock_text, site_under
 from constants import HEIGHT, WIDTH
+from gungame import GunGameView
 from koth import HillView, on_hill
 from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
@@ -258,6 +259,9 @@ def draw_round(picture, font, big, view, me_id, me, level, watching=None):
     if isinstance(view, ZombieView):
         draw_zombies(picture, font, big, view, me_id, watching, level)
         return
+    if isinstance(view, GunGameView):
+        draw_gungame(picture, font, big, view, me_id, watching)
+        return
     settings = level.settings
     middle = WIDTH // 2
     # the score either side of the timer
@@ -462,6 +466,29 @@ def draw_respawn(picture, font, view, me_id, watching=None):
     if watching:
         text += f" - watching {watching} (left / right click: next / previous)"
     shadowed(picture, font, text, (WIDTH // 2, HEIGHT - 70), DIM, center=True)
+
+
+def draw_gungame(picture, font, big, view, me_id, watching=None):
+    """Gun Game: this player's place on the ladder and the gun after it at the top, who leads under them, the winner
+    in the middle, and how long until they respawn."""
+    middle = WIDTH // 2
+    if view.guns:
+        rung = min(view.rungs.get(me_id, 0), len(view.guns) - 1)
+        last = rung == len(view.guns) - 1
+        shadowed(picture, big, f"Gun {rung + 1} of {len(view.guns)}", (middle, 6), DANGER if last else TEXT,
+                 center=True)
+        under = "Last gun: a kill wins" if last else f"Next: {view.guns[rung + 1]}"
+        if view.phase == "over":
+            under = f"New game in {max(1, math.ceil(view.clock))}"
+        elif view.leader:
+            top = max(view.rungs.values(), default=0)
+            under += f"   Leader: {view.leader} ({min(top, len(view.guns) - 1) + 1}/{len(view.guns)})"
+        shadowed(picture, font, under, (middle, 32), DIM, center=True)
+    else:
+        shadowed(picture, font, "This map has no Gun Game guns", (middle, 10), DIM, center=True)
+    if view.message and view.message_left > 0:
+        shadowed(picture, big, view.message, (middle, HEIGHT // 2 - 70), HIGHLIGHT, center=True)
+    draw_respawn(picture, font, view, me_id, watching)
 
 
 def draw_hill(picture, font, big, view, me_id, me, level, watching=None):

@@ -14,6 +14,7 @@ from constants import MOVE_SPEED, PLAYER_HEIGHT
 from entities import Entities, PlayerStats
 from explosions import blast_results
 from inventory import Inventory
+from gungame import GunGameRound
 from koth import HillRound
 from mopowa import powa_sprites
 from respawn import RESPAWN_MODES, Respawns
@@ -141,12 +142,12 @@ def same_team(a, b):
 def watchable_ids(settings, viewer, team, alive, teams):
     """The players a knocked-out `viewer` on `team` may watch (the map's death camera), in the order clicking goes
     through them: nobody with the death camera off, else their living teammates, then (death_cam_who "all", or free
-    for all, which has no teammates) the other living players. `alive` is the ids still in, `teams` id -> team."""
+    for all and Gun Game, which have no teammates) the other living players. `alive` is the ids still in, `teams` id -> team."""
     if not settings.death_cam:
         return []
     others = sorted(pid for pid in alive if pid != viewer)
     mates = [pid for pid in others if same_team(teams.get(pid, NO_TEAM), team)]
-    if settings.death_cam_who == "all" or settings.mode == "ffa":
+    if settings.death_cam_who == "all" or settings.mode in ("ffa", "gungame"):
         return mates + [pid for pid in others if pid not in mates]
     return mates
 
@@ -298,7 +299,7 @@ class Events:
 
 def make_round(game):
     """The rounds of the game's map mode: bomb defusal's Round, King of the Hill's HillRound, the zombies' rounds of
-    enemies (ZombieRound), Respawns for the other modes on a map with a respawn delay, or None (players come straight
+    enemies (ZombieRound), Gun Game's GunGameRound, Respawns for the other modes on a map with a respawn delay, or None (players come straight
     back)."""
     mode = game.level.settings.mode
     if mode == "bomb":
@@ -307,6 +308,8 @@ def make_round(game):
         return HillRound(game)
     if mode == "zombies":
         return ZombieRound(game)
+    if mode == "gungame":
+        return GunGameRound(game)
     if mode in RESPAWN_MODES and game.level.settings.respawn_delay > 0:
         return Respawns(game)
     return None
@@ -544,6 +547,9 @@ class Game:
                 winner.stats.score += settings.kill_score
                 cap = min(MAX_MONEY, settings.money_cap) if settings.mode == "bomb" else MAX_MONEY
                 winner.stats.money = min(cap, winner.stats.money + settings.kill_money)
+                scored = getattr(self.round, "scored", None)    # (Gun Game: the next gun)
+                if scored is not None:
+                    scored(attacker, player_id)
             if self.round is not None:
                 self.round.killed(player_id)            # out until the next round (or the respawn time)
             else:
