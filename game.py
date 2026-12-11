@@ -321,6 +321,7 @@ class Game:
         self.hurts = {}             # player id -> damage taken, until take_hurts()
         self.flashes = []           # lights to flash, (name, x, y, z), until take_flashes()
         self.tracers = []           # tracers of raycast shots (see tracers.tracer_event), until take_tracers()
+        self.sounds = []            # sounds to play, (name, x, y, z) (see sound.py), until take_sounds()
         self.notes = {}             # player id -> messages for them (what they bought), until advance_world()
         self.using = set()          # the players holding the use key last step (an item is bought on the press)
         self.clock = 0.0            # seconds the world has run (the planted bomb blinks by it)
@@ -336,7 +337,7 @@ class Game:
             self.character_tile = character_tile
         self.items = Entities(level, world)
         self.projectiles.bullets = []
-        self.fx, self.flashes, self.tracers = [], [], []
+        self.fx, self.flashes, self.tracers, self.sounds = [], [], [], []
         self.spawns = SpawnOrder(level, self.rng)       # a new round of the new map's spawners
         self.notes = {}
         for state in self.players.values():             # in place: sessions hold on to these PlayerStates
@@ -450,9 +451,12 @@ class Game:
         state = self.players[player_id]
         if self.round is not None:
             wish = self.round.act(player_id, wish, dt)     # (no moving while frozen, planting or out of the round)
-        for index in wish.buy:
-            self.notes.setdefault(player_id, []).append(self.buy(player_id, index))
         body, inventory = state.body, state.inventory
+        for index in wish.buy:
+            said = self.buy(player_id, index)
+            self.notes.setdefault(player_id, []).append(said)
+            if said.startswith("Bought"):
+                self.sound("buy", body)
         if wish.use and player_id not in self.using and state.alive:     # (pressed, not held: one buy a press)
             bought = self.items.buy(body, state.stats, inventory, who=player_id)
             if bought is not None:
@@ -464,11 +468,14 @@ class Game:
             inventory.cycle(wish.cycle)
         move_body(self.world.for_team(state.team), body, wish, dt,     # (through their own team's barriers only)
                   speed_of(self.round, player_id))
+        held = inventory.current()
+        was_reloading = held is not None and held.reloading
         fired = inventory.update(dt, wish.fire, wish.reload,
                                  max(1.0, state.stats.perks.get("double_tap", 1.0)))    # (the double tap perk)
         if fired:
             state.kick = HELD_KICK
         for gun in fired:
+            self.sound("swing" if gun.melee else "shot", body)
             if gun.melee:
                 hit = melee_strike(self.world.for_team(state.team), body, gun, self.level.ammo_for(gun), self.targets(),
                                    player_id)
@@ -489,7 +496,13 @@ class Game:
                                             if gun.muzzle_override else None, shift))
             if gun.flash:
                 self.flashes.append(muzzle_event(gun.flash, body, None, shift)[:4])
+        if inventory.current() is held and held is not None and held.reloading and not was_reloading:
+            self.sound("reload", body)
         return len(fired)
+
+    def sound(self, name, body):
+        """Play sound `name` at a player's (or an enemy's) eye."""
+        self.sounds.append((name, body.x, body.y, body.eye_z))
 
     def hurt(self, player_id, damage, attacker=None):
         """Take `damage` off a player's health. At zero they are out: back in at the next spawner (or the level's
@@ -500,6 +513,7 @@ class Game:
             return                                      # (out of the round: nothing reaches them)
         if damage > 0:
             self.hurts[player_id] = self.hurts.get(player_id, 0.0) + damage
+            self.sound("hurt", state.body)
             state.hit = HIT_FLASH
             state.calm = self.level.settings.regen_delay
         state.stats.health = max(0.0, state.stats.health - damage)
@@ -528,6 +542,7 @@ class Game:
             self.fx.append((effect, hit.x, hit.y, hit.z, -hit.dx, -hit.dy, -hit.dz))
         for light in hit.blast.explosion_lights:
             self.flashes.append((light, hit.x, hit.y, hit.z))
+        self.sounds.append(("explosion", hit.x, hit.y, hit.z))
         bodies = [(pid, state.body) for pid, state in self.players.items() if state.alive] + self.other_targets()
         for pid, damage, (vx, vy, vz) in blast_results(self.world, hit.blast, hit.x, hit.y, hit.z, hit.owner, bodies):
             if pid not in self.players:
@@ -565,6 +580,7 @@ class Game:
             self.fx.append((effect, hit.x, hit.y, hit.z, -hit.dx, -hit.dy, -hit.dz))
         for light in hit.lights:
             self.flashes.append((light, hit.x, hit.y, hit.z))
+        self.sounds.append(("impact" if hit.target is None else "hit", hit.x, hit.y, hit.z))
         if hit.target in self.players:
             if self.can_hurt(hit.owner, hit.target):
                 self.hurt(hit.target, hit.damage, hit.owner)
@@ -586,6 +602,11 @@ class Game:
     def take_flashes(self):
         """The lights to flash since the last call (a muzzle flash for each shot fired)."""
         out, self.flashes = self.flashes, []
+        return out
+
+    def take_sounds(self):
+        """The sounds to play since the last call, (name, x, y, z) (see sound.py)."""
+        out, self.sounds = self.sounds, []
         return out
 
     def take_tracers(self):
@@ -611,6 +632,9 @@ class Game:
                                            if state.alive else [])
                 for pid, state in self.players.items()}
         picked, self.items.picked = self.items.picked, []
+        for who, _entity in picked:
+            if who in self.players:
+                self.sound("pickup", self.players[who].body)
         hook = getattr(self.round, "picked", None)          # (zombies: pickups set off triggers)
         for who, entity in picked if hook is not None else ():
             hook(who, entity)

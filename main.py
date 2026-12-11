@@ -1,12 +1,13 @@
 """A simple raycaster with textured walls, floors, ceilings, stairs, ramps and variable heights.
 
 Run:  python make_atlas.py   (once: creates assets/textures.png, the 32x32 texture map)
+      python make_sounds.py  (once: creates the sound effects in assets/sounds/)
       python main.py         the home screen: host a game (pick a map, a password and the most players), join one
                              (the host's IP address, port and password), or change the settings; then, in the game:
           mouse            look around (left/right turns, up/down tilts the view, up to 45 degrees)
           WASD / arrows    move (the left/right arrows turn too); hold SHIFT to sprint, CTRL to crouch
           SPACE jump, TAB let go of / take back the mouse, F11 fullscreen
-          ESC the menu: resume, settings (mouse sensitivity, fullscreen), host settings (the host can
+          ESC the menu: resume, settings (mouse sensitivity, volume, fullscreen), host settings (the host can
                         move everyone to another map) and exit
           B   the buy menu, on maps whose settings have one: click an entry to buy it
           E   (hold) plant the bomb in a bomb site, or defuse it; G throws the bomb (bomb defusal)
@@ -48,6 +49,7 @@ from menu import DIM, GameSettings, Menu
 from physics import look
 from renderer import BACKGROUND, Renderer, fit_rect  # noqa: F401  (re-exported: main.Renderer etc.)
 from session import ClientSession, HostSession, LocalSession
+from sound import Audio
 from sheets import composed_png, watched_files
 from version import label as version_label
 from watch import FileWatcher
@@ -329,10 +331,12 @@ def reload_game(session, graphics, map_path):
     session.reload(level, graphics.make_world(level), graphics.character_tile, png)
 
 
-def apply_settings(settings, screen, mouse=None):
+def apply_settings(settings, screen, mouse=None, audio=None):
     """Use the player's settings (changed in a menu) and keep them for next time."""
     if mouse is not None:
         mouse.sensitivity = MOUSE_SENSITIVITY * settings.sensitivity
+    if audio is not None:
+        audio.set_volume(settings.volume, settings.effects_volume)
     if settings.fullscreen != screen.fullscreen:
         screen.toggle_fullscreen()
     settings.save()
@@ -422,10 +426,13 @@ def home_screen(screen, clock, graphics, settings, note="", events=None):
         screen.show(backdrop, overlay)
 
 
-def play(screen, clock, graphics, settings, session, map_path, from_home=False):
+def play(screen, clock, graphics, settings, session, map_path, from_home=False, audio=None):
     """Play `session` until it ends. Returns (quit, why): quit is True when the whole program should close (the
     window was closed, or Exit was picked in a game not started from the home screen); why says why the game
-    ended, if not by the player's choice (the host left, the connection dropped)."""
+    ended, if not by the player's choice (the host left, the connection dropped). `audio` (an Audio) plays the
+    game's sounds; without it the game is silent."""
+    if audio is not None:
+        audio.set_volume(settings.volume, settings.effects_volume)
     watcher = map_watcher(map_path) if map_path else None                  # a joiner is sent new maps instead
     kick = 0.0                                   # 1 right after a shot, fading to 0 (the gun's recoil)
     hurt = 0.0                                   # the red flash after being hurt, 1 fading to 0
@@ -464,7 +471,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
                 elif action == "exit":
                     running, quit_all = False, not from_home    # (from the home screen: back to it)
                 elif action == "settings":
-                    apply_settings(settings, screen, mouse)
+                    apply_settings(settings, screen, mouse, audio)
                 elif action and action.startswith("map:"):
                     try:
                         reload_game(session, graphics, action[4:])      # everyone moves to the new map
@@ -563,6 +570,9 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
             watching_id = None
         watch_step = 0
         session.watch(watching_id)
+        sounds = session.take_sounds()
+        if audio is not None:
+            audio.play(sounds, camera, session.world)       # heard from where we look from (a teammate, when out)
         picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden), session.lighting(),
                                          session.lines())
         draw_names(picture, name_font, graphics.renderer, camera, session.labels(hidden), me.team)
@@ -598,6 +608,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False):
 
 
 def main():
+    pygame.mixer.pre_init(44100, -16, 2, 512)       # (a small buffer: a shot is heard as it is fired)
     pygame.init()
     # A normal resizable window: the picture is scaled onto it by Screen (on the graphics card), not by
     # pygame.display, so mouse movement arrives in plain screen pixels.
@@ -605,6 +616,7 @@ def main():
     clock = pygame.time.Clock()
     graphics = Graphics()
     settings = GameSettings.load()
+    audio = Audio()
     if os.path.exists(ATLAS_PATH):
         graphics.load(ATLAS_PATH)
     # Started with --map (the map editor's Play), --host, --join or --snapshot: straight into that game.
@@ -618,7 +630,7 @@ def main():
             started = home_screen(screen, clock, graphics, settings, why)
             if started is None:
                 break
-            quit_all, why = play(screen, clock, graphics, settings, *started, from_home=True)
+            quit_all, why = play(screen, clock, graphics, settings, *started, from_home=True, audio=audio)
             if quit_all:
                 break
         pygame.quit()
@@ -676,7 +688,7 @@ def main():
     maximize(screen.window)          # the game opens maximized; the picture scales to fit
     if settings.fullscreen:
         screen.toggle_fullscreen()
-    play(screen, clock, graphics, settings, session, map_path)
+    play(screen, clock, graphics, settings, session, map_path, audio=audio)
     pygame.quit()
 
 
