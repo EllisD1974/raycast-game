@@ -87,18 +87,30 @@ milliseconds to a frame. Like particles, lights are only for looks and are worke
 
 The game plays a sound when a gun fires (`shot`) or a melee weapon swings (`swing`), a bullet or swing strikes a wall
 (`impact`) or a player or enemy (`hit`), ammo explodes (`explosion`), a gun starts reloading (`reload`), an item is
-picked up or bought (`pickup`), something is bought from the buy menu (`buy`) and a player is hurt (`hurt`).
+picked up or bought (`pickup`), something is bought from the buy menu (`buy`), a player is hurt (`hurt`), and as
+players walk (`step`, every 1.5 cells; further when sprinting, not at all crouched) and land from a jump or a fall
+(`land`).
 
 Each is heard from where it happened: quieter with distance (to nothing at its reach, 40 cells for a shot, 60 for an
 explosion), louder in the ear on its side, and muffled through walls, floors and ceilings. Out of a round, you hear
 what the player you watch hears. **Settings** in the Esc menu has a **Volume** and an **Effects** slider, kept between
-runs. Like particles and lights, sounds are worked out on each player's machine; a host tells joiners what to play.
+runs. Like particles and lights, sounds are worked out on each player's machine; a host tells joiners what to play,
+except their own shots and footsteps, which a joiner plays itself the moment it fires or steps (it does not wait for
+the host to say so).
+
+**A gun's or ammo type's own sounds**: in the editor's Guns section a gun has **Fire sound** (**Swing sound** for a
+melee weapon) and **Reload sound**, and an ammo type **Player hit sound**, **World hit sound** and (when it explodes)
+**Explosion sound**. Each lists every sound in `assets/sounds/`; *(stock ...)* plays the stock one, and picking a sound
+plays it. When you host, joiners are sent the files of the sounds your map names that are not stock ones, as they are
+sent its textures.
 
 The sounds are `assets/sounds/<name>.wav`, made by `python make_sounds.py` from the sfxr settings beside them
-(`<name>.json`). To change one, design it at [sfxr.me](https://sfxr.me) (jsfxr), copy it as JSON, paste it over the
-`.json` and run `python make_sounds.py` again: it renders the `.json` files newer than their `.wav` (`--force` renders
-all of them). A `.wav` made any other way can be dropped in too (mono, 16 bit, 44100 Hz is best); keep it newer than
-its `.json`, or delete the `.json`, so it is not rendered over. A sound with no `.wav` is not played.
+(`<name>.json`). To change one, or make a new one for a gun, design it at [sfxr.me](https://sfxr.me) (jsfxr), copy it
+as JSON, paste it into `<name>.json` and run `python make_sounds.py` again: it renders the `.json` files newer than
+their `.wav` (`--force` renders all of them). A name is letters, digits and `_`. A `.wav` made any other way can be
+dropped in too (mono, 16 bit, 44100 Hz is best); keep it newer than its `.json`, or delete the `.json`, so it is not
+rendered over. A sound can have variants, `<name>-2.wav`, `<name>-3.wav`...: one of them is picked at random each time
+it plays (make_sounds.py renders four footsteps and two landings this way). A sound with no `.wav` is not played.
 
 ## Multiplayer
 

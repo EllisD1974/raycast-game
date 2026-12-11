@@ -7,6 +7,9 @@ The settings are those of sfxr, in the form jsfxr (https://sfxr.me) copies them:
 JSON and paste it over a sound's .json file, then run this again. A sound's .wav is only made again when its .json is
 newer, so a .wav made with another tool (one with no .json, or one newer than its .json) is left alone.
 
+A sound in VARIANTS is rendered several times, as <name>.wav, <name>-2.wav..., each a little higher or lower and with
+its own noise, and the game picks one at random each time it plays it (footsteps that do not all sound the same).
+
 The synthesizer is a port of jsfxr's (released into the public domain under the Unlicense), itself a port of
 DrPetter's sfxr (MIT license). It only makes the files: the game plays the .wav files and does not import this.
 """
@@ -62,9 +65,16 @@ STOCK = {
                "p_env_decay": 0.25, "p_arp_speed": 0.62, "p_arp_mod": 0.4, "sound_vol": 0.3},
     "buy": {"wave_type": SQUARE, "p_base_freq": 0.5, "p_env_sustain": 0.06, "p_env_punch": 0.5, "p_env_decay": 0.3,
             "p_arp_speed": 0.55, "p_arp_mod": 0.55, "sound_vol": 0.3},
+    "step": {"wave_type": NOISE, "p_base_freq": 0.25, "p_freq_ramp": -0.3, "p_env_sustain": 0.03,
+             "p_env_decay": 0.2, "p_lpf_freq": 0.3, "sound_vol": 0.3},
+    "land": {"wave_type": NOISE, "p_base_freq": 0.12, "p_freq_ramp": -0.2, "p_env_sustain": 0.02, "p_env_punch": 0.4,
+             "p_env_decay": 0.28, "p_lpf_freq": 0.25, "sound_vol": 0.3},
     "hurt": {"wave_type": SAWTOOTH, "p_base_freq": 0.25, "p_freq_ramp": -0.35, "p_env_sustain": 0.08,
              "p_env_decay": 0.2, "p_lpf_freq": 0.5, "sound_vol": 0.3},
 }
+
+VARIANTS = {"step": 4, "land": 2}           # sound -> how many variants of it to render
+VARIANT_PITCH = 0.06                        # each variant's base frequency is up to this share higher or lower
 
 
 def settings_of(data):
@@ -205,14 +215,20 @@ def write_wav(path, samples):
 
 
 def render(json_path, wav_path):
-    """Render one sound's settings file to its WAV. The noise is seeded by the sound's name, so it comes out the
-    same each time."""
+    """Render one sound's settings file to its WAV (and its variants beside it, for a sound in VARIANTS). The noise
+    is seeded by the sound's name, so it comes out the same each time."""
     with open(json_path, encoding="utf-8") as f:
         data = json.load(f)
     if not isinstance(data, dict):
         raise ValueError(f"{json_path} is not a JSON object of sfxr settings")
     name = os.path.splitext(os.path.basename(json_path))[0]
-    write_wav(wav_path, synthesize(settings_of(data), random.Random(zlib.crc32(name.encode()))))
+    settings = settings_of(data)
+    for n in range(1, VARIANTS.get(name, 1) + 1):
+        rng = random.Random(zlib.crc32(f"{name}-{n}".encode()) if n > 1 else zlib.crc32(name.encode()))
+        varied = dict(settings)
+        if n > 1:
+            varied["p_base_freq"] = settings["p_base_freq"] * (1 + rng.uniform(-VARIANT_PITCH, VARIANT_PITCH))
+        write_wav(wav_path if n == 1 else f"{wav_path[:-4]}-{n}.wav", synthesize(varied, rng))
 
 
 def main(folder=SOUNDS_PATH, force=False):

@@ -50,6 +50,7 @@ class Projectile:
     world_lights: tuple = ()
     blast: AmmoType = None      # the ammo type it explodes as when it strikes something, None if it does not
     team: int = None            # the team of the player who fired it: that team's barriers let it through (None: none do)
+    ammo: AmmoType = None       # the ammo type it is (its hit sounds)
 
 
 def struck_player(targets, owner, x, y, z):
@@ -78,6 +79,7 @@ class Hit:
     dy: float = 0.0
     dz: float = 0.0
     blast: AmmoType = None      # set when the bullet explodes (see explosions.py)
+    ammo: AmmoType = None       # what struck (its hit sound), None for a plain bullet
 
 
 def _clear_between(space, x0, y0, z0, x1, y1, z1):
@@ -142,13 +144,15 @@ def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
     damage = gun.damage * ammo.damage_mult
     if best is not None:
         _, pid, hx, hy, hz = best
-        return Hit(hx, hy, hz, damage, owner, pid, ammo.player_hit_effects, ammo.player_hit_lights, dx, dy, dz, blast)
+        return Hit(hx, hy, hz, damage, owner, pid, ammo.player_hit_effects, ammo.player_hit_lights, dx, dy, dz, blast,
+                   ammo)
     steps = max(1, math.ceil(gun.reach / (MAX_STEP / 2)))
     px, py, pz = ex, ey, ez
     for i in range(1, steps + 1):
         nx, ny, nz = ex + dx * gun.reach * i / steps, ey + dy * gun.reach * i / steps, ez + dz * gun.reach * i / steps
         if not space.point_open(nx, ny, nz):
-            return Hit(px, py, pz, damage, owner, None, ammo.world_hit_effects, ammo.world_hit_lights, dx, dy, dz, blast)
+            return Hit(px, py, pz, damage, owner, None, ammo.world_hit_effects, ammo.world_hit_lights, dx, dy, dz,
+                       blast, ammo)
         px, py, pz = nx, ny, nz
     return None
 
@@ -190,7 +194,7 @@ class Projectiles:
             ammo.tile, ammo.size, gun.damage * ammo.damage_mult, ammo.range, self.next_ident, ammo.trail, ammo.light,
             (ammo.trail_offset_x, ammo.trail_offset_y, ammo.trail_offset_z) if ammo.trail_override else None, owner,
             ammo.player_hit_effects, ammo.player_hit_lights, ammo.world_hit_effects, ammo.world_hit_lights,
-            ammo if ammo.explodes else None, team))
+            ammo if ammo.explodes else None, team, ammo))
         self.next_ident += 1
 
     def raycast(self, space, player, gun, ammo=None, targets=(), owner=None):
@@ -210,7 +214,7 @@ class Projectiles:
                 effects, lights = ((ammo.world_hit_effects, ammo.world_hit_lights) if target is None
                                    else (ammo.player_hit_effects, ammo.player_hit_lights))
                 hit = Hit(hx, hy, hz, gun.damage * ammo.damage_mult, owner, target, effects, lights, *heading,
-                          ammo if ammo.explodes else None)
+                          ammo if ammo.explodes else None, ammo)
             shots.append((start, end, hit))
         return shots
 
@@ -227,7 +231,7 @@ class Projectiles:
             if struck is not None:
                 (hx, hy, hz), target = struck
                 effects, lights = (b.world_effects, b.world_lights) if target is None else (b.player_effects, b.player_lights)
-                hits.append(Hit(hx, hy, hz, b.damage, b.owner, target, effects, lights, *heading, b.blast))
+                hits.append(Hit(hx, hy, hz, b.damage, b.owner, target, effects, lights, *heading, b.blast, b.ammo))
                 continue
             b.range_left -= distance
             if b.range_left > 1e-9:

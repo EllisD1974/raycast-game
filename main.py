@@ -570,8 +570,9 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             watching_id = None
         watch_step = 0
         session.watch(watching_id)
-        sounds = session.take_sounds()
+        sounds, files = session.take_sounds(), session.take_sound_files()
         if audio is not None:
+            audio.add_files(files)                          # (a joiner: the map's own sounds, from the host)
             audio.play(sounds, camera, session.world)       # heard from where we look from (a teammate, when out)
         picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden), session.lighting(),
                                          session.lines())

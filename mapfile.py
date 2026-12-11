@@ -51,6 +51,7 @@ import os
 from dataclasses import asdict, dataclass, field, replace
 
 from constants import MAX_TILE, PLAYER_HEIGHT
+from sound import NAME as SOUND_NAME
 
 MAP_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps", "map.json")
 FORMAT_VERSION = 7
@@ -924,7 +925,10 @@ class AmmoType:
     self_damage_mult, self_knockback_mult
                  multiply the damage and the knockback the player who fired it takes from its explosion
     explosion_effects, explosion_lights
-                 names of the Effects played and Lights flashed at the explosion (any number, all at once)"""
+                 names of the Effects played and Lights flashed at the explosion (any number, all at once)
+    world_hit_sound, player_hit_sound, explosion_sound
+                 the sounds (assets/sounds/<name>.wav, see sound.py) played where it strikes anything but a player or
+                 an enemy, where it strikes one, and where it explodes ("" for the stock impact, hit and explosion)"""
     name: str = "Bullet"
     tile: int = 14
     size: float = 0.1
@@ -950,6 +954,9 @@ class AmmoType:
     self_knockback_mult: float = 1.0
     explosion_effects: tuple = ()
     explosion_lights: tuple = ()
+    world_hit_sound: str = ""
+    player_hit_sound: str = ""
+    explosion_sound: str = ""
 
     @classmethod
     def from_dict(cls, data):
@@ -985,7 +992,15 @@ class AmmoType:
                    air_knockback_mult=number("air_knockback_mult", 0.0, 10.0),
                    self_damage_mult=number("self_damage_mult", 0.0, 10.0),
                    self_knockback_mult=number("self_knockback_mult", 0.0, 10.0),
-                   explosion_effects=names("explosion_effects", ""), explosion_lights=names("explosion_lights", ""))
+                   explosion_effects=names("explosion_effects", ""), explosion_lights=names("explosion_lights", ""),
+                   world_hit_sound=sound_from(data.get("world_hit_sound")),
+                   player_hit_sound=sound_from(data.get("player_hit_sound")),
+                   explosion_sound=sound_from(data.get("explosion_sound")))
+
+
+def sound_from(value):
+    """A sound's name from a map file ("" for the stock sound, or for anything that is not a sound's name)."""
+    return value if isinstance(value, str) and SOUND_NAME.fullmatch(value) else ""
 
 
 @dataclass
@@ -1026,6 +1041,9 @@ class Gun:
                 the tracer's color (0 to 255 each), seconds it takes to fade, and how wide it is up close, in pixels
     muzzle      name of the Effect played at the muzzle each time it fires ("" for none)
     flash       name of the Light that flashes at the muzzle each time it fires ("" for none)
+    fire_sound, reload_sound
+                the sounds (assets/sounds/<name>.wav, see sound.py) played each time it fires or swings, and as a
+                reload starts ("" for the stock shot or swing, and reload)
     bullet_offset_x, bullet_offset_y, bullet_offset_z
                 where the bullets come from, in cells from the usual muzzle point in front of the eye: x ahead
                 along the aim, y to the right, z up (a gun held low and to the right is about 0, 0.3, -0.25).
@@ -1073,6 +1091,8 @@ class Gun:
     bullet_offset_z: float = 0.0
     muzzle: str = ""
     flash: str = ""
+    fire_sound: str = ""
+    reload_sound: str = ""
     muzzle_override: bool = False
     muzzle_offset_x: float = 0.0
     muzzle_offset_y: float = 0.0
@@ -1146,7 +1166,8 @@ class Gun:
                    bullet_offset_x=number("bullet_offset_x", -5.0, 5.0),
                    bullet_offset_y=number("bullet_offset_y", -5.0, 5.0), bullet_offset_z=number("bullet_offset_z", -5.0, 5.0),
                    muzzle=str(data.get("muzzle", ""))[:MAX_NAME],
-                   flash=str(data.get("flash", ""))[:MAX_NAME], muzzle_override=bool(data.get("muzzle_override", False)),
+                   flash=str(data.get("flash", ""))[:MAX_NAME], fire_sound=sound_from(data.get("fire_sound")),
+                   reload_sound=sound_from(data.get("reload_sound")), muzzle_override=bool(data.get("muzzle_override", False)),
                    muzzle_offset_x=number("muzzle_offset_x", -10.0, 10.0), muzzle_offset_y=number("muzzle_offset_y", -10.0, 10.0),
                    muzzle_offset_z=number("muzzle_offset_z", -10.0, 10.0), reach=number("reach", 0.2, 10.0),
                    arc=number("arc", 0.0, 180.0), held_tile=number("held_tile", -1, MAX_TILE, int),

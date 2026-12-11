@@ -10,7 +10,8 @@ No pygame. The three sessions look the same to main.py:
     session.watchable()                 # [(id, body, name)] of the players the map's death camera lets us watch when out
     session.watch(pid)                  # who we watch now (None: nobody), so a host knows whose HUD to send us
     session.watched(pid)                # their PlayerState for the HUD (stats, inventory), or None if not known yet
-    session.take_sounds()               # the sounds to play since the last call, (name, x, y, z) (see sound.py)
+    session.take_sounds()               # the sounds to play since the last call, (name, x, y, z, reach) (see sound.py)
+    session.take_sound_files()          # sound files the host sent since the last call ({name: bytes}, see sound.py)
 
 The host runs the real Game. Joiners send their steps and get back snapshots of it, which they draw;
 a joiner predicts its own movement and smooths everyone else's (see ClientSession).
@@ -31,11 +32,12 @@ from bomb import BOMB_TILE, RoundView, bomb_sprite
 from entities import Entities, PlayerStats
 from koth import HillView, hill_sprite
 from respawn import RespawnView
+from sound import MAX_FILE, MAX_FILES, VARIANT, fire_sound, level_sounds, sound_files, steps_taken
 from sound import valid_event as valid_sound
 from zombies import ZombieView, apply_boards, apply_doors, enemy_sprites, interact_sprites
 from constants import CROUCH_HEIGHT, PLAYER_HEIGHT
 from game import (MAX_STEP_DT, NO_TEAM, Events, Inputs, PlayerState, character_sprite, character_tile_for, clean_name, speed_of,
-                  held_gun_sprites, move_body, shown_name, watchable_ids)
+                  eye, held_gun_sprites, move_body, shown_name, watchable_ids)
 from inventory import GunState, Inventory
 from lighting import LightSystem, follow as follow_lights, item_lights
 from mapfile import PERKS, level_text, parse_level
@@ -52,6 +54,7 @@ CLOCK_BLEND = 0.1                               # how fast our game time estimat
 MAX_SAMPLES = 12                                # positions kept per other player to interpolate between
 MAX_EXTRAPOLATION = 0.1                         # longest a bullet is carried on without a new snapshot
 MAX_FX = 32                                     # particle effects sent to joiners in one snapshot
+MAX_SOUNDS = 48                                 # sounds sent to a joiner in one events message
 REPEAT_STEPS = 4                                # steps in each packet a joiner sends: the newest and the ones before
 
 
@@ -85,12 +88,15 @@ class LocalSession:
         which a network session paces itself by (it is dt if not given)."""
         events = self.game.tick({LOCAL_ID: wish}, dt)[LOCAL_ID]
         self.animate(dt, self.game.take_fx(), self.game.take_flashes(), self.game.take_tracers())
-        self.heard += self.game.take_sounds()
+        self.heard += [sound[:5] for sound in self.game.take_sounds()]
         return events
 
     def take_sounds(self):
         out, self.heard = self.heard, []
         return out
+
+    def take_sound_files(self):
+        return {}                               # (the sounds are all here already)
 
     def reload(self, level, world, character_tile=None, atlas_png=None):
         """Carry on in a new map (see Game.load_level). `atlas_png` is the textures it is drawn with, if they
@@ -176,6 +182,7 @@ class HostSession(LocalSession):
         self.host = host
         self.level_text = level_text(game.level)
         self.atlas = base64.b64encode(atlas_png).decode() if atlas_png else None    # the textures joiners draw with
+        self.sound_files = encoded_sounds(game.level)   # the files of the map's own sounds, sent to joiners
         self.queue = {}                         # joiner -> deque of (seq, Inputs, dt) not yet carried out
         self.credit = {}                        # joiner -> seconds of steps they may still use
         self.acked = {}                         # joiner -> seq of the last step carried out
@@ -197,7 +204,7 @@ class HostSession(LocalSession):
                 self.queue[peer], self.credit[peer] = deque(maxlen=MAX_QUEUE), MAX_STEP_DT
                 self.acked[peer], self.owed[peer] = 0, Events()
                 self.host.send(peer, {"type": "welcome", "id": peer, "level": self.level_text, "atlas": self.atlas,
-                                      "map": self.map_number})
+                                      "sounds": self.sound_files, "map": self.map_number})
             elif kind == "disconnect":
                 self.game.remove_player(peer)
                 for table in (self.queue, self.credit, self.acked, self.owed, self.watching):
@@ -233,7 +240,7 @@ class HostSession(LocalSession):
         self.tracers_out += tracers
         sounds = self.game.take_sounds()
         self.sounds_out += sounds
-        self.heard += sounds
+        self.heard += [sound[:5] for sound in sounds]
         self.animate(dt, effects, flashes, tracers)
         self.time += dt
         self.since_snapshot += elapsed
@@ -249,9 +256,11 @@ class HostSession(LocalSession):
         self.level_text = level_text(level)
         if atlas_png:
             self.atlas = base64.b64encode(atlas_png).decode()
+        self.sound_files = encoded_sounds(level)
         self.fx_out, self.flashes_out, self.tracers_out, self.sounds_out = [], [], [], []
         self.map_number += 1
-        self.host.broadcast({"type": "reload", "level": self.level_text, "atlas": self.atlas, "map": self.map_number})
+        self.host.broadcast({"type": "reload", "level": self.level_text, "atlas": self.atlas,
+                             "sounds": self.sound_files, "map": self.map_number})
 
     def backlog(self):
         """Seconds of joiner steps waiting their turn, for the worst joiner (0 when keeping up)."""
@@ -277,7 +286,6 @@ class HostSession(LocalSession):
         fx = [list(e) for e in self.fx_out[-MAX_FX:]]
         flashes = [list(f) for f in self.flashes_out[-MAX_FX:]]
         tracers = [[round(v, 3) for v in t] for t in self.tracers_out[-MAX_FX:]]
-        sounds = [[name, round(x, 3), round(y, 3), round(z, 3)] for name, x, y, z in self.sounds_out[-MAX_FX:]]
         common = {
             "type": "state", "map": self.map_number, "time": self.time, "players": players,
             "bullets": [[b.x, b.y, b.z, b.vx, b.vy, b.vz, b.size, b.tile, b.ident, b.trail, b.light,
@@ -290,6 +298,9 @@ class HostSession(LocalSession):
         if self.game.round is not None:
             common["round"] = self.game.round.view().to_dict()
         for peer, owed in self.owed.items():
+            sounds = [[name, round(x, 3), round(y, 3), round(z, 3), reach]     # (not what they play for themselves)
+                      for name, x, y, z, reach, owner, predicted in self.sounds_out
+                      if not (predicted and owner == peer)][-MAX_SOUNDS:]
             if fx or flashes or tracers or sounds or owed.fired or owed.picked or owed.hurt:
                 self.host.send(peer, {"type": "events", "map": self.map_number, "fx": fx, "flashes": flashes,
                                       "tracers": tracers, "sounds": sounds, "fired": owed.fired,
@@ -364,7 +375,11 @@ class ClientSession:
         self.lights = None                      # looks only, like the particles
         self.particles = None                   # looks only; worked out here from what the host says happens
         self.tracers = Tracers()                # likewise
-        self.heard = []                         # sounds the host says to play, until take_sounds()
+        self.heard = []                         # sounds to play (the host's, and our own shots and steps), until
+                                                # take_sounds()
+        self.sound_files = {}                   # sound files the host sent, until take_sound_files()
+        self.shots = ShotGuess()                # our own shots, heard as we fire them
+        self.stride = 0.0                       # cells we walked since our last footstep
         self.bullet_age = 0.0                   # seconds since the snapshot they came in
         self.ended = None
         self.owed = Events()
@@ -392,7 +407,10 @@ class ClientSession:
             ours, speed = self.predicted(wish), speed_of(self.round, self.id)
             self.pending.append((self.seq, ours, dt, speed))
             self.sent_at[self.seq] = time.monotonic()
-            move_body(self.world.for_team(self.me.team), self.me.body, ours, dt, speed)
+            body = self.me.body
+            was = (body.x, body.y, body.on_ground, body.vz)
+            move_body(self.world.for_team(self.me.team), body, ours, dt, speed)
+            self.hear_ourselves(ours, dt, was)
         if self.items:
             self.items.clock += dt              # (only the bobbing: the host decides what is picked up)
         if self.game_time is not None:
@@ -412,8 +430,26 @@ class ClientSession:
         events, self.owed = self.owed, Events()
         return events
 
+    def hear_ourselves(self, wish, dt, was):
+        """Play our own footsteps and shots at once, as we move and fire, rather than when the host says they
+        happened (it does not send them back to us: see sound.PREDICTED). `was` is (x, y, on_ground, vz) of our body
+        before this step moved it."""
+        body = self.me.body
+        self.stride, steps = steps_taken(self.stride, was, body, wish.sprint)
+        for name, reach in steps:
+            self.heard.append((name, body.x, body.y, body.z + 0.05, reach))
+        rate = max(1.0, self.me.stats.perks.get("double_tap", 1.0))
+        gun = self.shots.step(self.seq, wish, dt, self.me.inventory if self.me.alive else None, rate, self.acked)
+        if gun is not None:
+            name, reach = fire_sound(gun)
+            self.heard.append((name, *eye(body), reach))
+
     def take_sounds(self):
         out, self.heard = self.heard, []
+        return out
+
+    def take_sound_files(self):
+        out, self.sound_files = self.sound_files, {}
         return out
 
     def predicted(self, wish):
@@ -506,6 +542,8 @@ class ClientSession:
         self.lights = LightSystem(level, world)
         self.tracers.clear()
         self.heard = []
+        self.sound_files.update(decoded_sounds(message.get("sounds")))
+        self.shots = ShotGuess()
         self.loads += 1
         self.history, self.bullets, self.game_time = {}, [], None
         self.map_number, self.snapshot_time = message.get("map", 0), None
@@ -671,6 +709,59 @@ class ClientSession:
 
     def close(self):
         self.client.close()
+
+
+class ShotGuess:
+    """Guesses when our own gun fires, so a joiner hears its shots as it pulls the trigger. It follows
+    Inventory.update, with the gun, rounds and reload the host last told us of, less the rounds guessed fired in our
+    steps the host has not carried out yet. A wrong guess (the host disagrees) only costs a sound."""
+
+    def __init__(self):
+        self.cooldown = {}                      # gun name -> seconds until it can fire again
+        self.trigger_was_down = False
+        self.guessed = deque()                  # seqs of our steps we guessed a round was fired in
+
+    def step(self, seq, wish, dt, inventory, rate=1.0, acked=0):
+        """Our step `seq`: the Gun it fires, or None. `inventory` is ours as the host last sent it (None while we
+        are out), `acked` the last of our steps the host has carried out."""
+        while self.guessed and self.guessed[0] <= acked:
+            self.guessed.popleft()
+        for name, left in self.cooldown.items():
+            self.cooldown[name] = max(0.0, left - dt)
+        was_down, self.trigger_was_down = self.trigger_was_down, wish.fire
+        state = inventory.current() if inventory is not None else None
+        if state is None or state.reloading or wish.reload:
+            return None
+        gun = state.gun
+        if not (wish.fire and (gun.mode == "auto" or not was_down)) or self.cooldown.get(gun.name, 0.0) > 0.0:
+            return None
+        if not gun.melee and state.mag - len(self.guessed) <= 0:
+            return None                         # (out of rounds: the host starts a reload instead)
+        self.cooldown[gun.name] = 1.0 / (gun.fire_rate * rate)
+        self.guessed.append(seq)
+        return gun
+
+
+def encoded_sounds(level):
+    """{file name: base64} of the files of the sounds a map names that are not stock ones (see sound.py)."""
+    return {stem: base64.b64encode(data).decode() for stem, data in sound_files(level_sounds(level)).items()}
+
+
+def decoded_sounds(files):
+    """The sound files a host sent ({file name: bytes}); anything not a sound file's name and base64 is left out."""
+    out = {}
+    if not isinstance(files, dict):
+        return out
+    for stem, text in list(files.items())[:MAX_FILES]:
+        if not (isinstance(stem, str) and VARIANT.fullmatch(stem) and isinstance(text, str)):
+            continue
+        if len(text) > MAX_FILE * 4 // 3 + 4:
+            continue
+        try:
+            out[stem] = base64.b64decode(text, validate=True)
+        except ValueError:
+            continue
+    return out
 
 
 def interpolate(samples, t):

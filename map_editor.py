@@ -187,7 +187,9 @@ its bullets come from (in cells from the usual muzzle point in front
 of the eye; a gun held low and to the right is about 0, 0.3, -0.25), and its muzzle effect and flash come from there
 too; the bullets still fly along the aim. A gun's Muzzle effect, an ammo type's Trail effect and an item's Emits each have a "Start offset" row: leave it on
 "Effect's own", or choose "Override" to say where that effect starts for this gun, ammo type or item (a gun's and an
-ammo type's are ahead, to the right and up of the muzzle or bullet; an item's are east, south and up). Click a Sprite row and then a tile in the atlas to set that picture. A gun's "Held (side)"
+ammo type's are ahead, to the right and up of the muzzle or bullet; an item's are east, south and up). Click a Sprite row and then a tile in the atlas to set that picture. A gun's "Fire sound" ("Swing sound") and "Reload sound",
+and an ammo type's "Player hit sound", "World hit sound" and "Explosion sound", pick one of the sounds in assets/sounds/
+("(stock ...)" plays the game's own); picking one plays it. A gun's "Held (side)"
 and "Held (end on)" rows are the pictures of it in other players' hands (at the character pictures' scale, grip at
 the tile's middle: see make_held.py), set the same way; "none" draws nothing in their hands. Hand a gun
 out with an item whose effect is "Give a gun" (or "Give ammo"); an "Inventory item" effect puts a
@@ -285,6 +287,7 @@ from details import PANE_WIDTH, Field
 from inventory import GunState
 from gunpreview import GunPreview
 from projectiles import MUZZLE
+from sound import Audio, sound_names
 from particles import UP, ParticleSystem, placement
 from preview import Preview
 from trigger_editor import LogicEditor
@@ -646,6 +649,7 @@ class Editor(LogicEditor):
         self.settings = settings
         if settings:
             remember_map(path, settings)
+        self.audio = None                       # plays a sound as it is picked for a gun or ammo (see hear())
         self._scaled = {}
         self._atlas_stamp = None                # modification times of the texture sheets' files when last loaded
         self._atlas_check = 0.0                 # when they were last checked for changes
@@ -1670,6 +1674,10 @@ class Editor(LogicEditor):
                             labels=self.effect_labels()))
         fields += self.offset_fields(field, "muzzle", ("Offset ahead", "Offset right", "Offset up")) if g.muzzle else []
         fields.append(field("flash", "Muzzle light", "enum", choices=self.light_choices(), labels=self.light_labels()))
+        fields.append(self.sound_field(field, g.fire_sound, "fire_sound", "Swing sound" if g.melee else "Fire sound",
+                                       "swing" if g.melee else "shot"))
+        if not g.melee:
+            fields.append(self.sound_field(field, g.reload_sound, "reload_sound", "Reload sound", "reload"))
         fields += [field("held_tile", "Held (side)", "tile", int, low=-1, high=len(self.tiles) - 1),
                    field("held_end_tile", "Held (end on)", "tile", int, low=-1, high=len(self.tiles) - 1)]
         return fields + self.powa_fields(g, field)
@@ -1739,6 +1747,8 @@ class Editor(LogicEditor):
                 *self.name_list_fields(a, "player_hit_lights", "Player light", self.light_choices(), self.light_labels()),
                 *self.name_list_fields(a, "world_hit_effects", "World effect", self.effect_choices(), self.effect_labels()),
                 *self.name_list_fields(a, "world_hit_lights", "World light", self.light_choices(), self.light_labels()),
+                self.sound_field(field, a.player_hit_sound, "player_hit_sound", "Player hit sound", "hit"),
+                self.sound_field(field, a.world_hit_sound, "world_hit_sound", "World hit sound", "impact"),
                 field("explodes", "Explosion", "enum", choices=(False, True), labels={False: "None", True: "Explodes"}),
                 *(self.explosion_fields(field, a) if a.explodes else [])]
 
@@ -1751,7 +1761,24 @@ class Editor(LogicEditor):
                 field("self_damage_mult", "Self damage x", "num", step=0.05, low=0.0, high=10.0),
                 field("self_knockback_mult", "Self knockback x", "num", step=0.1, low=0.0, high=10.0),
                 *self.name_list_fields(a, "explosion_effects", "Explosion effect", self.effect_choices(), self.effect_labels()),
-                *self.name_list_fields(a, "explosion_lights", "Explosion light", self.light_choices(), self.light_labels())]
+                *self.name_list_fields(a, "explosion_lights", "Explosion light", self.light_choices(), self.light_labels()),
+                self.sound_field(field, a.explosion_sound, "explosion_sound", "Explosion sound", "explosion")]
+
+    def sound_field(self, field, current, key, label, stock):
+        """A row picking one of the sounds in assets/sounds/ (see sound.py) for setting `key`, "" being the stock
+        sound `stock`. Picking one plays it."""
+        names = tuple(sound_names())
+        names += () if not current or current in names else (current,)     # (one whose file is gone: kept)
+        row = field(key, label, "enum", choices=("",) + names, labels={"": f"(stock {stock})", **{n: n for n in names}})
+        store = row.set
+        row.set = lambda value: (store(value), self.hear(value or stock))
+        return row
+
+    def hear(self, name):
+        """Play sound `name` once, as it is picked (the sound device is opened the first time)."""
+        if self.audio is None:
+            self.audio = Audio()
+        self.audio.preview(name)
 
     def name_list_fields(self, a, key, label, choices, labels):
         """One dropdown for each name in an ammo type's list `key` (hit effects or lights), then one more,
