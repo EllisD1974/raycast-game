@@ -197,7 +197,7 @@ def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0
              score=True):
     """`score` and `money` show the player's score and money (on maps where they mean something), `team` their team
     (None: not on one), and `buy_key` a reminder that B opens the buy menu. The player's perks are listed under them."""
-    shadowed(picture, font, f"Health {stats.health:g}", (8, 8))
+    shadowed(picture, font, f"Health {math.ceil(stats.health)}", (8, 8))
     y = 26
     if score:
         shadowed(picture, font, f"Score {stats.score:g}", (8, y))
