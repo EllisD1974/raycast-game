@@ -1550,8 +1550,10 @@ class Editor(LogicEditor):
                    *([] if e.effect in USED_ITEMS else  # (a mystery box or a punch is never picked up)
                      [field("mode", "Mode", "enum", choices=ENTITY_MODES, labels=MODE_LABELS)]),
                    field("effect", "Effect", "enum", labels=EFFECT_LABELS,
-                         choices=tuple(k for k in ENTITY_EFFECTS          # (counters: on maps that have them)
-                                       if k != "counter" or self.level.counters or e.effect == "counter"))]
+                         choices=tuple(k for k in ENTITY_EFFECTS          # (counters: on maps that have them;
+                                       if (k != "counter" or self.level.counters or e.effect == "counter")
+                                       and (k != "next_round" or self.level.settings.mode == "zombies"  # next
+                                            or e.effect == "next_round")))]                            # round: zombies)
         if e.effect == "item":
             fields.append(field("item", "Item name", "text"))
         if e.effect == "gun":

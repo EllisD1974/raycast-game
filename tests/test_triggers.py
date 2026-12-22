@@ -519,3 +519,63 @@ def test_add_to_a_counter_is_offered_only_on_maps_with_counters(ed):
     ed.level.counters = [Counter("parts")]
     effect = next(r.field for r in ed.details_rows() if r.field.key == "effect")
     assert "counter" in effect.choices
+
+
+# ------------------------------------------------------------------ skipping to the next round
+
+def test_a_trigger_skips_to_the_next_round_as_survived():
+    game = logic_game(players=(0, 1), zombie_count=[[1, 20]], round_money=100.0, bleed_out=0.1,
+                      interacts=[Interact("Skip", *GEN)],
+                      triggers=[Trigger("skip", "used:Skip", [], [Action("next_round")])])
+    go_live(game)
+    play(game, 0.5)
+    game.hurt(1, 1000)
+    play(game, 0.2)                                                 # (1 bled out)
+    assert game.round.enemies and not game.players[1].alive
+    place(game.players[0].body, 5.5, 6.2)
+    press(game)
+    assert game.round.phase == "intermission" and game.round.enemies == {} and game.round.to_spawn == 0
+    assert game.round.number == 1 and game.round.message == "Round 1 survived"
+    assert game.players[1].alive and game.players[0].stats.money >= 100.0
+    play(game, 1.0, until=lambda: game.round.phase == "live")
+    assert game.round.number == 2
+
+
+def test_between_rounds_the_coming_round_is_skipped():
+    game = logic_game(intermission=5.0, interacts=[Interact("Skip", *GEN)],
+                      triggers=[Trigger("skip", "used:Skip", [], [Action("next_round")])])
+    place(game.players[0].body, 5.5, 6.2)
+    press(game)
+    assert game.round.phase == "intermission" and game.round.number == 1
+    assert game.round.message == "Round 1 skipped"
+
+
+def test_picking_up_a_next_round_item_skips_to_the_next_round():
+    game = logic_game(zombie_count=[[1, 20]], entities=[Entity(8.5, 5.5, mode="once", effect="next_round")])
+    go_live(game)
+    place(game.players[0].body, 2.5, 2.5)
+    play(game, 0.3)
+    assert game.round.phase == "live"
+    said = []
+    place(game.players[0].body, 8.5, 5.5)
+    said += game.tick({0: Inputs()}, DT)[0].picked
+    assert "Next round!" in said and game.round.phase == "intermission" and game.round.enemies == {}
+
+
+def test_next_round_is_saved_and_described_and_the_editor_offers_it_in_zombies():
+    from trigger_editor import action_text
+    level = Level.blank(6, 6)
+    level.triggers = [Trigger("t", "go", [], [Action("next_round")])]
+    level.entities = [Entity(2.5, 2.5, effect="next_round")]
+    again = parse_level(json.loads(level_text(level)))
+    assert again.triggers[0].actions[0].kind == "next_round" and again.entities[0].effect == "next_round"
+    assert action_text(Action("next_round")) == "skip to the next round"
+    import map_editor
+    import tempfile
+    ed = map_editor.Editor(os.path.join(tempfile.mkdtemp(), "m.json"))
+    ed.do("tool:entity")
+    ed.map_click((4, 4), 1)
+    effect = lambda: next(r.field for r in ed.details_rows() if r.field.key == "effect")
+    assert "next_round" not in effect().choices
+    ed.level.settings.mode = "zombies"
+    assert "next_round" in effect().choices

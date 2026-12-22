@@ -120,6 +120,8 @@ class Logic:
                     self.game.flashes.append((name, *spot))
         elif kind == "spawn_enemies":
             self.round.send_enemies(max(0, int(amount)), name)
+        elif kind == "next_round":
+            self.round.skip_round()
         elif kind == "event":
             self.fire(name, pid)
         elif kind == "win":

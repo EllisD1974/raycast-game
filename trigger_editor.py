@@ -19,7 +19,7 @@ CONDITION_NAMES = {"counter_at_least": "counter", "counter_below": "counter", "p
 ACTION_NAMES = {"open_door": "door", "close_door": "door", "add_counter": "counter", "set_counter": "counter",
                 "give_item": "item", "take_item": "item", "effect": "effect", "light": "light",
                 "spawn_enemies": "enemy", "event": "event", "give_money": None, "give_score": None,
-                "message": None, "win": None}
+                "message": None, "win": None, "next_round": None}
 AMOUNT_ACTIONS = ("add_counter", "set_counter", "give_money", "give_score", "give_item", "take_item",
                   "spawn_enemies")
 WHO_ACTIONS = ("give_money", "give_score", "give_item", "take_item", "message")
@@ -73,6 +73,8 @@ def action_text(a):
         return f"send {a.amount:g} {a.name or 'enemies'}"
     if a.kind == "event":
         return f'fire "{a.name}"'
+    if a.kind == "next_round":
+        return "skip to the next round"
     return f'win ("{a.text}")' if a.text else "win"
 
 

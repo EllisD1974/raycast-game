@@ -198,6 +198,11 @@ Effects are none, score, health or money, picked from a drop-down list. Score, h
 corner of the game view (money on any map with an item that gives it). A **Money** item gives its Money ($)
 amount (100 to start), up to the most a player can hold.
 
+In Zombies an item can also be **Next round**: picking it up (or buying it) skips to the next round. The round
+under way ends at once, its enemies gone, and counts as survived (round money paid, the downed and the out back),
+then the usual break before the next one; between rounds it skips the round about to start. A trigger can do the
+same with its **Skip to the next round** action.
+
 An item with a **Price** above 0 is for sale: touching it does nothing, and standing by it (within a cell) and
 pressing **E** buys it for that much money, once per press. "E: buy ... for $..." shows while you are close enough
 (dimmed while you cannot afford it). Its mode still applies: Pick up once is gone once bought, Respawns comes back,

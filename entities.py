@@ -65,6 +65,8 @@ def describe(entity):
         return f"+{amount} {entity.ammo or 'Bullet'} ammo"
     if entity.effect == "counter":
         return f"{entity.counter or 'Counter'} {entity.amount:+g}"
+    if entity.effect == "next_round":
+        return "Next round!"
     return "Picked up"
 
 
@@ -72,7 +74,8 @@ def offer_text(entity):
     """What an item for sale gives, for "E: buy ..." beside it."""
     amount = f"{entity.amount:g}"
     return {"score": f"{amount} score", "health": f"{amount} health", "money": f"${amount}", "item": f"{amount} {entity.item or 'Item'}",
-            "gun": entity.gun or "a gun", "ammo": f"{amount} {entity.ammo or 'Bullet'} ammo"}.get(entity.effect, "it")
+            "gun": entity.gun or "a gun", "ammo": f"{amount} {entity.ammo or 'Bullet'} ammo",
+            "next_round": "the next round"}.get(entity.effect, "it")
 
 
 def give_perk(stats, perk, amount):

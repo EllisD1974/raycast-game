@@ -502,11 +502,13 @@ class ZombieRound:
         return True
 
     def picked(self, pid, entity):
-        """A player picked up (or bought) an item: its pickup event, and for an "Add to a counter" item its amount
-        added to its counter (if the map has that counter)."""
+        """A player picked up (or bought) an item: its pickup event, for an "Add to a counter" item its amount
+        added to its counter (if the map has that counter), and a "Next round" item skips to the next round."""
         name = pickup_name(entity)
         if name:
             self.logic.fire(f"picked:{name}", pid)
+        if entity.effect == "next_round":
+            self.skip_round()
         if entity.effect == "counter" and self.game.level.counter_named(entity.counter) is not None:
             value = self.logic.counters.get(entity.counter, 0.0) + entity.amount
             self.logic.set_counter(entity.counter, value, pid)
@@ -519,6 +521,17 @@ class ZombieRound:
         self.sent += [kind] * count
         if self.phase == "live":
             self.to_spawn += count
+
+    def skip_round(self):
+        """A trigger or a "Next round" item skips to the next round: the round under way ends at once, its enemies (in
+        the map, still to come and sent by triggers) gone, and counts as survived (see end_round); between rounds
+        the coming one is skipped (the next to start is a round later). Nothing once the game is over."""
+        if self.phase == "live":
+            self.enemies, self.to_spawn, self.sent = {}, 0, []
+            self.end_round()
+        elif self.phase == "intermission":
+            self.number += 1
+            self.say(f"Round {self.number} skipped")
 
     def win(self, text):
         """A trigger won the game: everyone is told, and a new game starts after the game over pause."""

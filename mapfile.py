@@ -87,12 +87,13 @@ PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
                  "counter", "box_guns", "box_spin", "box_wait", "punch_levels", "punch_repeat", "glow",
                  "color", "hue", "tint_r", "tint_g", "tint_b")
-ENTITY_EFFECTS = ("none", "score", "health", "money", "item", "gun", "ammo", "counter", "box", "punch", "juggernaut",
-                  "quick_revive", "double_tap", "fast_hands")
+ENTITY_EFFECTS = ("none", "score", "health", "money", "item", "gun", "ammo", "counter", "next_round", "box", "punch",
+                  "juggernaut", "quick_revive", "double_tap", "fast_hands")
 PERKS = ("juggernaut", "quick_revive", "double_tap", "fast_hands")     # the effects that give a perk (see Entity)
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
 EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "money": "Money", "item": "Inventory item",
-                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "box": "Mystery box",
+                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "next_round": "Next round",
+                 "box": "Mystery box",
                  "punch": "Mo-powa-baby o punch", "juggernaut": "Juggernaut",
                  "quick_revive": "Quick revive", "double_tap": "Double tap",
                  "fast_hands": "Fast hands"}
@@ -489,11 +490,12 @@ class Condition:
 
 
 ACTION_KINDS = ("open_door", "close_door", "add_counter", "set_counter", "give_money", "give_score", "give_item",
-                "take_item", "message", "effect", "light", "spawn_enemies", "event", "win")
+                "take_item", "message", "effect", "light", "spawn_enemies", "next_round", "event", "win")
 ACTION_LABELS = {"open_door": "Open a door", "close_door": "Close a door", "add_counter": "Add to a counter",
                  "set_counter": "Set a counter", "give_money": "Give money", "give_score": "Give score",
                  "give_item": "Give an item", "take_item": "Take an item", "message": "Show a message",
                  "effect": "Play an effect", "light": "Flash a light", "spawn_enemies": "Send enemies now",
+                 "next_round": "Skip to the next round",
                  "event": "Fire an event", "win": "Win the game"}
 ACTION_WHO = ("player", "everyone")
 ACTION_WHO_LABELS = {"player": "The player who set it off", "everyone": "Everyone"}
@@ -1342,6 +1344,8 @@ class Entity:
              wall: see mounted_position), at `lift` above the floor
     elevation  how much higher (or, below 0, lower) this placed item is than its settings put it. It belongs to
              the place, like x and y: a prefab never sets it, so each copy of a prefab can sit at its own height
+    effect "next_round" (zombies): picking it up (or buying it) ends the round under way at once, as survived (see
+             zombies.ZombieRound.skip_round); between rounds, the coming one is skipped
     box_guns, box_spin, box_wait
              effect "box", a mystery box: pressing the use key (E) by it pays its price (nothing when it is 0) and
              it spins, showing the pictures of the guns it can give one after another for box_spin seconds, then
