@@ -1,4 +1,5 @@
-"""The "Preparing..." screen shown while the renderer compiles, and the warm-up that compiles it."""
+"""The "Preparing..." screen shown while the renderer compiles (in the game and the map editor), and the warm-up
+that compiles it."""
 import os
 import sys
 import threading
@@ -10,6 +11,7 @@ import pygame
 import pytest
 
 import main
+import map_editor
 import warmup
 
 
@@ -57,6 +59,21 @@ def test_work_that_fails_does_not_stop_the_game_starting(screen, capsys):
 
     assert main.prepare(screen, pygame.time.Clock(), events=lambda: [], work=broken)
     assert "no compiler" in capsys.readouterr().err
+
+
+def test_the_map_editor_shows_it_on_its_window():
+    pygame.display.set_mode((640, 360))
+    release, frames = threading.Event(), []
+
+    def events():
+        frames.append(1)
+        if len(frames) == 2:
+            release.set()
+        return []
+
+    assert warmup.prepare(map_editor.show_on_display, pygame.time.Clock(), map_editor.BG, events=events,
+                          work=lambda: release.wait(5))
+    assert pygame.display.get_surface().get_at((5, 5))[:3] == map_editor.BG      # (the screen, not the editor)
 
 
 def test_the_warm_up_draws_without_a_window():

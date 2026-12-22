@@ -298,6 +298,7 @@ from particles import UP, ParticleSystem, placement
 from preview import Preview
 from trigger_editor import LogicEditor
 from version import label as version_label
+import warmup
 from window import maximize
 
 TOOLBAR_H, STATUS_H = 128, 26
@@ -8471,15 +8472,25 @@ class ImportDialog:
         return cut
 
 
+def show_on_display(draw):
+    """Draw a picture on the editor's window (draw() is handed its surface) and show it."""
+    draw(pygame.display.get_surface())
+    pygame.display.flip()
+
+
 def main():
     path = starting_map(sys.argv[1:])
     pygame.init()
     pygame.display.set_mode((1280, 860), pygame.RESIZABLE)
     if not os.path.exists(ATLAS_PATH):
         sys.exit("textures.png not found - run `python make_atlas.py` first")
+    clock = pygame.time.Clock()
+    maximize()                                  # (so "Preparing..." fills the window the editor will)
+    if not warmup.prepare(show_on_display, clock, BG):     # (the 3D preview would stop to compile the renderer)
+        pygame.quit()
+        return
     editor = Editor(path, SETTINGS_PATH)
     editor.start_maximized()                    # the editor opens maximized
-    clock = pygame.time.Clock()
     while editor.running:
         dt = clock.tick(60) / 1000
         for event in pygame.event.get():

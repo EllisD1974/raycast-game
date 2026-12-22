@@ -29,9 +29,7 @@ cache.
 import math
 import os
 import sys
-import threading
 import time
-import traceback
 import warnings
 
 import pygame
@@ -48,14 +46,14 @@ from hud import (KICK_DECAY, draw_doors, draw_downed, draw_hud, draw_hurt, draw_
                  draw_rebuild, draw_round, hurt_flash)
 from home import Home
 from mapfile import KOTH_NAMES, MAP_PATH, TEAM_TITLES, load_or_default
-from menu import DIM, TEXT, GameSettings, Menu
+from menu import DIM, GameSettings, Menu
 from physics import look
 from renderer import BACKGROUND, Renderer, fit_rect  # noqa: F401  (re-exported: main.Renderer etc.)
 from session import ClientSession, HostSession, LocalSession
 from sound import Audio
 from sheets import composed_png, watched_files
 from version import label as version_label
-from warmup import warm_up
+import warmup
 from watch import FileWatcher
 from window import maximize
 from world import World
@@ -346,44 +344,17 @@ def apply_settings(settings, screen, mouse=None, audio=None):
     settings.save()
 
 
-def prepare(screen, clock, events=None, work=warm_up):
-    """Show "Preparing..." while `work` (compiling the renderer: about 20 seconds on the first start, a second or two
-    once numba has it cached) runs in the background, so the window keeps answering. Returns False if the window
-    was closed meanwhile."""
-    done = threading.Event()
-    failed = []
-
-    def run():
-        try:
-            work()
-        except Exception:                           # (shown once the screen is gone; the first picture will fail too)
-            failed.append(traceback.format_exc())
-        done.set()
-
-    threading.Thread(target=run, daemon=True).start()
+def prepare(screen, clock, events=None, work=warmup.warm_up):
+    """Show "Preparing..." while the renderer compiles (see warmup.prepare). Returns False if the window was closed."""
     backdrop = pygame.Surface((WIDTH, HEIGHT))
     backdrop.fill(HOME_BACKDROP)
-    title_font, note_font = pygame.font.Font(None, 56), pygame.font.Font(None, 26)
-    events = events or pygame.event.get                 # (tests hand in their own)
-    started = time.monotonic()
-    while not done.is_set():
-        clock.tick(30)
-        for event in events():
-            if event.type in (pygame.QUIT, pygame.WINDOWCLOSE):
-                return False
+
+    def frame(draw):
         overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)
-        overlay.fill(HOME_BACKDROP)
-        dots = "." * (1 + int(time.monotonic() - started) % 3)
-        title = title_font.render(f"Preparing{dots}", True, TEXT)
-        note = note_font.render("Getting the renderer ready - the first start takes about 20 seconds", True, DIM)
-        middle = overlay.get_rect().center
-        overlay.blit(title, title.get_rect(midleft=(middle[0] - title_font.size("Preparing...")[0] // 2,
-                                                    middle[1] - 20)))     # (the word stays put as the dots change)
-        overlay.blit(note, note.get_rect(center=(middle[0], middle[1] + 24)))
+        draw(overlay)
         screen.show(backdrop, overlay)
-    if failed:
-        print(failed[0], file=sys.stderr)
-    return True
+
+    return warmup.prepare(frame, clock, HOME_BACKDROP, events, work)
 
 
 def home_screen(screen, clock, graphics, settings, note="", events=None):
