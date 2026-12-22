@@ -18,7 +18,9 @@ class GunState:
     reload_left: float = 0.0     # seconds left of a reload in progress (0 when not reloading)
     trigger_was_down: bool = False
     powered: bool = False        # punched by the mo-powa-baby o punch (`gun` is then the map's gun's Gun.powered())
-    powa_level: int = 1          # ... how many times (`gun` is Gun.powered(powa_level))
+    powa_boosts: tuple = ()      # ... the boosts of the levels it was taken up beyond the first (Gun.powered)
+    powa_tint: tuple = None      # ... the (r, g, b) its pictures turn toward at its level (None: the purple)
+    powa_glow: str = ""          # ... the glow its level names (mapfile.PunchLevel.glow; "": the gun's mo-powa glow)
     glow: object = None          # ... and the mapfile.Glow it has then (None: none)
     inventory: object = field(default=None, repr=False)      # whose pool of spare rounds this draws on
 
@@ -35,6 +37,11 @@ class GunState:
     @property
     def reloading(self):
         return self.reload_left > 0.0
+
+    @property
+    def powa_level(self):
+        """How many times the mo-powa-baby o punch punched it (0: never)."""
+        return len(self.powa_boosts) + 1 if self.powered else 0
 
 
 @dataclass
@@ -95,17 +102,23 @@ class Inventory:
             self.equipped = len(self.guns) - 1
         return state
 
-    def punch(self, glow=None, base=None, most=1):
+    def punch(self, glow=None, base=None, step=None):
         """The mo-powa-baby o punch: the gun in the player's hands becomes its powered self, with a full magazine and
         at least its (boosted) spare rounds, glowing with `glow` (a mapfile.Glow: the map's Level.glow_for the gun;
-        None for none). A gun already punched goes up a level, up to `most` levels: `base` is then the map's gun it
-        was (its stats before any punch). Returns its GunState, or None with no gun out or one that cannot go up."""
+        None for none). A gun already punched goes up to the next level, `step` (a mapfile.PunchLevel: its boost
+        and look; `glow` is then its glow, or None to keep the one it has), and `base` is the map's gun it was
+        (its stats before any punch). Returns its GunState, or None with no gun out, or one already punched and no
+        step or base."""
         state = self.current()
-        if state is None or (state.powered and (state.powa_level >= most or base is None)):
+        if state is None or (state.powered and (step is None or base is None)):
             return None
-        level = state.powa_level + 1 if state.powered else 1
-        state.gun = (base if state.powered else state.gun).powered(level)
-        state.powered, state.powa_level, state.glow = True, level, glow
+        if state.powered:
+            state.powa_boosts += (step.boost,)
+            state.gun = base.powered(state.powa_boosts)
+            state.powa_tint, state.powa_glow = step.tint, step.glow or state.powa_glow
+            state.glow = glow or state.glow
+        else:
+            state.gun, state.powered, state.glow = state.gun.powered(), True, glow
         state.mag, state.reload_left, state.cooldown = state.gun.capacity, 0.0, 0.0
         if not state.gun.melee:
             state.reserve = max(state.reserve, state.gun.start_ammo)

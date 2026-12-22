@@ -41,7 +41,7 @@ from game import (MAX_STEP_DT, NO_TEAM, Events, Inputs, PlayerState, character_s
                   eye, held_gun_sprites, move_body, shown_name, watchable_ids)
 from inventory import GunState, Inventory
 from lighting import LightSystem, follow as follow_lights, item_lights
-from mapfile import MAX_POWA_LEVELS, PERKS, level_text, parse_level
+from mapfile import MAX_NAME, MAX_REPEAT_LEVEL, PERKS, POWA_BOOST, level_text, parse_level
 from particles import ParticleSystem, emitters_in_view, follow
 from physics import Player
 from tracers import Tracers, valid_event
@@ -281,9 +281,9 @@ class HostSession(LocalSession):
 
     def send_snapshots(self):
         players = {str(pid): body_fields(state.body) + [round(state.hit, 3), held_name(state), round(state.kick, 3),
-                                                        held_powered(state)]
+                                                        held_powered(state), held_look(state)]
                    for pid, state in self.game.players.items()}     # (+ the red flash left, the gun in hand, its kick,
-                                                                    # whether it is punched)
+                                                                    # whether it is punched, its mo-powa level's look)
         fx = [list(e) for e in self.fx_out[-MAX_FX:]]
         flashes = [list(f) for f in self.flashes_out[-MAX_FX:]]
         tracers = [[round(v, 3) for v in t] for t in self.tracers_out[-MAX_FX:]]
@@ -369,6 +369,7 @@ class ClientSession:
         self.held = {}                          # other player id -> the name of the gun in their hands ("" for none)
         self.kicks = {}                         # other player id -> (game time, kick of that gun it had left then)
         self.powered = set()                    # other player ids whose gun in hand is punched (mo-powa)
+        self.looks = {}                         # other player id -> (tint, glow name) of that gun's mo-powa level
         self.name = clean_name(name)            # what we want to be called (told to the host on joining)
         self.names = {}                         # player id -> (name, team), from the snapshots
         self.game_time = None                   # our estimate of the host's game time
@@ -594,6 +595,8 @@ class ClientSession:
                     self.powered.add(pid)
                 else:
                     self.powered.discard(pid)
+                self.looks[pid] = look_from(fields[len(BODY_FIELDS) + 4] if len(fields) > len(BODY_FIELDS) + 4
+                                            else None)
         self.bullets, self.bullet_age = message["bullets"], 0.0
         for item, present in zip(self.items.items, message["items"]):
             item.present = present == "1"
@@ -676,9 +679,11 @@ class ClientSession:
                 gun = next((g for g in self.level.guns if g.name == self.held.get(pid)), None)
                 powered = gun is not None and pid in self.powered
                 since, kick = self.kicks.get(pid, (shown_at, 0.0))
+                tint, glow = self.looks.get(pid, (None, "")) if powered else (None, "")
                 sprites += held_gun_sprites(body, gun.powered() if powered else gun, self.me.body.angle,
                                             kick - max(0.0, shown_at - since), powered,
-                                            self.level.glow_of(gun, powered), shown_at)
+                                            self.level.own_glow(glow) if glow else self.level.glow_of(gun, powered),
+                                            shown_at, tint)
         if self.particles is not None:
             sprites += self.particles.sprites()
         return sprites
@@ -806,6 +811,23 @@ def held_powered(state):
     return current is not None and current.powered
 
 
+def held_look(state):
+    """The look of the mo-powa level of the gun in a player's hands, as the others are told it: [r, g, b, glow name]
+    of a gun taken up beyond the first level, else None (the purple and its own mo-powa glow)."""
+    current = state.inventory.current()
+    if current is None or not current.powered or current.powa_tint is None:
+        return None
+    return [*current.powa_tint, current.powa_glow]
+
+
+def look_from(look):
+    """(tint, glow name) of a held_look from the network ((None, "") for none or junk)."""
+    if (isinstance(look, list) and len(look) == 4 and all(type(c) in (int, float) for c in look[:3])
+            and isinstance(look[3], str)):
+        return tuple(max(0, min(255, int(c))) for c in look[:3]), look[3][:MAX_NAME]
+    return None, ""
+
+
 def body_fields(body):
     return [getattr(body, name) for name in BODY_FIELDS]
 
@@ -823,9 +845,7 @@ def private_fields(state, ack):
         "score": state.stats.score, "health": state.stats.health, "max_health": state.stats.max_health,
         "money": state.stats.money, "perks": dict(state.stats.perks),
         "items": dict(inventory.items), "ammo": dict(inventory.ammo), "equipped": inventory.equipped,
-        "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered,
-                  "level": g.powa_level}
-                 for g in inventory.guns],
+        "guns": [gun_fields(g) for g in inventory.guns],
         "ack": ack,
     }
 
@@ -837,10 +857,30 @@ def watched_fields(state):
         "score": state.stats.score, "health": state.stats.health, "max_health": state.stats.max_health,
         "money": state.stats.money, "perks": dict(state.stats.perks),
         "items": dict(inventory.items), "ammo": dict(inventory.ammo), "equipped": inventory.equipped,
-        "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered,
-                  "level": g.powa_level}
-                 for g in inventory.guns],
+        "guns": [gun_fields(g) for g in inventory.guns],
     }
+
+
+def gun_fields(g):
+    """What a player is told of one of their guns (GunState): its name, rounds and reload, and its mo-powa (the
+    boosts and look of the levels it was taken up)."""
+    fields = {"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered}
+    if g.powa_boosts:
+        fields.update(boosts=list(g.powa_boosts), tint=list(g.powa_tint or ()), glow=g.powa_glow)
+    return fields
+
+
+def powa_from(g):
+    """(boosts, tint, glow name) of a gun's mo-powa levels as gun_fields tells them (nothing for junk)."""
+    boosts = g.get("boosts", [])
+    if not isinstance(boosts, list) or not all(type(b) in (int, float) for b in boosts):
+        return (), None, ""
+    tint = g.get("tint")
+    tint = tuple(max(0, min(255, int(c))) for c in tint) if (
+        isinstance(tint, list) and len(tint) == 3 and all(type(c) in (int, float) for c in tint)) else None
+    glow = g.get("glow", "")
+    return (tuple(max(POWA_BOOST[0], min(POWA_BOOST[1], float(b))) for b in boosts[:MAX_REPEAT_LEVEL - 1]), tint,
+            glow[:MAX_NAME] if isinstance(glow, str) else "")
 
 
 def watched_from(fields, level, names):
@@ -875,12 +915,13 @@ def inventory_from(fields, level):
     for g in fields["guns"]:
         if g["name"] in known:
             powered = g.get("powered") is True
-            powa_level = g.get("level", 1)
-            powa_level = max(1, min(MAX_POWA_LEVELS, powa_level)) if type(powa_level) is int else 1
+            boosts, tint, glow = powa_from(g) if powered else ((), None, "")
             gun = known[g["name"]]
-            inventory.guns.append(GunState(gun.powered(powa_level) if powered else gun, mag=g["mag"],
-                                           reload_left=g["reload_left"], powered=powered, powa_level=powa_level,
-                                           glow=level.glow_of(gun, powered), inventory=inventory))
+            inventory.guns.append(GunState(gun.powered(boosts) if powered else gun, mag=g["mag"],
+                                           reload_left=g["reload_left"], powered=powered, powa_boosts=boosts,
+                                           powa_tint=tint, powa_glow=glow,
+                                           glow=(level.own_glow(glow) if glow else level.glow_of(gun, powered)),
+                                           inventory=inventory))
     if inventory.equipped is not None and not 0 <= inventory.equipped < len(inventory.guns):
         inventory.equipped = None
     return inventory

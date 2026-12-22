@@ -16,7 +16,7 @@ from explosions import blast_results
 from inventory import Inventory
 from gungame import GunGameRound
 from koth import HillRound
-from mopowa import glow_sprites, picture_color, powa_sprites
+from mopowa import glow_sprites, held_glow, picture_color, powa_sprites
 from respawn import RESPAWN_MODES, Respawns
 from sound import REACH, fire_sound, hit_sound, steps_taken
 from zombies import ZombieRound
@@ -209,15 +209,15 @@ def held_sprite(body, gun, viewer_angle=None, kick=0.0):
     return (x, y, body.z + (up - 16) * PIXEL, PLAYER_HEIGHT, tile, spin)     # (its grip, pixel 16, in the hand)
 
 
-def held_gun_sprites(body, gun, viewer_angle=None, kick=0.0, powered=False, glow=None, clock=0.0):
+def held_gun_sprites(body, gun, viewer_angle=None, kick=0.0, powered=False, glow=None, clock=0.0, tint=None):
     """[] or the sprites of `gun` in a player's hand (see held_sprite), in its own colors (Gun.color), glowing with
-    `glow` (Level.glow_of) at game time `clock`, and purple too for a gun the mo-powa-baby o punch punched
-    (`powered`: `gun` is then its Gun.powered()) (see mopowa.powa_sprites)."""
+    `glow` (Level.glow_of) at game time `clock`, and purple (or toward `tint`, its mo-powa level's) too for a gun
+    the mo-powa-baby o punch punched (`powered`: `gun` is then its Gun.powered()) (see mopowa.powa_sprites)."""
     sprite = held_sprite(body, gun, viewer_angle, kick)
     if sprite is None:
         return []
     if powered:
-        return powa_sprites(sprite, gun, viewer_angle, glow, clock)
+        return powa_sprites(sprite, gun, viewer_angle, glow, clock, tint)
     color = picture_color(gun)
     if glow is None and color is None:
         return [sprite]
@@ -721,6 +721,6 @@ class Game:
                 current = state.inventory.current()
                 sprites += held_gun_sprites(state.body, current.gun if current is not None else None, looking,
                                             state.kick, current is not None and current.powered,
-                                            self.level.glow_of(current.gun, current.powered)
-                                            if current is not None else None, self.clock)
+                                            held_glow(self.level, current), self.clock,
+                                            current.powa_tint if current is not None else None)
         return sprites

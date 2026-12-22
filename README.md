@@ -262,11 +262,26 @@ fills, its spare rounds are topped up to its (boosted) Spare rounds, and it turn
 around it, in your hands and in the other players' view. A gun can be punched once. It stays punched until
 you lose it (dying in a mode that takes your guns, a new round of bomb defusal...).
 
-**Levels** (off to start): turn them on and a punched gun can be punched again, up to **Most levels** times (3 to
-start, at most 10). Each level boosts the gun's settings by its Boost once more, on top of the last (or of the
-values set by hand, for level 1), fills its magazine and tops up its spare rounds, and costs **Each level costs +**
-more than the one before: level 2 costs the Price plus that, level 3 the Price plus twice that. Turning levels on
-starts it at the Price ($5000 for a free punch). The HUD shows a gun's level beside its name from level 2.
+**Levels** (off to start): turn them on and a punched gun can be punched again, once for each level listed on
+the machine (two to start; **+ Add level** adds more, up to 10 in all, and a level's header button removes it).
+The machine's Price is level 1's; with levels on it shows under its own **Level 1** header, above the
+others. Each level beyond the first has its own:
+
+| Setting | |
+|---|---|
+| Price ($) | what taking a gun up to it costs (to start: the machine's Price times the level number) |
+| Boost (%) | how much its settings go up, on top of the level before (reload time and spread come down by as much). 50% to start |
+| Tint red / green / blue | the color the gun turns toward instead of purple, in your hands and in the other players' view (orange, red, blue... to start) |
+| Glow | the glow it has from this level: one of the map's, the built-in purple, or Keep the one before |
+
+**After the last level** (once there are levels): **No more levels**, or **It repeats**: the last level then
+covers every level after it too, up to level 99. Define levels 2 and 3, say, and a level 4 that repeats: a gun
+taken past 4 is boosted by level 4's Boost again each time, costs its Price each time and keeps its look. Its
+header reads "Level 4 and up".
+
+Every level fills the gun's magazine and tops up its spare rounds. The HUD shows a gun's level beside its name
+from level 2. Maps saved with the older single Most levels / Each level costs + settings get a level for each,
+priced the same way.
 
 ### Perks: Juggernaut, Quick revive, Double tap and Fast hands
 
@@ -303,6 +318,7 @@ the Details pane:
 | Damage, Shots / second | per bullet, and shots per second |
 | Ammo type | which kind of ammunition it uses (see below); guns using the same type share one pool of spare rounds |
 | Rounds / mag, Spare rounds, Reload time | magazine size (not used by single shot), spare rounds of its ammo type given with the gun, seconds to reload |
+| Blast damage x | (a gun whose ammo explodes) multiplies the explosion's Blast damage. 1 leaves it as the ammo says; the mo-powa punch boosts it like Damage, so a gun that does all its damage by exploding (Damage 0) still gets stronger with every level |
 | Spread | random aim error in degrees |
 | Reach, Swing arc | melee only: how far a swing reaches (cells from the eye to the target's body) and how wide it is (degrees across) |
 | Held (side), Held (end on) | the gun in your hands as the other players see it (see below); *none* shows nothing |
@@ -313,7 +329,7 @@ At the bottom of a gun's pane, the **Mo-powa** section says what the mo-powa-bab
 
 | Setting | |
 |---|---|
-| Boost | percent the punch raises Damage, Shots / second, Rounds / mag, Spare rounds and Reach by (Reload time and Spread come down by as much: divided by 1 + boost / 100). 50% by default |
+| Boost | percent the punch raises Damage, Shots / second, Rounds / mag, Spare rounds, Reach and Blast damage x by (Reload time and Spread come down by as much: divided by 1 + boost / 100). 50% by default |
 | Damage (boost), Shots / second (boost)... | what each of those becomes once punched. Each follows the Boost until you change it, when it reads *(set)* and keeps your value; **Reset to the boost** puts them all back on the Boost |
 | Mo-powa sprite, Mo-powa held (side), Mo-powa held (end on) | pictures for the punched gun in place of its Sprite and Held pictures. *own, purple* (the default) shows its own picture turned purple; one you choose is shown as it is |
 | Mo-powa glow | the glow effect round the punched gun (see Glow effects, under Particle effects): **Built-in purple** (the default), **None**, or one of the map's glow effects |

@@ -9,7 +9,7 @@ import random
 from dataclasses import dataclass, field
 
 from constants import PLAYER_HEIGHT
-from mapfile import EFFECT_LABELS, MAX_MONEY, PERKS, wall_facing
+from mapfile import EFFECT_LABELS, MAX_MONEY, MAX_REPEAT_LEVEL, PERKS, wall_facing
 from mopowa import glow_sprites, picture_color
 
 TOUCH_RADIUS = 0.45             # how close (in cells, on the map) the player must get to an item
@@ -107,13 +107,20 @@ def perk_line(entity, stats=None):
 
 def punch_level(entity, state):
     """The level the mo-powa-baby o punch would take the gun of GunState `state` to, or None if it cannot go up."""
-    level = state.powa_level + 1 if state.powered else 1
-    return level if level <= max(1, entity.powa_levels) else None
+    level = state.powa_level + 1
+    most = MAX_REPEAT_LEVEL if entity.punch_repeat and entity.punch_levels else 1 + len(entity.punch_levels)
+    return level if level <= most else None
+
+
+def punch_step(entity, level):
+    """The mapfile.PunchLevel that takes a gun to `level` (2 and up): its own, or past the last, the last (when it
+    repeats)."""
+    return entity.punch_levels[min(level, len(entity.punch_levels) + 1) - 2]
 
 
 def punch_price(entity, level):
-    """What the mo-powa-baby o punch costs to take a gun to `level`: its price, and level_price more each level."""
-    return entity.price + (level - 1) * entity.level_price
+    """What the mo-powa-baby o punch costs to take a gun to `level`: its price, then each level's own."""
+    return entity.price if level <= 1 else punch_step(entity, level).price
 
 
 def punch_line(entity, inventory=None):
@@ -127,7 +134,7 @@ def punch_line(entity, inventory=None):
         return f"Your {state.gun.name} already has {'all the ' if state.powa_level > 1 else ''}mo-powa", math.inf
     cost = punch_price(entity, level)
     price = f" for ${cost:g}" if cost > 0 else ""
-    if entity.powa_levels > 1:
+    if entity.punch_levels:
         return f"E: mo-powa level {level} for your {state.gun.name}{price}", cost
     return f"E: mo-powa-baby o punch your {state.gun.name}{price}", cost
 
@@ -140,6 +147,7 @@ class Entities:
         self.guns = {g.name: g for g in level.guns}          # what a "gun" or "ammo" pickup refers to
         self.random = random.Random()                        # what a mystery box chooses
         self.glow_for = lambda gun: level.glow_of(gun, True)  # the glow a gun has once punched
+        self.own_glow = level.own_glow                         # ... and the one a punch level names
         self.item_glow = level.item_glow                     # the glow an item in the map has
         self.item_color = level.item_color                   # ... and what its picture's colors come from
         self.gun_glow = level.glow_of                        # ... and a gun's own (over a mystery box)
@@ -319,10 +327,14 @@ class Entities:
         if stats.money < cost:
             return f"Not enough money for the mo-powa-baby o punch (${cost:g})"
         stats.money -= cost
-        inventory.punch(self.glow_for(state.gun), base, e.powa_levels)
+        if level == 1:
+            inventory.punch(self.glow_for(state.gun))
+        else:
+            step = punch_step(e, level)
+            inventory.punch(self.own_glow(step.glow) if step.glow else None, base, step)
         self.picked.append((who, e))
         paid = f" for ${cost:g}" if cost > 0 else ""
-        if e.powa_levels > 1:
+        if e.punch_levels:
             return f"Mo-powa, baby! Your {state.gun.name} is at level {level}" + paid
         return f"Mo-powa, baby! Your {state.gun.name} is punched" + paid
 

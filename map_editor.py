@@ -168,8 +168,10 @@ A mo-powa-baby o punch is an item (or a prefab) whose effect is Mo-powa-baby o p
 ($5000 to start). In the game E by it pays and punches the gun in the player's hands, once: its
 settings go up by the gun's Mo-powa section (in the Guns section: a Boost percent, or values set by
 hand), its magazine fills and it turns purple and glows (or shows its Mo-powa pictures, if it has
-them). With Levels on, a punched gun can be punched again, up to Most levels: each level boosts it
-once more and costs Each level costs + more than the one before.
+them). With Levels on, a punched gun can be punched again, once for each level listed under it:
+each level has its own Price, Boost (%, on top of the level before), Tint (the color the gun turns
+toward instead of purple) and Glow; + Add level adds one, a level's header button removes it.
+After the last level: It repeats makes the last level cover every level after it too (up to 99).
 
 The Guns section (G or the Guns button) replaces the map with the list of the map's guns: add one
 with "+ Add gun", click one to edit it in the Details pane (name, picture and its size, fire mode,
@@ -253,7 +255,7 @@ import os
 import subprocess
 import sys
 import time
-from dataclasses import astuple
+from dataclasses import astuple, replace
 
 import numpy as np
 import pygame
@@ -266,7 +268,7 @@ from constants import FOV_DEG, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIG
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, POWA_BOOST, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, MAX_REPEAT_LEVEL, LEVEL_TINTS, PunchLevel, POWA_BOOST, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -318,9 +320,10 @@ HELD_LABELS = {"held_tile": "Held picture (side)",      # a gun's tile fields ot
 USED_ITEMS = ("box", "punch", "juggernaut", "quick_revive", "double_tap", "fast_hands")    # item effects used with E (no Mode)
 PERK_PRICES = {"juggernaut": 2500.0, "quick_revive": 1500.0, "double_tap": 2000.0, "fast_hands": 3000.0}  # what a new perk dispenser costs
 POWA_LABELS = {"damage": "Damage", "fire_rate": "Shots / second", "mag_size": "Rounds / mag",
-               "start_ammo": "Spare rounds", "reload_time": "Reload time", "spread": "Spread", "reach": "Reach"}
+               "start_ammo": "Spare rounds", "reload_time": "Reload time", "spread": "Spread", "reach": "Reach",
+               "blast_mult": "Blast damage x"}
 POWA_STEPS = {"damage": 1.0, "fire_rate": 0.5, "mag_size": 1.0, "start_ammo": 6.0, "reload_time": 0.1, "spread": 0.5,
-              "reach": 0.1}
+              "reach": 0.1, "blast_mult": 0.25}
 POWA_UNITS = {"fire_rate": "/s", "reload_time": "s", "spread": " deg", "reach": " cells"}
 PREVIEW_MIN_W, PREVIEW_MAX_W = 240, 640         # width of the 3D view's column, at the window's right
 PREVIEW_TITLE_H = 24
@@ -1492,8 +1495,10 @@ class Editor(LogicEditor):
         if e.effect == "box":
             fields += [info("box_spin", "Spins for", f"{e.box_spin:g} s"),
                        info("box_wait", "Gun waits", f"{e.box_wait:g} s")]
-        if e.effect == "punch" and e.powa_levels > 1:
-            fields.append(info("powa_levels", "Levels", f"up to {e.powa_levels}, each ${e.level_price:g} more"))
+        if e.effect == "punch" and e.punch_levels:
+            fields.append(info("punch_levels", "Levels", ", ".join(f"{k + 2}: ${p.price:g} +{p.boost:g}%"
+                                                                   for k, p in enumerate(e.punch_levels))
+                               + (" (the last repeats)" if e.punch_repeat else "")))
         if e.mode == "respawn" and e.effect not in USED_ITEMS:
             fields.append(info("respawn", "Respawns after", f"{e.respawn:g} s"))
         if e.price > 0 and e.mode != "scenery":
@@ -1568,12 +1573,7 @@ class Editor(LogicEditor):
             fields += [field("box_spin", "Spin time", "num", step=0.5, low=BOX_SPIN[0], high=BOX_SPIN[1], unit="s"),
                        field("box_wait", "Gun waits", "num", step=1.0, low=BOX_WAIT[0], high=BOX_WAIT[1], unit="s")]
         if e.effect == "punch":
-            fields.append(Field("punch_levels", "Levels", "enum", (lambda: e.powa_levels > 1), self.set_punch_levels,
-                                choices=(False, True), labels={False: "Off: punches a gun once",
-                                                               True: "On: punch again to level up"}))
-            if e.powa_levels > 1:
-                fields += [field("powa_levels", "Most levels", "num", step=1.0, low=2.0, high=float(MAX_POWA_LEVELS)),
-                           field("level_price", "Each level costs +", "num", step=250.0, low=0.0, high=MAX_MONEY)]
+            fields += self.punch_level_fields(e)
         if e.effect == "juggernaut":
             fields.append(field("amount", "Max health +", "num", step=25.0, low=0.0, high=10000.0))
         if e.effect == "quick_revive":
@@ -1590,7 +1590,7 @@ class Editor(LogicEditor):
             fields.append(field("amount", "Money ($)", "num", step=50.0, low=0.0, high=MAX_MONEY))
         if e.mode == "respawn" and e.effect not in USED_ITEMS:
             fields.append(field("respawn", "Respawn", "num", step=1.0, low=0.0, high=600.0, unit="s"))
-        if e.mode != "scenery":
+        if e.mode != "scenery" and not (e.effect == "punch" and e.punch_levels):   # (levels: under Level 1)
             fields.append(field("price", "Price ($)", "num", step=50.0, low=0.0, high=MAX_MONEY))
         fields += [field("size", "Size", "num", step=0.1, low=0.1, high=3.0),
                    field("lift", "Lift", "num", step=0.1, low=-2.0, high=5.0),
@@ -1678,6 +1678,8 @@ class Editor(LogicEditor):
         fields += [field("damage", "Damage", "num", step=1.0, low=0.0, high=10000.0),
                    field("fire_rate", "Swings / second" if g.melee else "Shots / second", "num", step=0.5, low=0.1,
                          high=100.0, unit="/s")]
+        if self.level.ammo_for(g).explodes and not g.melee:     # (its explosion's damage, times this)
+            fields.append(field("blast_mult", "Blast damage x", "num", step=0.25, low=0.0, high=1000.0))
         if g.melee:
             fields += [field("reach", "Reach", "num", step=0.1, low=0.2, high=10.0, unit=" cells"),
                        field("arc", "Swing arc", "num", step=5.0, low=0.0, high=180.0, unit=" deg")]
@@ -1716,6 +1718,7 @@ class Editor(LogicEditor):
             stats += ["reach"]
         else:
             stats += (["mag_size"] if g.mode != "single" else []) + ["start_ammo", "reload_time", "spread"]
+            stats += ["blast_mult"] if self.level.ammo_for(g).explodes else []
         for stat in stats:
             low, high, cast, _ = POWA_STATS[stat]
             label = "Swings / second" if stat == "fire_rate" and g.melee else POWA_LABELS[stat]
@@ -1841,15 +1844,84 @@ class Editor(LogicEditor):
             self.details_for, self.details_scroll = showing, 0
         return details.rows_for(rect, self.details_fields(), (self.font, self.small), self.details_scroll)
 
+    def punch_level_fields(self, e):
+        """A mo-powa-baby o punch's levels, for the Details pane: Levels on or off, then each level beyond the first
+        (its price, boost, tint and glow, and a button to remove it) and a button to add one. With levels the
+        punch's own Price shows under a Level 1 header, first, so each price is under its own level."""
+        fields = [Field("punch_on", "Levels", "enum", (lambda: bool(e.punch_levels)), self.set_punch_levels,
+                        choices=(False, True), labels={False: "Off: punches a gun once",
+                                                       True: "On: punch again to level up"})]
+        if e.punch_levels:                              # (the punch's own price is level 1's)
+            fields += [Field("level_first", "Level 1", "header", None, None),
+                       Field("price", "Price ($)", "num", (lambda: e.price), (lambda v: self.set_entity("price", v)),
+                             step=50.0, low=0.0, high=MAX_MONEY)]
+        glows = self.glow_choices()
+        for k, step in enumerate(e.punch_levels):
+            def field(name, label, kind, k=k, **options):
+                return Field(f"level{k}_{name}", label, kind, (lambda k=k, n=name: getattr(e.punch_levels[k], n)),
+                             (lambda v, k=k, n=name: self.set_punch_level(k, n, v)), **options)
+            last = e.punch_repeat and k == len(e.punch_levels) - 1
+            fields += [Field(f"level{k}", f"Level {k + 2}" + (" and up" if last else ""), "header", None, None,
+                             action=lambda k=k: self.remove_punch_level(k)),
+                       field("price", "Price ($)", "num", step=250.0, low=0.0, high=MAX_MONEY),
+                       field("boost", "Boost (%)", "num", step=5.0, low=POWA_BOOST[0], high=POWA_BOOST[1]),
+                       field("tint_r", "Tint red", "num", step=15.0, low=0, high=255),
+                       field("tint_g", "Tint green", "num", step=15.0, low=0, high=255),
+                       field("tint_b", "Tint blue", "num", step=15.0, low=0, high=255),
+                       field("glow", "Glow", "enum", choices=glows + (() if step.glow in glows else (step.glow,)),
+                             labels={step.glow: f"{step.glow} (missing: none)", **self.glow_labels(),
+                                     "": "Keep the one before"})]
+        if e.punch_levels and len(e.punch_levels) < MAX_POWA_LEVELS - 1:
+            fields.append(Field("add_level", "Add level", "button", None, None, action=self.add_punch_level,
+                                text_override=f"+ Add level {len(e.punch_levels) + 2}"))
+        if e.punch_levels:
+            fields.append(Field("punch_repeat", "After the last level", "enum", (lambda: e.punch_repeat),
+                                (lambda v: self.set_entity("punch_repeat", v)), choices=(False, True),
+                                labels={False: "No more levels",
+                                        True: f"It repeats (up to level {MAX_REPEAT_LEVEL})"}))
+        return fields
+
     def set_punch_levels(self, on):
-        """Turn the mo-powa-baby o punch's levels on (3 to start, each costing its price more than the one before,
-        or $5000 for a free one) or off (it punches a gun once)."""
+        """Turn the mo-powa-baby o punch's levels on (two of them to start, see add_punch_level) or off (it punches a
+        gun once)."""
         e = self.editing_entity()
-        if e is None or (e.powa_levels > 1) == on:
+        if e is None or bool(e.punch_levels) == on:
             return
-        self.set_entity("powa_levels", 3 if on else 1)
-        if on and e.level_price <= 0:
-            self.set_entity("level_price", e.price or 5000.0)
+        if not on and e.punch_repeat:
+            self.set_entity("punch_repeat", False)
+        self.set_entity("punch_levels", [] if not on else
+                        [self.new_punch_level(e.price, 0), self.new_punch_level(e.price, 1)])
+
+    @staticmethod
+    def new_punch_level(price, k):
+        """A new level k (0: level 2) of a punch whose first level costs `price`: $5000 (the price of a free punch)
+        more than the level before, boosting by the default 50%, in the next of LEVEL_TINTS."""
+        tint = LEVEL_TINTS[k % len(LEVEL_TINTS)]
+        return PunchLevel(price=min(MAX_MONEY, (price or 5000.0) * (k + 2)), tint_r=tint[0], tint_g=tint[1],
+                          tint_b=tint[2])
+
+    def add_punch_level(self):
+        e = self.editing_entity()
+        if e is None or len(e.punch_levels) >= MAX_POWA_LEVELS - 1:
+            return
+        self.set_entity("punch_levels", [replace(p) for p in e.punch_levels]
+                        + [self.new_punch_level(e.price, len(e.punch_levels))])
+
+    def remove_punch_level(self, k):
+        e = self.editing_entity()
+        if e is not None and 0 <= k < len(e.punch_levels):
+            self.set_entity("punch_levels", [replace(p) for i, p in enumerate(e.punch_levels) if i != k])
+
+    def set_punch_level(self, k, name, value):
+        """Change one setting of level k (0: level 2) of the selected mo-powa-baby o punch (one undo step)."""
+        e = self.editing_entity()
+        if e is None or not 0 <= k < len(e.punch_levels):
+            return
+        if name in ("tint_r", "tint_g", "tint_b"):
+            value = max(0, min(255, int(round(value))))
+        levels = [replace(p) for p in e.punch_levels]
+        setattr(levels[k], name, value)
+        self.set_entity("punch_levels", levels)
 
     def set_entity(self, name, value):
         """Change one setting of the selected item (one undo step); new items start with it too."""
@@ -1859,8 +1931,6 @@ class Editor(LogicEditor):
         is_prefab = e is self.selected_prefab()
         if name in ("tiles_across", "tiles_down"):
             value = max(1, min(MAX_SPRITE_TILES, int(round(value))))
-        if name == "powa_levels":
-            value = max(1, min(MAX_POWA_LEVELS, int(round(value))))
         if name == "name" and is_prefab:
             value = self.new_prefab_name(str(value).strip()[:MAX_NAME], skip=self.prefab_selected) \
                 if str(value).strip() else e.name

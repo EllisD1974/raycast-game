@@ -10,7 +10,7 @@ reported (position, the damage it carries, who fired it and who it struck) for t
 """
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from constants import CROUCH_SPREAD, PLAYER_HEIGHT, PLAYER_RADIUS
 from mapfile import AmmoType
@@ -140,7 +140,7 @@ def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
         best = (gap, pid, sx, sy, near_z)
     cp = math.cos(player.pitch)
     dx, dy, dz = math.cos(player.angle) * cp, math.sin(player.angle) * cp, math.sin(player.pitch)
-    blast = ammo if ammo.explodes else None
+    blast = blast_of(gun, ammo)
     damage = gun.damage * ammo.damage_mult
     if best is not None:
         _, pid, hx, hy, hz = best
@@ -155,6 +155,14 @@ def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
                        blast, ammo)
         px, py, pz = nx, ny, nz
     return None
+
+
+def blast_of(gun, ammo):
+    """The explosion a shot of `gun` with `ammo` makes (its AmmoType, with the blast damage times the gun's
+    blast_mult: a mo-powa gun's is boosted), or None for ammo that does not explode."""
+    if not ammo.explodes:
+        return None
+    return ammo if gun.blast_mult == 1.0 else replace(ammo, blast_damage=ammo.blast_damage * gun.blast_mult)
 
 
 class Projectiles:
@@ -194,7 +202,7 @@ class Projectiles:
             ammo.tile, ammo.size, gun.damage * ammo.damage_mult, ammo.range, self.next_ident, ammo.trail, ammo.light,
             (ammo.trail_offset_x, ammo.trail_offset_y, ammo.trail_offset_z) if ammo.trail_override else None, owner,
             ammo.player_hit_effects, ammo.player_hit_lights, ammo.world_hit_effects, ammo.world_hit_lights,
-            ammo if ammo.explodes else None, team, ammo))
+            blast_of(gun, ammo), team, ammo))
         self.next_ident += 1
 
     def raycast(self, space, player, gun, ammo=None, targets=(), owner=None):
@@ -214,7 +222,7 @@ class Projectiles:
                 effects, lights = ((ammo.world_hit_effects, ammo.world_hit_lights) if target is None
                                    else (ammo.player_hit_effects, ammo.player_hit_lights))
                 hit = Hit(hx, hy, hz, gun.damage * ammo.damage_mult, owner, target, effects, lights, *heading,
-                          ammo if ammo.explodes else None, ammo)
+                          blast_of(gun, ammo), ammo)
             shots.append((start, end, hit))
         return shots
 

@@ -13,7 +13,7 @@ from koth import HillView, on_hill
 from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
                      nearest_interact)
-from mopowa import TINT, picture_color, then, tint_pixels
+from mopowa import TINT, held_glow, picture_color, powa_tint, then, tint_pixels
 from mapfile import CT_TEAM, DEFUSE_KIT, EFFECT_LABELS, KOTH_NAMES, POWER_UP_LABELS, SITE_NAMES, T_TEAM, TEAM_NAMES
 
 TEXT = (255, 255, 255)
@@ -147,7 +147,8 @@ def weapon_art(tiles, state, clock=0.0, glow=None):
     tile = tiles[max(0, min(gun.tile, len(tiles) - 1))]
     art = weapon_picture(tile, gun.size)
     glow = state.glow or glow
-    tint = then(picture_color(gun), TINT if state.powered and not gun.powa_picture(gun.tile) else None)
+    tint = then(picture_color(gun), powa_tint(state.powa_tint) if state.powered and not gun.powa_picture(gun.tile)
+                else None)
     if art is None or (tint is None and glow is None):
         return art, 0
     key = (id(tile), gun.tile, gun.size, tint, astuple(glow) if glow is not None else None)
@@ -240,7 +241,7 @@ def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0
                  HIGHLIGHT if out else DIM)
     if tiles is not None:
         current = inventory.current()
-        glow = level.glow_of(current.gun, current.powered) if level is not None and current is not None else None
+        glow = held_glow(level, current) if level is not None else None
         draw_weapon(picture, tiles, current, kick, glow)
 
 
