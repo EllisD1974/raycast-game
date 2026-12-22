@@ -9,7 +9,7 @@ import random
 from dataclasses import dataclass, field
 
 from constants import PLAYER_HEIGHT
-from mapfile import EFFECT_LABELS, PERKS, wall_facing
+from mapfile import EFFECT_LABELS, MAX_MONEY, PERKS, wall_facing
 from mopowa import glow_sprites, picture_color
 
 TOUCH_RADIUS = 0.45             # how close (in cells, on the map) the player must get to an item
@@ -55,6 +55,8 @@ def describe(entity):
         return f"+{amount} score"
     if entity.effect == "health":
         return f"+{amount} health"
+    if entity.effect == "money":
+        return f"+${amount}"
     if entity.effect == "item":
         return f"+{amount} {entity.item or 'Item'}"
     if entity.effect == "gun":
@@ -69,7 +71,7 @@ def describe(entity):
 def offer_text(entity):
     """What an item for sale gives, for "E: buy ..." beside it."""
     amount = f"{entity.amount:g}"
-    return {"score": f"{amount} score", "health": f"{amount} health", "item": f"{amount} {entity.item or 'Item'}",
+    return {"score": f"{amount} score", "health": f"{amount} health", "money": f"${amount}", "item": f"{amount} {entity.item or 'Item'}",
             "gun": entity.gun or "a gun", "ammo": f"{amount} {entity.ammo or 'Bullet'} ammo"}.get(entity.effect, "it")
 
 
@@ -403,6 +405,8 @@ class Entities:
             stats.score += entity.amount
         elif entity.effect == "health":
             stats.health = max(0.0, min(stats.max_health, stats.health + entity.amount))
+        elif entity.effect == "money":
+            stats.money = max(0.0, min(MAX_MONEY, stats.money + entity.amount))
         elif inventory is None:
             return
         elif entity.effect == "item":

@@ -1511,7 +1511,7 @@ class Editor(LogicEditor):
     def effect_text(e):
         """What an item gives, in words: 'Give a gun: Shotgun', 'Health: +25', 'Give ammo: 24 9mm rounds'..."""
         label = EFFECT_LABELS[e.effect]
-        detail = {"score": f"+{e.amount:g}", "health": f"+{e.amount:g}", "item": f"{e.amount:g} x {e.item or 'Item'}",
+        detail = {"score": f"+{e.amount:g}", "health": f"+{e.amount:g}", "money": f"+${e.amount:g}", "item": f"{e.amount:g} x {e.item or 'Item'}",
                   "gun": e.gun or "(no gun)", "ammo": f"{e.amount:g} {e.ammo or 'default'} rounds",
                   "counter": f"{e.counter or '(none)'} {e.amount:+g}",
                   "box": ", ".join(e.box_guns) or "every gun", "juggernaut": f"+{e.amount:g} max health",
@@ -1586,6 +1586,8 @@ class Editor(LogicEditor):
             step = {"score": 5.0, "health": 5.0, "item": 1.0, "ammo": 6.0, "counter": 1.0}[e.effect]
             fields.append(field("amount", "Amount" if e.effect != "ammo" else "Rounds", "num", step=step,
                                 low=-1000.0 if e.effect == "counter" else 0.0, high=1000.0))
+        if e.effect == "money":
+            fields.append(field("amount", "Money ($)", "num", step=50.0, low=0.0, high=MAX_MONEY))
         if e.mode == "respawn" and e.effect not in USED_ITEMS:
             fields.append(field("respawn", "Respawn", "num", step=1.0, low=0.0, high=600.0, unit="s"))
         if e.mode != "scenery":
@@ -1870,7 +1872,7 @@ class Editor(LogicEditor):
         for t in targets:
             setattr(t, name, value)
             if name == "effect" and not (old in ("score", "health") and value in ("score", "health")):
-                t.amount = {"score": 10.0, "health": 25.0, "item": 1.0, "gun": 1.0, "ammo": 24.0,
+                t.amount = {"score": 10.0, "health": 25.0, "money": 100.0, "item": 1.0, "gun": 1.0, "ammo": 24.0,
                             "counter": 1.0, "juggernaut": 150.0, "quick_revive": 2.0,
                             "double_tap": 1.5, "fast_hands": 2.0}.get(value, t.amount)
                 if value == "counter" and not t.counter and self.level.counters:
@@ -2051,7 +2053,8 @@ class Editor(LogicEditor):
         if e is None or e.prefab:
             return
         self.begin_edit()
-        base = e.item or e.ammo or e.gun or {"score": "Score", "health": "Health"}.get(e.effect, "Pickup")
+        base = e.item or e.ammo or e.gun or {"score": "Score", "health": "Health", "money": "Money"}.get(e.effect,
+                                                                                                       "Pickup")
         prefab = e.clone(x=0.0, y=0.0, span=0, name="", prefab="")
         prefab.name = self.new_prefab_name(f"{base} pickup"[:MAX_NAME])
         self.level.prefabs.append(prefab)

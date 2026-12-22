@@ -194,8 +194,9 @@ editor use the Entity tool (N); each item has a mode and an effect:
 | Respawns | gives its effect, disappears, and comes back after a set time |
 | Stays | gives its effect and stays; it counts again only after you step away and return |
 
-Effects are none, score or health, picked from a drop-down list. Score and health show in the corner
-of the game view.
+Effects are none, score, health or money, picked from a drop-down list. Score, health and money show in the
+corner of the game view (money on any map with an item that gives it). A **Money** item gives its Money ($)
+amount (100 to start), up to the most a player can hold.
 
 An item with a **Price** above 0 is for sale: touching it does nothing, and standing by it (within a cell) and
 pressing **E** buys it for that much money, once per press. "E: buy ... for $..." shows while you are close enough

@@ -219,7 +219,7 @@ def test_the_effect_list_offers_inventory_items_guns_and_ammo(ed):
     select_new_item(ed)
     r = row(ed, "effect")
     click(ed, details.menu_anchor(r).center)
-    assert [c for _r, c in details.menu_rects(r)] == ["none", "score", "health", "item", "gun", "ammo", "box", "punch",
+    assert [c for _r, c in details.menu_rects(r)] == ["none", "score", "health", "money", "item", "gun", "ammo", "box", "punch",
                                                       "juggernaut", "quick_revive", "double_tap", "fast_hands"]
 
 

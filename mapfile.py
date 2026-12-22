@@ -87,11 +87,11 @@ PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
                  "counter", "box_guns", "box_spin", "box_wait", "powa_levels", "level_price", "glow",
                  "color", "hue", "tint_r", "tint_g", "tint_b")
-ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box", "punch", "juggernaut",
+ENTITY_EFFECTS = ("none", "score", "health", "money", "item", "gun", "ammo", "counter", "box", "punch", "juggernaut",
                   "quick_revive", "double_tap", "fast_hands")
 PERKS = ("juggernaut", "quick_revive", "double_tap", "fast_hands")     # the effects that give a perk (see Entity)
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
-EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "item": "Inventory item",
+EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "money": "Money", "item": "Inventory item",
                  "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "box": "Mystery box",
                  "punch": "Mo-powa-baby o punch", "juggernaut": "Juggernaut",
                  "quick_revive": "Quick revive", "double_tap": "Double tap",
@@ -1259,7 +1259,8 @@ class Entity:
              respawn     picked up and gone, back after `respawn` seconds
              persistent  picked up (the effect happens) but it stays where it is; touching it again
                          only counts after you have stepped away from it
-    effect   what the player gets: none, score (+amount points) or health (+amount, capped)
+    effect   what the player gets: none, score (+amount points), health (+amount, capped) or money (+amount, up to
+             MAX_MONEY)
     amount   size of the effect
     price    0: touching it picks it up. Above 0: it is for sale: standing by it and pressing the use key (E) buys
              it for that much money (what touching it would give); touching it alone does nothing
@@ -2003,8 +2004,8 @@ class Level:
 
     def uses_money(self):
         """True if money means anything on this map (so the HUD shows it): its settings use it, or an item is for
-        sale."""
-        return self.settings.uses_money() or any(e.price > 0 for e in self.entities)
+        sale or gives money."""
+        return self.settings.uses_money() or any(e.price > 0 or e.effect == "money" for e in self.entities)
 
     def uses_score(self):
         """True if score means anything on this map (so the HUD shows it): something earns it (knocking out an
