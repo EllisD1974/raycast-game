@@ -89,6 +89,28 @@ def test_a_once_item_gives_its_effect_and_is_gone_for_good():
     assert stats.score == 10 and items.sprites() == []
 
 
+def test_a_money_item_gives_money_up_to_the_most_a_player_holds_and_shows_money_on_the_hud():
+    from mapfile import MAX_MONEY
+    level = level_with(Entity(5.5, 5.5, mode="once", effect="money", amount=150),
+                       Entity(2.5, 5.5, mode="once", effect="money", amount=500))
+    items, stats = Entities(level, World(level, 16)), PlayerStats(money=MAX_MONEY - 100)
+    assert items.update(at(5.5, 5.4), stats, 0.1) == ["+$150"] and stats.money == MAX_MONEY
+    assert level.uses_money() and not level_with(Entity(5.5, 5.5, effect="score")).uses_money()
+    for_sale = level_with(Entity(5.5, 5.5, mode="persistent", effect="money", amount=300, price=100))
+    assert Entities(for_sale, World(for_sale, 16)).offer_line(
+        Entities(for_sale, World(for_sale, 16)).items[0])[0].endswith("$300 for $100")
+
+
+def test_the_editor_gives_a_money_item_its_own_amount_row(ed):
+    ed.do("tool:entity")
+    ed.map_click((4, 4), 1)
+    e = ed.level.entities[-1]
+    ed.set_entity("effect", "money")
+    rows = {r.field.key: r.field for r in ed.details_rows()}
+    assert e.amount == 100.0 and rows["amount"].label == "Money ($)" and "mode" in rows
+    assert ed.effect_text(e) == "Money: +$100"
+
+
 def test_a_respawning_item_comes_back_after_its_time_and_can_be_picked_up_again():
     level = level_with(Entity(5.5, 5.5, mode="respawn", effect="score", amount=5, respawn=3))
     items, stats = Entities(level, World(level, 16)), PlayerStats()
@@ -297,7 +319,7 @@ def test_the_pane_only_shows_the_fields_that_apply(ed):
     ed.do("tool:entity")
     ed.map_click((4, 4), 1)
     keys = [r.field.key for r in ed.details_rows()]
-    assert keys == ["this_copy", "elevation", "item_settings", "tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "price", "size", "lift",
+    assert keys == ["this_copy", "elevation", "item_settings", "tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "price", "use_key", "size", "lift",
                     "shown", "emits", "light", "color", "glow", "animations", "add_animation", "make_prefab"]
     ed.level.entities[0].effect = "none"
     ed.level.entities[0].mode = "respawn"
@@ -403,9 +425,9 @@ def test_a_drop_down_opens_lists_the_choices_and_closes_without_choosing(ed):
     ed.map_click((4, 4), 1)
     row = pane_row(ed, "effect")
     pane_click(ed, row.value)
-    assert ed.menu_open == "effect" and [c for _r, c in details.menu_rects(row)] == ["none", "score", "health", "item", "gun", "ammo", "box",
+    assert ed.menu_open == "effect" and [c for _r, c in details.menu_rects(row)] == ["none", "score", "health", "money", "item", "gun", "ammo", "box",
                                                                          "punch", "juggernaut", "quick_revive",
-                                                                         "double_tap"]
+                                                                         "double_tap", "fast_hands"]
     ed.draw(pygame.display.get_surface())                       # the open list draws
     pane_click(ed, pygame.Rect(700, 700, 4, 4))                 # click away: closed, nothing changed
     assert ed.menu_open is None and ed.level.entities[0].effect == "score"

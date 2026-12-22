@@ -9,7 +9,7 @@ import random
 from dataclasses import dataclass, field
 
 from constants import PLAYER_HEIGHT
-from mapfile import EFFECT_LABELS, PERKS, wall_facing
+from mapfile import EFFECT_LABELS, MAX_MONEY, MAX_REPEAT_LEVEL, PERKS, wall_facing
 from mopowa import glow_sprites, picture_color
 
 TOUCH_RADIUS = 0.45             # how close (in cells, on the map) the player must get to an item
@@ -55,6 +55,8 @@ def describe(entity):
         return f"+{amount} score"
     if entity.effect == "health":
         return f"+{amount} health"
+    if entity.effect == "money":
+        return f"+${amount}"
     if entity.effect == "item":
         return f"+{amount} {entity.item or 'Item'}"
     if entity.effect == "gun":
@@ -63,21 +65,25 @@ def describe(entity):
         return f"+{amount} {entity.ammo or 'Bullet'} ammo"
     if entity.effect == "counter":
         return f"{entity.counter or 'Counter'} {entity.amount:+g}"
+    if entity.effect == "next_round":
+        return "Next round!"
     return "Picked up"
 
 
 def offer_text(entity):
     """What an item for sale gives, for "E: buy ..." beside it."""
     amount = f"{entity.amount:g}"
-    return {"score": f"{amount} score", "health": f"{amount} health", "item": f"{amount} {entity.item or 'Item'}",
-            "gun": entity.gun or "a gun", "ammo": f"{amount} {entity.ammo or 'Bullet'} ammo"}.get(entity.effect, "it")
+    return {"score": f"{amount} score", "health": f"{amount} health", "money": f"${amount}", "item": f"{amount} {entity.item or 'Item'}",
+            "gun": entity.gun or "a gun", "ammo": f"{amount} {entity.ammo or 'Bullet'} ammo",
+            "next_round": "the next round"}.get(entity.effect, "it")
 
 
 def give_perk(stats, perk, amount):
     """`stats` get `perk` (one of mapfile.PERKS): juggernaut raises their max health (and health) by `amount`;
     quick_revive keeps `amount`, how many times as fast they revive others (see zombies.ZombieRound.revive_step) and
     gets them up by themselves (see zombies.ZombieRound.killed and game.Game.hurt); double_tap keeps `amount`, how
-    many times as fast their guns fire (see game.Game.move_player)."""
+    many times as fast their guns fire, and fast_hands how many times as fast they reload (see
+    game.Game.move_player)."""
     if perk in stats.perks:
         return
     stats.perks[perk] = amount
@@ -102,16 +108,38 @@ def perk_line(entity, stats=None):
     return f"E: buy {name}" + (f" for ${entity.price:g}" if entity.price > 0 else ""), entity.price
 
 
+def punch_level(entity, state):
+    """The level the mo-powa-baby o punch would take the gun of GunState `state` to, or None if it cannot go up."""
+    level = state.powa_level + 1
+    most = MAX_REPEAT_LEVEL if entity.punch_repeat and entity.punch_levels else 1 + len(entity.punch_levels)
+    return level if level <= most else None
+
+
+def punch_step(entity, level):
+    """The mapfile.PunchLevel that takes a gun to `level` (2 and up): its own, or past the last, the last (when it
+    repeats)."""
+    return entity.punch_levels[min(level, len(entity.punch_levels) + 1) - 2]
+
+
+def punch_price(entity, level):
+    """What the mo-powa-baby o punch costs to take a gun to `level`: its price, then each level's own."""
+    return entity.price if level <= 1 else punch_step(entity, level).price
+
+
 def punch_line(entity, inventory=None):
     """(the HUD's line beside the mo-powa-baby o punch, its price): what it would punch, or why it cannot (then at an
     infinite price, so the line is dim)."""
     state = inventory.current() if inventory is not None else None
-    price = f" for ${entity.price:g}" if entity.price > 0 else ""
     if state is None:
         return "Mo-powa-baby o punch: hold a gun to punch", math.inf
-    if state.powered:
-        return f"Your {state.gun.name} already has mo-powa", math.inf
-    return f"E: mo-powa-baby o punch your {state.gun.name}{price}", entity.price
+    level = punch_level(entity, state)
+    if level is None:
+        return f"Your {state.gun.name} already has {'all the ' if state.powa_level > 1 else ''}mo-powa", math.inf
+    cost = punch_price(entity, level)
+    price = f" for ${cost:g}" if cost > 0 else ""
+    if entity.punch_levels:
+        return f"E: mo-powa level {level} for your {state.gun.name}{price}", cost
+    return f"E: mo-powa-baby o punch your {state.gun.name}{price}", cost
 
 
 class Entities:
@@ -122,6 +150,7 @@ class Entities:
         self.guns = {g.name: g for g in level.guns}          # what a "gun" or "ammo" pickup refers to
         self.random = random.Random()                        # what a mystery box chooses
         self.glow_for = lambda gun: level.glow_of(gun, True)  # the glow a gun has once punched
+        self.own_glow = level.own_glow                         # ... and the one a punch level names
         self.item_glow = level.item_glow                     # the glow an item in the map has
         self.item_color = level.item_color                   # ... and what its picture's colors come from
         self.gun_glow = level.glow_of                        # ... and a gun's own (over a mystery box)
@@ -209,14 +238,14 @@ class Entities:
         return player.z < item.z + e.size and top > item.z      # the heights overlap
 
     def usable(self, item, who=None):
-        """Whether `who` can use `item` with the use key: buy it (for sale), spin it (a mystery box that is not
+        """Whether `who` can use `item` with the use key: buy it (for sale), pick it up (Entity.use_key), spin it (a mystery box that is not
         spinning or showing a gun) or take the gun it shows (theirs, after they paid for the spin)."""
         e = item.entity
         if not item.present or e.mode == "scenery":
             return False
         if e.effect == "box":
             return not item.box_gun or (item.box_ready(self.clock) and item.box_owner == who)
-        return e.price > 0 or e.effect == "punch" or e.effect in PERKS
+        return e.price > 0 or e.use_key or e.effect == "punch" or e.effect in PERKS
 
     def offer(self, player, who=None):
         """The nearest item `player` (`who`) stands close enough to use with the use key (see usable), or None."""
@@ -236,6 +265,8 @@ class Entities:
             return f"E: take {item.box_gun}", 0.0
         if e.effect == "box":
             return "E: spin the mystery box" + (f" for ${e.price:g}" if e.price > 0 else ""), e.price
+        if e.price <= 0:
+            return f"E: pick up {offer_text(e)}", 0.0
         return f"E: buy {offer_text(e)} for ${e.price:g}", e.price
 
     def buy(self, player, stats, inventory=None, who=None):
@@ -261,7 +292,7 @@ class Entities:
             item.present = False
         elif e.mode == "respawn":
             item.present, item.back_at = False, self.clock + e.respawn
-        return f"Bought {offer_text(e)} for ${e.price:g}"
+        return f"Bought {offer_text(e)} for ${e.price:g}" if e.price > 0 else describe(e)
 
     def _use_box(self, item, stats, inventory, who):
         """The use key by a mystery box: take the gun it shows, or pay for a spin and choose the gun."""
@@ -293,14 +324,24 @@ class Entities:
         state = inventory.current() if inventory is not None else None
         if state is None:
             return "Hold the gun to punch with mo-powa"
-        if state.powered:
-            return f"Your {state.gun.name} already has mo-powa, baby"
-        if stats.money < e.price:
-            return f"Not enough money for the mo-powa-baby o punch (${e.price:g})"
-        stats.money -= e.price
-        inventory.punch(self.glow_for(state.gun))
+        level = punch_level(e, state)
+        base = self.guns.get(state.gun.name)
+        if level is None or (level > 1 and base is None):
+            return f"Your {state.gun.name} already has {'all the ' if state.powa_level > 1 else ''}mo-powa, baby"
+        cost = punch_price(e, level)
+        if stats.money < cost:
+            return f"Not enough money for the mo-powa-baby o punch (${cost:g})"
+        stats.money -= cost
+        if level == 1:
+            inventory.punch(self.glow_for(state.gun))
+        else:
+            step = punch_step(e, level)
+            inventory.punch(self.own_glow(step.glow) if step.glow else None, base, step)
         self.picked.append((who, e))
-        return f"Mo-powa, baby! Your {state.gun.name} is punched" + (f" for ${e.price:g}" if e.price > 0 else "")
+        paid = f" for ${cost:g}" if cost > 0 else ""
+        if e.punch_levels:
+            return f"Mo-powa, baby! Your {state.gun.name} is at level {level}" + paid
+        return f"Mo-powa, baby! Your {state.gun.name} is punched" + paid
 
     def _use_perk(self, item, stats, who):
         """The use key by a perk dispenser: pay and get its perk, unless the player has it already."""
@@ -351,9 +392,10 @@ class Entities:
         they are still picked up but give nothing."""
         messages = []
         for item in self.items:
-            if (not item.present or item.entity.mode == "scenery" or item.entity.price > 0
+            if (not item.present or item.entity.mode == "scenery" or item.entity.price > 0 or item.entity.use_key
                     or item.entity.effect in ("box", "punch") or item.entity.effect in PERKS):
-                continue                        # (one for sale, a box or a punch is used with the use key: see buy)
+                continue                        # (one for sale or picked up with E, a box or a punch is used with
+                                                # the use key: see buy)
             e = item.entity
             touching = self._touched(item, player)
             if touching and who not in item.touching:
@@ -381,6 +423,8 @@ class Entities:
             stats.score += entity.amount
         elif entity.effect == "health":
             stats.health = max(0.0, min(stats.max_health, stats.health + entity.amount))
+        elif entity.effect == "money":
+            stats.money = max(0.0, min(MAX_MONEY, stats.money + entity.amount))
         elif inventory is None:
             return
         elif entity.effect == "item":

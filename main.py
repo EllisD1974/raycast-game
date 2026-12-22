@@ -23,7 +23,8 @@ Edit the map with:  python map_editor.py
 Debug: python main.py --snapshot out.png [--at X Y ANGLE_RADIANS [--span 0|1]] [--pitch DEGREES]
        (render one frame without a window; --span N stands on floor N, counting from 0)
 
-The first start compiles the renderer with numba (some seconds); later starts use a cache.
+The first start compiles the renderer with numba (about 20 seconds, behind a "Preparing..." screen); later starts use a
+cache.
 """
 import math
 import os
@@ -52,6 +53,7 @@ from session import ClientSession, HostSession, LocalSession
 from sound import Audio
 from sheets import composed_png, watched_files
 from version import label as version_label
+import warmup
 from watch import FileWatcher
 from window import maximize
 from world import World
@@ -342,6 +344,19 @@ def apply_settings(settings, screen, mouse=None, audio=None):
     settings.save()
 
 
+def prepare(screen, clock, events=None, work=warmup.warm_up):
+    """Show "Preparing..." while the renderer compiles (see warmup.prepare). Returns False if the window was closed."""
+    backdrop = pygame.Surface((WIDTH, HEIGHT))
+    backdrop.fill(HOME_BACKDROP)
+
+    def frame(draw):
+        overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)
+        draw(overlay)
+        screen.show(backdrop, overlay)
+
+    return warmup.prepare(frame, clock, HOME_BACKDROP, events, work)
+
+
 def home_screen(screen, clock, graphics, settings, note="", events=None):
     """Show the home screen until the player starts a game. Returns (session, map path) - the path is None for a
     joiner - or None to quit. `note` is shown first (why the last game ended)."""
@@ -590,7 +605,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                      (view is None or session.id in view.alive) else None, graphics.tiles, kick,
                      money=session.level.uses_money(), score=session.level.uses_score(), team=team,
                      buy_key=rules.buy_menu and not buy.open and (view is None or view.can_buy), level=session.level)
-        draw_round(picture, font, big_font, view, session.id, me, session.level, watching)
+        draw_round(picture, font, big_font, view, session.id, me, session.level, watching, graphics.tiles)
         if hidden is None:
             draw_downed(picture, font, big_font, graphics.renderer, camera, view, session.id, me, session.level)
             draw_rebuild(picture, font, view, session.id, me, session.level)
@@ -620,12 +635,17 @@ def main():
     audio = Audio()
     if os.path.exists(ATLAS_PATH):
         graphics.load(ATLAS_PATH)
-    # Started with --map (the map editor's Play), --host, --join or --snapshot: straight into that game.
-    # Otherwise the home screen, which comes back after each game.
-    if not any(flag in sys.argv for flag in ("--map", "--host", "--join", "--steam-host", "--steam-join", "--snapshot")):
+    snapshot = "--snapshot" in sys.argv
+    if not snapshot:
         maximize(screen.window)      # the game opens maximized; the picture scales to fit
         if settings.fullscreen:
             screen.toggle_fullscreen()
+        if not prepare(screen, clock):
+            pygame.quit()
+            return
+    # Started with --map (the map editor's Play), --host, --join or --snapshot: straight into that game.
+    # Otherwise the home screen, which comes back after each game.
+    if not any(flag in sys.argv for flag in ("--map", "--host", "--join", "--steam-host", "--steam-join", "--snapshot")):
         why = ""
         while True:
             started = home_screen(screen, clock, graphics, settings, why)
@@ -672,7 +692,7 @@ def main():
                                    settings.name)
 
     # `--snapshot out.png` renders one frame and exits (for checking).
-    if "--snapshot" in sys.argv:
+    if snapshot:
         player, world = session.me.body, session.game.world
         at = arg_values("--at", 3)
         if at:
@@ -686,9 +706,6 @@ def main():
         pygame.image.save(graphics.renderer.draw(world, player, session.game.items.sprites(), session.lighting()), arg_values("--snapshot", 1)[0])
         return
 
-    maximize(screen.window)          # the game opens maximized; the picture scales to fit
-    if settings.fullscreen:
-        screen.toggle_fullscreen()
     play(screen, clock, graphics, settings, session, map_path, audio=audio)
     pygame.quit()
 

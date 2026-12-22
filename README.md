@@ -163,8 +163,9 @@ To build on your own machine (for testing: always the dev version, the latest ta
     uv run build                                            # makes dist/BOP/
     ISCC packaging\installer.iss /DAppVersion=0.8b-dev      # then dist/BOPSetup.exe (Inno Setup 6)
 
-The first start compiles the renderer (about 20 seconds); it is cached in `%LOCALAPPDATA%\raycast-game\numba-cache`, so
-later starts take a second or two. Maps are read from and saved to the `maps` folder next to the programs.
+The first start compiles the renderer (about 20 seconds, behind a "Preparing..." screen); it is cached in
+`%LOCALAPPDATA%\raycast-game\numba-cache`, so later starts take a second or two. Maps are read from and saved to the
+`maps` folder next to the programs.
 
 ## Build for Linux
 
@@ -194,8 +195,14 @@ editor use the Entity tool (N); each item has a mode and an effect:
 | Respawns | gives its effect, disappears, and comes back after a set time |
 | Stays | gives its effect and stays; it counts again only after you step away and return |
 
-Effects are none, score or health, picked from a drop-down list. Score and health show in the corner
-of the game view.
+Effects are none, score, health or money, picked from a drop-down list. Score, health and money show in the
+corner of the game view (money on any map with an item that gives it). A **Money** item gives its Money ($)
+amount (100 to start), up to the most a player can hold.
+
+In Zombies an item can also be **Next round**: picking it up (or buying it) skips to the next round. The round
+under way ends at once, its enemies gone, and counts as survived (round money paid, the downed and the out back),
+then the usual break before the next one; between rounds it skips the round about to start. A trigger can do the
+same with its **Skip to the next round** action.
 
 An item with a **Price** above 0 is for sale: touching it does nothing, and standing by it (within a cell) and
 pressing **E** buys it for that much money, once per press. "E: buy ... for $..." shows while you are close enough
@@ -261,7 +268,28 @@ fills, its spare rounds are topped up to its (boosted) Spare rounds, and it turn
 around it, in your hands and in the other players' view. A gun can be punched once. It stays punched until
 you lose it (dying in a mode that takes your guns, a new round of bomb defusal...).
 
-### Perks: Juggernaut, Quick revive and Double tap
+**Levels** (off to start): turn them on and a punched gun can be punched again, once for each level listed on
+the machine (two to start; **+ Add level** adds more, up to 10 in all, and a level's header button removes it).
+The machine's Price is level 1's; with levels on it shows under its own **Level 1** header, above the
+others. Each level beyond the first has its own:
+
+| Setting | |
+|---|---|
+| Price ($) | what taking a gun up to it costs (to start: the machine's Price times the level number) |
+| Boost (%) | how much its settings go up, on top of the level before (reload time and spread come down by as much). 50% to start |
+| Tint red / green / blue | the color the gun turns toward instead of purple, in your hands and in the other players' view (orange, red, blue... to start) |
+| Glow | the glow it has from this level: one of the map's, the built-in purple, or Keep the one before |
+
+**After the last level** (once there are levels): **No more levels**, or **It repeats**: the last level then
+covers every level after it too, up to level 99. Define levels 2 and 3, say, and a level 4 that repeats: a gun
+taken past 4 is boosted by level 4's Boost again each time, costs its Price each time and keeps its look. Its
+header reads "Level 4 and up".
+
+Every level fills the gun's magazine and tops up its spare rounds. The HUD shows a gun's level beside its name
+from level 2. Maps saved with the older single Most levels / Each level costs + settings get a level for each,
+priced the same way.
+
+### Perks: Juggernaut, Quick revive, Double tap and Fast hands
 
 A perk dispenser is a prefab (or a single item) whose effect is a perk. Give it a picture as its icon and a
 Price ($0 makes it free). Press `E` by it to pay and get the perk. A player has each perk at most once, and the
@@ -272,6 +300,7 @@ HUD lists the ones they have under their money. Going down (zombies) or being kn
 | **Juggernaut** | Max health + | how much it raises your max health (and your health with it). 150 to start, $2500 |
 | **Quick revive** | Revive speed | in zombies you revive downed teammates this many times as fast (holding `E` beside them takes the map's revive time divided by it), and if you go down with nobody else standing you get back up by yourself after the map's revive time, with its revive health (nobody can revive you meanwhile). In other modes, the next time your health runs out you are back up at once, where you are, at half your max health. Either way the perk is lost. 2x to start, $1500 |
 | **Double tap** | Fire rate | every gun (and melee weapon) you use fires this many times as fast. 1.5x to start, $2000 |
+| **Fast hands** | Reload speed | every gun you use reloads this many times as fast (a reload takes the gun's reload time divided by it). 2x to start, $3000 |
 
 ## Inventory and guns
 
@@ -295,6 +324,7 @@ the Details pane:
 | Damage, Shots / second | per bullet, and shots per second |
 | Ammo type | which kind of ammunition it uses (see below); guns using the same type share one pool of spare rounds |
 | Rounds / mag, Spare rounds, Reload time | magazine size (not used by single shot), spare rounds of its ammo type given with the gun, seconds to reload |
+| Blast damage x | (a gun whose ammo explodes) multiplies the explosion's Blast damage. 1 leaves it as the ammo says; the mo-powa punch boosts it like Damage, so a gun that does all its damage by exploding (Damage 0) still gets stronger with every level |
 | Spread | random aim error in degrees |
 | Reach, Swing arc | melee only: how far a swing reaches (cells from the eye to the target's body) and how wide it is (degrees across) |
 | Held (side), Held (end on) | the gun in your hands as the other players see it (see below); *none* shows nothing |
@@ -305,7 +335,7 @@ At the bottom of a gun's pane, the **Mo-powa** section says what the mo-powa-bab
 
 | Setting | |
 |---|---|
-| Boost | percent the punch raises Damage, Shots / second, Rounds / mag, Spare rounds and Reach by (Reload time and Spread come down by as much: divided by 1 + boost / 100). 50% by default |
+| Boost | percent the punch raises Damage, Shots / second, Rounds / mag, Spare rounds, Reach and Blast damage x by (Reload time and Spread come down by as much: divided by 1 + boost / 100). 50% by default |
 | Damage (boost), Shots / second (boost)... | what each of those becomes once punched. Each follows the Boost until you change it, when it reads *(set)* and keeps your value; **Reset to the boost** puts them all back on the Boost |
 | Mo-powa sprite, Mo-powa held (side), Mo-powa held (end on) | pictures for the punched gun in place of its Sprite and Held pictures. *own, purple* (the default) shows its own picture turned purple; one you choose is shown as it is |
 | Mo-powa glow | the glow effect round the punched gun (see Glow effects, under Particle effects): **Built-in purple** (the default), **None**, or one of the map's glow effects |
@@ -443,6 +473,23 @@ All of these are **Map settings** with King of the Hill chosen. In the editor, p
 (`9`): `R` steps through bomb site A, B and **Hill** (green, marked H). The Spawn tool's **Team** button gives spawn points to
 RED or BLU, and the buy menu works as in the other modes. The marker's pictures are tiles 27-29 of `textures.png`
 (neutral, RED, BLU).
+
+## Zombies power-ups
+
+In Zombies, an enemy a player kills may drop a power-up (**Power-up drop chance**, 2% to start; 0 turns them off).
+It floats where the enemy died for **Power-up lies for** seconds (30 to start), blinking in its last 5, and the first
+player standing to walk into it picks it up for everyone. The big message names it.
+
+| Power-up | |
+|---|---|
+| **Max ammo** | every player's guns get their spare rounds back (as many as the gun comes with; more are kept). Magazines stay as they are |
+| **Insta-kill** | for **Insta-kill, 2x points** seconds (30 to start) any hit kills an enemy |
+| **Double points** | for the same time hits, kills and rebuilding boards earn twice as much |
+| **Nuke** | every enemy in the map dies, and every player gets $400 |
+| **Carpenter** | every barricade is boarded up again, and every player gets $200. Never drops on a map without barricades |
+
+Each has a picture in Map settings (click its row, then a tile in the atlas); set one to **never drops** to leave it
+out. Insta-kill and double points show their time left under the round at the top of the screen.
 
 ## Gun Game
 

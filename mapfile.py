@@ -83,18 +83,22 @@ _UPPER_DEFAULTS = {"floor_tex": 3, "ceil_tex": 6, "floor_h": 0.0, "ceil_h": 0.0,
 
 
 ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
-PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
+PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price", "use_key",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
-                 "counter", "box_guns", "box_spin", "box_wait", "glow",
+                 "counter", "box_guns", "box_spin", "box_wait", "punch_levels", "punch_repeat", "glow",
                  "color", "hue", "tint_r", "tint_g", "tint_b")
-ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box", "punch", "juggernaut",
-                  "quick_revive", "double_tap")
-PERKS = ("juggernaut", "quick_revive", "double_tap")     # the effects that give a perk (see Entity)
+ENTITY_EFFECTS = ("none", "score", "health", "money", "item", "gun", "ammo", "counter", "next_round", "box", "punch",
+                  "juggernaut", "quick_revive", "double_tap", "fast_hands")
+PERKS = ("juggernaut", "quick_revive", "double_tap", "fast_hands")     # the effects that give a perk (see Entity)
+PERK_TILES = {"juggernaut": 64, "quick_revive": 65, "double_tap": 66, "fast_hands": 67}   # each perk's HUD icon
+                                                # by default: its atlas tile (make_atlas.py). MapSettings.<perk>_tile
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
-EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "item": "Inventory item",
-                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "box": "Mystery box",
+EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "money": "Money", "item": "Inventory item",
+                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "next_round": "Next round",
+                 "box": "Mystery box",
                  "punch": "Mo-powa-baby o punch", "juggernaut": "Juggernaut",
-                 "quick_revive": "Quick revive", "double_tap": "Double tap"}
+                 "quick_revive": "Quick revive", "double_tap": "Double tap",
+                 "fast_hands": "Fast hands"}
 MAX_SPRITE_TILES = 8                            # most atlas tiles an item's picture may be across or down
 MAX_BOX_GUNS = 32                               # guns a mystery box may choose from
 BOX_SPIN = (0.5, 60.0)                          # a mystery box's spin time, seconds: (lowest, highest)
@@ -107,8 +111,14 @@ POWA_STATS = {                                  # a gun's settings the mo-powa-b
     "reload_time": (0.0, 60.0, float, -1),
     "spread": (0.0, 45.0, float, -1),
     "reach": (0.2, 10.0, float, 1),
+    "blast_mult": (0.0, 1000.0, float, 1),
 }
 POWA_BOOST = (0.0, 1000.0)                      # a gun's mo-powa boost, percent: (lowest, highest)
+MAX_POWA_LEVELS = 10                            # the most levels a mo-powa-baby o punch may list (the first too)
+MAX_REPEAT_LEVEL = 99                           # ... and the highest a gun goes when its last level repeats
+POWA_PURPLE = (150, 60, 230)                    # the purple a punched gun turns toward (mopowa.POWA_COLOR)
+LEVEL_TINTS = ((255, 150, 40), (230, 40, 50), (40, 200, 255), (80, 230, 90), (255, 230, 60), (255, 90, 200))
+                                                # what a mo-powa punch's new levels turn a gun toward, in turn
 GUN_MODES = ("single", "semi", "auto")
 GUN_MODE_LABELS = {"single": "Single shot", "semi": "Semi-auto", "auto": "Full auto"}
 SHOT_TYPES = ("single", "multi", "projectile", "melee")
@@ -482,11 +492,12 @@ class Condition:
 
 
 ACTION_KINDS = ("open_door", "close_door", "add_counter", "set_counter", "give_money", "give_score", "give_item",
-                "take_item", "message", "effect", "light", "spawn_enemies", "event", "win")
+                "take_item", "message", "effect", "light", "spawn_enemies", "next_round", "event", "win")
 ACTION_LABELS = {"open_door": "Open a door", "close_door": "Close a door", "add_counter": "Add to a counter",
                  "set_counter": "Set a counter", "give_money": "Give money", "give_score": "Give score",
                  "give_item": "Give an item", "take_item": "Take an item", "message": "Show a message",
                  "effect": "Play an effect", "light": "Flash a light", "spawn_enemies": "Send enemies now",
+                 "next_round": "Skip to the next round",
                  "event": "Fire an event", "win": "Win the game"}
 ACTION_WHO = ("player", "everyone")
 ACTION_WHO_LABELS = {"player": "The player who set it off", "everyone": "Everyone"}
@@ -1029,12 +1040,16 @@ class Gun:
     (the editor's Guns section); entities hand them out.
 
     name        what it is called (also how an item that gives it or its ammo refers to it)
-    tile        atlas tile drawn at the bottom of the screen while it is equipped
+    tile        atlas tile drawn at the bottom of the screen while it is equipped (its in-hand picture)
+    icon_tile   atlas tile that stands for it everywhere else it is shown: the HUD's weapon list, the buy menu.
+                -1: its in-hand picture (`tile`)
     size        scale of that picture: 1.0 draws the 32 pixel tile at 1 / 8 of the screen's height
     mode        single: one round per trigger pull, reloaded after every shot (the magazine is one
                 round); semi: one round per trigger pull, as fast as the fire rate allows;
                 auto: keeps firing at the fire rate while the trigger is held
     damage      damage of one round (what hits will do)
+    blast_mult  multiplies the blast damage of its ammo's explosion (AmmoType.blast_damage); 1 leaves it, and the
+                mo-powa-baby o punch boosts it like the damage
     fire_rate   rounds per second
     mag_size    rounds in a magazine (not used by single, which holds one)
     ammo        name of the AmmoType it uses: the bullet it fires and the pool of spare rounds it
@@ -1081,8 +1096,9 @@ class Gun:
     powa_boost  percent the mo-powa-baby o punch (an item with the "punch" effect) raises the gun's POWA_STATS by
                 (reload time and spread come down by as much: divided by 1 + boost / 100)
     powa        {setting: value} of the POWA_STATS set by hand for the punched gun instead of from the boost
-    powa_tile, powa_held_tile, powa_held_end_tile
-                pictures of the punched gun instead of tile, held_tile and held_end_tile. -1: the gun's own picture,
+    powa_tile, powa_held_tile, powa_held_end_tile, powa_icon_tile
+                pictures of the punched gun instead of tile, held_tile, held_end_tile and icon_tile (a punched gun
+                with no icon of either kind shows its mo-powa in-hand picture). -1: the gun's own picture,
                 turned purple
     powa_glow   the glow the punched gun has: a Glow of the map's by name, DEFAULT_GLOW for the built-in purple
                 MOPOWA_GLOW, or "" for none (see Level.glow_for)
@@ -1124,13 +1140,16 @@ class Gun:
     muzzle_offset_z: float = 0.0
     reach: float = 1.5
     arc: float = 60.0
+    blast_mult: float = 1.0
     held_tile: int = -1
     held_end_tile: int = -1
+    icon_tile: int = -1
     powa_boost: float = 50.0
     powa: dict = field(default_factory=dict)
     powa_tile: int = -1
     powa_held_tile: int = -1
     powa_held_end_tile: int = -1
+    powa_icon_tile: int = -1
     powa_glow: str = DEFAULT_GLOW
     glow: str = ""
     color: str = "original"
@@ -1144,6 +1163,11 @@ class Gun:
         return self.shot == "melee"
 
     @property
+    def icon(self):
+        """The atlas tile shown for it outside the hands (the HUD, the buy menu): its icon, else its in-hand picture."""
+        return self.icon_tile if self.icon_tile >= 0 else self.tile
+
+    @property
     def hitscan(self):
         """Whether its shots strike at once (raycast) rather than fly as bullets (only a single or multi shot can)."""
         return self.raycast and self.shot in ("single", "multi")
@@ -1153,25 +1177,30 @@ class Gun:
         """Rounds the gun holds ready to fire (a melee weapon never runs out: this is just its one swing)."""
         return 1 if self.mode == "single" or self.melee else max(1, int(self.mag_size))
 
-    def powa_value(self, stat):
-        """What setting `stat` (one of POWA_STATS) is once the gun is punched: set by hand, or boosted."""
-        if stat in self.powa:
-            return self.powa[stat]
+    def powa_value(self, stat, boosts=()):
+        """What setting `stat` (one of POWA_STATS) is once the gun is punched: set by hand, or boosted; then, for a
+        gun taken up more levels, boosted by each of their `boosts` (percent) in turn."""
         low, high, cast, way = POWA_STATS[stat]
-        value = getattr(self, stat) * (1.0 + self.powa_boost / 100.0) ** way
+        value = self.powa[stat] if stat in self.powa else getattr(self, stat) * (1.0 + self.powa_boost / 100.0) ** way
+        if stat in self.powa and not boosts:
+            return value
+        for boost in boosts:
+            value *= (1.0 + boost / 100.0) ** way
         value = max(low, min(high, value))
         return int(round(value)) if cast is int else round(value, 3)
 
-    def powered(self):
-        """The gun as the mo-powa-baby o punch leaves it: boosted, with its mo-powa pictures (the same name)."""
-        return replace(self, **{stat: self.powa_value(stat) for stat in POWA_STATS}, powa=dict(self.powa),
+    def powered(self, boosts=()):
+        """The gun as the mo-powa-baby o punch leaves it: boosted (and by the `boosts` of each level beyond the
+        first it was taken up), with its mo-powa pictures (the same name)."""
+        return replace(self, **{stat: self.powa_value(stat, boosts) for stat in POWA_STATS}, powa=dict(self.powa),
                        tile=self.powa_tile if self.powa_tile >= 0 else self.tile,
                        held_tile=self.powa_held_tile if self.powa_held_tile >= 0 else self.held_tile,
-                       held_end_tile=self.powa_held_end_tile if self.powa_held_end_tile >= 0 else self.held_end_tile)
+                       held_end_tile=self.powa_held_end_tile if self.powa_held_end_tile >= 0 else self.held_end_tile,
+                       icon_tile=self.powa_icon_tile if self.powa_icon_tile >= 0 else self.icon_tile)
 
     def powa_picture(self, tile):
         """Whether `tile`, a picture of this gun punched, is one of its own mo-powa pictures (not turned purple)."""
-        return tile >= 0 and tile in (self.powa_tile, self.powa_held_tile, self.powa_held_end_tile)
+        return tile >= 0 and tile in (self.powa_tile, self.powa_held_tile, self.powa_held_end_tile, self.powa_icon_tile)
 
     @classmethod
     def from_dict(cls, data):
@@ -1201,11 +1230,13 @@ class Gun:
                    reload_sound=sound_from(data.get("reload_sound")), muzzle_override=bool(data.get("muzzle_override", False)),
                    muzzle_offset_x=number("muzzle_offset_x", -10.0, 10.0), muzzle_offset_y=number("muzzle_offset_y", -10.0, 10.0),
                    muzzle_offset_z=number("muzzle_offset_z", -10.0, 10.0), reach=number("reach", 0.2, 10.0),
-                   arc=number("arc", 0.0, 180.0), held_tile=number("held_tile", -1, MAX_TILE, int),
-                   held_end_tile=number("held_end_tile", -1, MAX_TILE, int), powa_boost=number("powa_boost", *POWA_BOOST),
+                   arc=number("arc", 0.0, 180.0), blast_mult=number("blast_mult", 0.0, 1000.0), held_tile=number("held_tile", -1, MAX_TILE, int),
+                   held_end_tile=number("held_end_tile", -1, MAX_TILE, int),
+                   icon_tile=number("icon_tile", -1, MAX_TILE, int), powa_boost=number("powa_boost", *POWA_BOOST),
                    powa=powa_overrides(data.get("powa")), powa_tile=number("powa_tile", -1, MAX_TILE, int),
                    powa_held_tile=number("powa_held_tile", -1, MAX_TILE, int),
                    powa_held_end_tile=number("powa_held_end_tile", -1, MAX_TILE, int),
+                   powa_icon_tile=number("powa_icon_tile", -1, MAX_TILE, int),
                    powa_glow=glow_from(data.get("powa_glow", base.powa_glow)),
                    glow=own_glow_from(data.get("glow", base.glow)), **picture_color_from(data))
 
@@ -1239,6 +1270,53 @@ class Animation:
 
 
 @dataclass
+class PunchLevel:
+    """One level of a mo-powa-baby o punch beyond the first (Entity.punch_levels): taking a punched gun up to it
+    costs `price`, boosts the gun's POWA_STATS by `boost` percent more (on top of the level before; reload time and
+    spread come down by as much), and turns its pictures toward (tint_r, tint_g, tint_b) instead of the purple, with
+    the glow named `glow` (a Glow of the map's, DEFAULT_GLOW for the built-in purple; "" keeps the one it had)."""
+    price: float = 10000.0
+    boost: float = 50.0
+    tint_r: int = LEVEL_TINTS[0][0]
+    tint_g: int = LEVEL_TINTS[0][1]
+    tint_b: int = LEVEL_TINTS[0][2]
+    glow: str = ""
+
+    @property
+    def tint(self):
+        return (self.tint_r, self.tint_g, self.tint_b)
+
+    @classmethod
+    def from_dict(cls, data):
+        base = cls()
+
+        def number(key, low, high, cast=float):
+            try:
+                return cast(max(low, min(high, float(data.get(key, getattr(base, key))))))
+            except (TypeError, ValueError):
+                return getattr(base, key)
+        return cls(price=number("price", 0.0, MAX_MONEY), boost=number("boost", *POWA_BOOST),
+                   **{k: number(k, 0, 255, int) for k in ("tint_r", "tint_g", "tint_b")},
+                   glow=own_glow_from(data.get("glow", "")))
+
+
+def punch_levels_from(data):
+    """An item's mo-powa punch levels from a file: its list of them, or for a map saved with the older powa_levels
+    and level_price, levels costing price + level_price more each, boosting by the default boost."""
+    levels = data.get("punch_levels")
+    if isinstance(levels, list):
+        return [PunchLevel.from_dict(p) for p in levels if isinstance(p, dict)][:MAX_POWA_LEVELS - 1]
+    try:
+        most = max(1, min(MAX_POWA_LEVELS, int(data.get("powa_levels", 1))))
+        price, step = float(data.get("price", 0.0)), float(data.get("level_price", 0.0))
+    except (TypeError, ValueError):
+        return []
+    return [PunchLevel(price=max(0.0, min(MAX_MONEY, price + (n - 1) * step)), tint_r=tint[0], tint_g=tint[1],
+                       tint_b=tint[2])
+            for n in range(2, most + 1) for tint in (LEVEL_TINTS[(n - 2) % len(LEVEL_TINTS)],)]
+
+
+@dataclass
 class Entity:
     """An item standing in the world as a sprite that always faces the player.
 
@@ -1254,10 +1332,13 @@ class Entity:
              respawn     picked up and gone, back after `respawn` seconds
              persistent  picked up (the effect happens) but it stays where it is; touching it again
                          only counts after you have stepped away from it
-    effect   what the player gets: none, score (+amount points) or health (+amount, capped)
+    effect   what the player gets: none, score (+amount points), health (+amount, capped) or money (+amount, up to
+             MAX_MONEY)
     amount   size of the effect
     price    0: touching it picks it up. Above 0: it is for sale: standing by it and pressing the use key (E) buys
              it for that much money (what touching it would give); touching it alone does nothing
+    use_key  true: it is picked up by standing by it and pressing the use key (E) instead of by touching it (free
+             when its price is 0). Its mode still applies: one that stays can be used again with each press
     respawn  seconds until a respawning item comes back
     size     sprite height in world units (it is as wide as it is tall)
     lift     height of the sprite's bottom above the floor
@@ -1280,6 +1361,8 @@ class Entity:
              wall: see mounted_position), at `lift` above the floor
     elevation  how much higher (or, below 0, lower) this placed item is than its settings put it. It belongs to
              the place, like x and y: a prefab never sets it, so each copy of a prefab can sit at its own height
+    effect "next_round" (zombies): picking it up (or buying it) ends the round under way at once, as survived (see
+             zombies.ZombieRound.skip_round); between rounds, the coming one is skipped
     box_guns, box_spin, box_wait
              effect "box", a mystery box: pressing the use key (E) by it pays its price (nothing when it is 0) and
              it spins, showing the pictures of the guns it can give one after another for box_spin seconds, then
@@ -1289,8 +1372,12 @@ class Entity:
              never picked up: its mode does not matter (but a scenery one cannot be used)
              effect "punch", the mo-powa-baby o punch: pressing the use key (E) by it pays its price and punches the
              gun in the player's hands: it becomes that gun's Gun.powered(), boosted, with a full magazine and its
-             spare rounds topped up. A gun is punched once. Never picked up, like a box
-             effects "juggernaut", "quick_revive" and "double_tap", perks: pressing the use key (E) by it pays its
+             spare rounds topped up. A gun is punched once, unless it has punch_levels (PunchLevel): then a
+             punched gun can be punched again, once for each of them, each with its own price, boost and look;
+             with punch_repeat the last of them covers every level after it too (up to MAX_REPEAT_LEVEL), costing
+             its price and adding its boost again each time.
+             Never picked up, like a box
+             effects "juggernaut", "quick_revive", "double_tap" and "fast_hands", perks: pressing the use key (E) by it pays its
              price and gives the player the perk (once: a player has a perk or not), until they go down or are
              knocked out.
              juggernaut   their max health goes up by `amount` (and their health with it)
@@ -1299,6 +1386,7 @@ class Entity:
                           other modes the next time their health runs out they are back up at once, where they
                           are, at half health. Either way the perk is lost
              double_tap   every gun (and melee weapon) they use fires `amount` times as fast
+             fast_hands   every gun they use reloads `amount` times as fast
              Never picked up, like a box
     A "scenery" item cannot be touched or picked up: it is only there to look at (a torch, a vent)."""
     x: float
@@ -1318,6 +1406,7 @@ class Entity:
     gun: str = ""                   # effect "gun": the name of the gun it hands out
     ammo: str = ""                  # effect "ammo": the name of the ammo type it gives (amount rounds)
     price: float = 0.0              # money it costs, bought with E (0: picked up by touching it)
+    use_key: bool = False           # picked up with E rather than by touching it (see the docstring)
     shown: bool = True              # draw the sprite
     emits: str = ""                 # the particle effect it sends out
     emits_override: bool = False    # use emits_offset_* instead of the effect's own start offset
@@ -1336,14 +1425,17 @@ class Entity:
     box_guns: tuple = ()            # effect "box": the guns it can give (empty: every gun in the map)
     box_spin: float = 4.0           # effect "box": seconds it spins before showing the gun it chose
     box_wait: float = 10.0          # effect "box": seconds that gun waits to be taken before it is gone
+    punch_levels: list = field(default_factory=list)    # effect "punch": PunchLevel of each level after the first
+    punch_repeat: bool = False      # effect "punch": the last of punch_levels covers every level after it too
     name: str = ""                  # a prefab's name (an item placed in the map has none)
     prefab: str = ""                # the prefab this item is an instance of ("" for a plain item)
     wall: str = ""                  # the side of its cell whose wall it hangs on ("" for none)
     elevation: float = 0.0          # this placed item's own height above where its settings put it
 
     def clone(self, **changes):
-        """A copy that shares nothing with this entity (its animations are copied too)."""
+        """A copy that shares nothing with this entity (its animations and punch levels are copied too)."""
         changes.setdefault("animations", [replace(a) for a in self.animations])
+        changes.setdefault("punch_levels", [replace(p) for p in self.punch_levels])
         return replace(self, **changes)
 
     @classmethod
@@ -1368,12 +1460,14 @@ class Entity:
                        item=str(data.get("item", ""))[:MAX_NAME], gun=str(data.get("gun", ""))[:MAX_NAME],
                        ammo=str(data.get("ammo", ""))[:MAX_NAME],
                        price=max(0.0, min(MAX_MONEY, float(data.get("price", 0.0)))),
+                       use_key=data.get("use_key") is True,
                        counter=str(data.get("counter", ""))[:MAX_NAME],
                        box_guns=tuple(str(n)[:MAX_NAME] for n in data.get("box_guns", ())
                                       if isinstance(n, str) and n)[:MAX_BOX_GUNS]
                        if isinstance(data.get("box_guns"), list) else (),
                        box_spin=max(BOX_SPIN[0], min(BOX_SPIN[1], float(data.get("box_spin", base.box_spin)))),
                        box_wait=max(BOX_WAIT[0], min(BOX_WAIT[1], float(data.get("box_wait", base.box_wait)))),
+                       punch_levels=punch_levels_from(data), punch_repeat=data.get("punch_repeat") is True,
                        shown=bool(data.get("shown", base.shown)), emits=str(data.get("emits", ""))[:MAX_NAME],
                        emits_override=bool(data.get("emits_override", False)),
                        emits_offset_x=float(data.get("emits_offset_x", 0.0)),
@@ -1393,6 +1487,11 @@ BUY_COSTS = ("free", "money", "score")
 BUY_COST_LABELS = {"free": "Free", "money": "Money", "score": "Score"}
 DEATH_CAM_WHO = ("team", "all")                 # who a knocked-out player may watch (MapSettings.death_cam_who)
 DEATH_CAM_WHO_LABELS = {"team": "Teammates only", "all": "All teams"}
+BULLET_MODES = ("per_gun", "raycast", "fly")    # whether bullets fly or strike at once (MapSettings.bullets)
+BULLET_MODE_LABELS = {"per_gun": "As each gun says", "raycast": "All raycast (strike at once)",
+                      "fly": "All fly (speed of the ammo)"}
+HEALTH_DISPLAYS = ("number", "bar", "vignette")   # how the HUD shows a player's health (MapSettings.health_display)
+HEALTH_DISPLAY_LABELS = {"number": "Number", "bar": "Health bar", "vignette": "Red around the screen"}
 BUY_KINDS = ("gun", "item", "health")         # (no ammo: guns come with theirs, filled up each bomb defusal round)
 BUY_KIND_LABELS = {"gun": "A gun", "item": "Inventory item", "health": "Health"}
 MAX_BUY_ITEMS = 40                              # entries a buy menu may have
@@ -1414,7 +1513,14 @@ KOTH_NUMBERS = {"hill_time": (10.0, 3600.0), "unlock_time": (0.0, 600.0), "captu
 ZOMBIE_NUMBERS = {"extra_per_player": (0.0, 5.0), "intermission": (0.0, 300.0),
                   "game_over_time": (1.0, 60.0), "bleed_out": (1.0, 600.0), "revive_time": (0.1, 60.0),
                   "revive_reward": (0.0, MAX_MONEY), "revive_health": (1.0, 10000.0), "downed_speed": (0.0, 3.0),
-                  "revive_grace": (0.0, 30.0), "round_money": (0.0, MAX_MONEY)}
+                  "revive_grace": (0.0, 30.0), "round_money": (0.0, MAX_MONEY), "drop_chance": (0.0, 100.0),
+                  "drop_time": (1.0, 600.0), "power_time": (1.0, 600.0)}
+# Zombies' power-ups, dropped by killed enemies (see zombies.ZombieRound.drop), and what each looks like by default:
+# its atlas tile (make_atlas.py: the bullet, the gem, the coin, the key, the wood). MapSettings.<name>_tile.
+POWER_UPS = ("max_ammo", "insta_kill", "double_points", "nuke", "carpenter")
+POWER_UP_LABELS = {"max_ammo": "Max ammo", "insta_kill": "Insta-kill", "double_points": "Double points",
+                   "nuke": "Nuke", "carpenter": "Carpenter"}
+POWER_UP_TILES = {"max_ammo": 14, "insta_kill": 10, "double_points": 12, "nuke": 13, "carpenter": 2}
 ZOMBIE_COUNT = [[1, 6], [5, 18], [10, 40], [20, 110]]      # round -> enemies in it
 ZOMBIE_HEALTH = [[1, 1.0], [10, 2.0], [20, 4.0]]            # round -> what their health is multiplied by
 ZOMBIE_ALIVE = [[1, 12], [10, 30], [20, 60]]                # round -> the most in the map at once
@@ -1521,6 +1627,11 @@ class MapSettings:
                    teammate's name shows white); coop: everyone on one team
     friendly_fire  whether bullets and blasts hurt teammates (a player's own blast always hurts them)
     max_health     the health every player starts and comes back with
+    bullets        per_gun: each gun's bullets fly or are raycast as its Bullets setting (Gun.raycast) says;
+                   raycast / fly: every gun's single and multi shots are raycast, or fly, whatever the gun says.
+                   Projectiles and melee swings are never raycast (see hitscan)
+    health_display how the HUD shows a player's health (HEALTH_DISPLAYS): number: just the number; bar: a health
+                   bar; vignette: a see-through red round the edge of the screen, stronger the less is left
     regen_rate     health a player gets back each second by themselves (0: none), up to their max health; not while
                    downed (zombies) or out
     regen_delay    seconds after being hurt before regen_rate starts giving health back
@@ -1591,6 +1702,20 @@ class MapSettings:
     The reviver earns revive_reward; the revived player gets up with revive_health and cannot be hurt by enemies for
     revive_grace seconds. Nobody standing is game over (alone, going down is). Players who were out come back at
     the next round with only what a new player carries, unless keep_guns.
+    drop_chance      the chance (percent) that an enemy a player kills drops a power-up (POWER_UPS), one picked at
+                     random of those that can drop; it lies there for drop_time seconds (blinking toward the end)
+                     and the first player standing to walk into it picks it up, for everyone:
+                     max ammo     every player's guns get their spare rounds back (as many as they come with)
+                     insta-kill   for power_time seconds any hit kills an enemy
+                     double points  for power_time seconds hits, kills and rebuilding earn twice as much
+                     nuke         every enemy in the map dies, and every player earns NUKE_MONEY (zombies.py)
+                     carpenter    every barricade is boarded up again, and every player earns CARPENTER_MONEY
+    max_ammo_tile, insta_kill_tile, double_points_tile, nuke_tile, carpenter_tile
+                     each power-up's picture in the atlas; -1: that one never drops (carpenter never does on a map
+                     without barricades)
+    juggernaut_tile, quick_revive_tile, double_tap_tile, fast_hands_tile
+                     (any mode) the icon the HUD shows for a player who has that perk: its atlas tile; -1: a plain
+                     placeholder badge
 
     Gun Game (mode "gungame", see gungame.py): everyone against everyone. Each player holds a gun of gun_list (the
     names of guns, in order), besides the starting loadout, starting with the first; every kill moves them to the
@@ -1599,6 +1724,8 @@ class MapSettings:
     mode: str = "ffa"
     friendly_fire: bool = False
     max_health: float = 100.0
+    health_display: str = "number"
+    bullets: str = "per_gun"
     regen_rate: float = 0.0
     regen_delay: float = 5.0
     start_money: float = 0.0
@@ -1655,6 +1782,18 @@ class MapSettings:
     revive_grace: float = 2.0
     downed_can_shoot: bool = True
     keep_guns: bool = False
+    drop_chance: float = 2.0
+    drop_time: float = 30.0
+    power_time: float = 30.0
+    max_ammo_tile: int = POWER_UP_TILES["max_ammo"]
+    insta_kill_tile: int = POWER_UP_TILES["insta_kill"]
+    double_points_tile: int = POWER_UP_TILES["double_points"]
+    nuke_tile: int = POWER_UP_TILES["nuke"]
+    carpenter_tile: int = POWER_UP_TILES["carpenter"]
+    juggernaut_tile: int = PERK_TILES["juggernaut"]
+    quick_revive_tile: int = PERK_TILES["quick_revive"]
+    double_tap_tile: int = PERK_TILES["double_tap"]
+    fast_hands_tile: int = PERK_TILES["fast_hands"]
     gun_list: list = field(default_factory=list)
 
     def copy(self):
@@ -1666,6 +1805,13 @@ class MapSettings:
         """True if money means anything on this map (so the HUD shows it)."""
         return (self.buy_menu and self.buy_cost == "money") or self.start_money > 0 or self.kill_money > 0 \
             or self.mode == "zombies"                   # (zombies pay for every hit and kill)
+
+    def hitscan(self, gun):
+        """Whether `gun`'s shots strike at once (raycast) on this map rather than fly as bullets: as the gun says
+        (Gun.hitscan), unless `bullets` makes every gun's raycast or fly. Only a single or multi shot can be."""
+        if gun.shot not in ("single", "multi"):
+            return False
+        return gun.raycast if self.bullets == "per_gun" else self.bullets == "raycast"
 
     def has_waiting(self):
         """True if knocked-out players are out for a while (bomb defusal, King of the Hill, or a respawn delay), so
@@ -1687,9 +1833,9 @@ class MapSettings:
         if not isinstance(data, dict):
             return base
 
-        def number(key, low, high):
+        def number(key, low, high, cast=float):
             try:
-                return max(low, min(high, float(data.get(key, getattr(base, key)))))
+                return cast(max(low, min(high, float(data.get(key, getattr(base, key))))))
             except (TypeError, ValueError):
                 return getattr(base, key)
         items = data.get("buy_items", [])
@@ -1699,7 +1845,11 @@ class MapSettings:
             start = [{"kind": "gun", "name": gun}] if gun else []
         return cls(mode=data.get("mode") if data.get("mode") in GAME_MODES else base.mode,
                    friendly_fire=bool(data.get("friendly_fire", base.friendly_fire)),
-                   max_health=number("max_health", 1.0, 10000.0), regen_rate=number("regen_rate", 0.0, 10000.0),
+                   max_health=number("max_health", 1.0, 10000.0),
+                   health_display=data.get("health_display") if data.get("health_display") in HEALTH_DISPLAYS
+                   else base.health_display,
+                   bullets=data.get("bullets") if data.get("bullets") in BULLET_MODES else base.bullets,
+                   regen_rate=number("regen_rate", 0.0, 10000.0),
                    regen_delay=number("regen_delay", 0.0, 60.0), start_money=number("start_money", 0.0, MAX_MONEY),
                    kill_score=number("kill_score", 0.0, MAX_MONEY), kill_money=number("kill_money", 0.0, MAX_MONEY),
                    start_items=[StartItem.from_dict(i) for i in start if isinstance(i, dict)][:MAX_START_ITEMS],
@@ -1722,7 +1872,8 @@ class MapSettings:
                              if isinstance(name, str)][:MAX_GUN_LIST] if isinstance(data.get("gun_list"), list) else [],
                    **{name: read_curve(data.get(name), default, *CURVE_LIMITS[name])
                       for name, default in ZOMBIE_CURVES.items()},
-                   **{key: number(key, low, high) for key, (low, high) in ZOMBIE_NUMBERS.items()})
+                   **{key: number(key, low, high) for key, (low, high) in ZOMBIE_NUMBERS.items()},
+                   **{f"{name}_tile": number(f"{name}_tile", -1, MAX_TILE, int) for name in POWER_UPS + PERKS})
 
 
 def mounted_position(cx, cy, wall):
@@ -1963,8 +2114,8 @@ class Level:
 
     def uses_money(self):
         """True if money means anything on this map (so the HUD shows it): its settings use it, or an item is for
-        sale."""
-        return self.settings.uses_money() or any(e.price > 0 for e in self.entities)
+        sale or gives money."""
+        return self.settings.uses_money() or any(e.price > 0 or e.effect == "money" for e in self.entities)
 
     def uses_score(self):
         """True if score means anything on this map (so the HUD shows it): something earns it (knocking out an
@@ -1995,6 +2146,7 @@ class Level:
             for key in PREFAB_FIELDS:
                 setattr(e, key, getattr(prefab, key))
             e.animations = [replace(a) for a in prefab.animations]
+            e.punch_levels = [replace(p) for p in prefab.punch_levels]
 
     def light_named(self, name):
         """The Light with that name, or None (an empty or unknown name is no light)."""

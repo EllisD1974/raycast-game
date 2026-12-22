@@ -129,6 +129,8 @@ cell (it stays on its wall if the new cell has a wall on that side). A selected 
 Details pane, docked beside the map, where you change it in place: Sprite (or click a tile in the
 atlas), Mode ("Pick up once": touching it gives the effect and it is gone; "Respawns": gone, then
 back after the set seconds; "Stays": the effect counts each visit but it is never removed),
+Picked up by ("Touching it", or "Pressing E": standing by it and pressing E, so one that stays can be
+used again with each press),
 Effect (a drop-down list: none, score or health) and its Amount, Size, and Lift (how far it floats
 above the floor). "+ Add animation" adds a Float and / or Rotate animation; each one in the list
 has its own speed (and Float its height) and an x to remove it. Values step with - / +, the wheel
@@ -162,13 +164,16 @@ gives the player the perk, once, until they go down or are knocked out. Juggerna
 health by its Max health + (150 to start); Quick revive makes them revive teammates its Revive speed
 times as fast (2x to start) and gets them back up by themselves when they go down with nobody else
 standing (after the map's Revive time; in other modes at once, at half health); Double tap makes every gun they use fire its Fire rate times as fast (1.5x to
-start). Going down loses every perk.
+start); Fast hands makes every gun they use reload its Reload speed times as fast (2x to start). Going down loses every perk.
 
 A mo-powa-baby o punch is an item (or a prefab) whose effect is Mo-powa-baby o punch, with a Price
 ($5000 to start). In the game E by it pays and punches the gun in the player's hands, once: its
 settings go up by the gun's Mo-powa section (in the Guns section: a Boost percent, or values set by
 hand), its magazine fills and it turns purple and glows (or shows its Mo-powa pictures, if it has
-them).
+them). With Levels on, a punched gun can be punched again, once for each level listed under it:
+each level has its own Price, Boost (%, on top of the level before), Tint (the color the gun turns
+toward instead of purple) and Glow; + Add level adds one, a level's header button removes it.
+After the last level: It repeats makes the last level cover every level after it too (up to 99).
 
 The Guns section (G or the Guns button) replaces the map with the list of the map's guns: add one
 with "+ Add gun", click one to edit it in the Details pane (name, picture and its size, fire mode,
@@ -252,7 +257,7 @@ import os
 import subprocess
 import sys
 import time
-from dataclasses import astuple
+from dataclasses import astuple, replace
 
 import numpy as np
 import pygame
@@ -265,14 +270,15 @@ from constants import FOV_DEG, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIG
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, POWA_BOOST, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, MAX_REPEAT_LEVEL, LEVEL_TINTS, PunchLevel, POWA_BOOST, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
-                     DEATH_CAM_WHO, DEATH_CAM_WHO_LABELS, MAX_GUN_LIST, MAX_START_ITEMS, START_KIND_LABELS, START_KINDS, StartItem,
+                     DEATH_CAM_WHO, DEATH_CAM_WHO_LABELS, BULLET_MODES, BULLET_MODE_LABELS, HEALTH_DISPLAYS, HEALTH_DISPLAY_LABELS, MAX_GUN_LIST, MAX_START_ITEMS, START_KIND_LABELS, START_KINDS, StartItem,
                      BOMB_NUMBERS, SITE_NAMES, SPAWN_TEAMS, SPAWN_TEAM_LABELS, CT_TEAM, T_TEAM,
                      ATTACK_KINDS, ATTACK_KIND_LABELS, ATTACK_NUMBERS, ENEMY_NUMBERS, ENEMY_PATHING,
                      ENEMY_PATHING_LABELS, ENEMY_SPAWN, MAX_ATTACKS, MAX_ENEMIES, SPAWNER_TEAMS, ZOMBIE_NUMBERS,
+                     POWER_UP_LABELS, POWER_UPS, PERKS,
                      Attack, Barricade, BarricadeKind, BARRICADE_TILE, Enemy, unique_thing_name, Door, MAX_DOORS,
                      DoorKind, DOOR_KIND_FIELDS, DOOR_TILE, MAX_TALL,
                      CURVE_LIMITS, MAX_CURVE_POINTS, MAX_CURVE_X, curve_at, BARRICADE_NUMBERS, MAX_BARRICADE_BOARDS, MAX_BARRICADE_STAGES,
@@ -294,6 +300,7 @@ from particles import UP, ParticleSystem, placement
 from preview import Preview
 from trigger_editor import LogicEditor
 from version import label as version_label
+import warmup
 from window import maximize
 
 TOOLBAR_H, STATUS_H = 128, 26
@@ -312,13 +319,15 @@ DEFAULT_SHOW_PREVIEW = True                     # the live 3D view opens with th
 HELD_LABELS = {"held_tile": "Held picture (side)",      # a gun's tile fields other than its sprite, which atlas
                "held_end_tile": "Held picture (end on)",  # clicks set once their row is clicked
                "powa_tile": "Mo-powa sprite", "powa_held_tile": "Mo-powa held picture (side)",
-               "powa_held_end_tile": "Mo-powa held picture (end on)"}
-USED_ITEMS = ("box", "punch", "juggernaut", "quick_revive", "double_tap")    # item effects used with E (no Mode)
-PERK_PRICES = {"juggernaut": 2500.0, "quick_revive": 1500.0, "double_tap": 2000.0}  # what a new perk dispenser costs
+               "powa_held_end_tile": "Mo-powa held picture (end on)",
+               "icon_tile": "Gun icon", "powa_icon_tile": "Mo-powa icon"}
+USED_ITEMS = ("box", "punch", "juggernaut", "quick_revive", "double_tap", "fast_hands")    # item effects used with E (no Mode)
+PERK_PRICES = {"juggernaut": 2500.0, "quick_revive": 1500.0, "double_tap": 2000.0, "fast_hands": 3000.0}  # what a new perk dispenser costs
 POWA_LABELS = {"damage": "Damage", "fire_rate": "Shots / second", "mag_size": "Rounds / mag",
-               "start_ammo": "Spare rounds", "reload_time": "Reload time", "spread": "Spread", "reach": "Reach"}
+               "start_ammo": "Spare rounds", "reload_time": "Reload time", "spread": "Spread", "reach": "Reach",
+               "blast_mult": "Blast damage x"}
 POWA_STEPS = {"damage": 1.0, "fire_rate": 0.5, "mag_size": 1.0, "start_ammo": 6.0, "reload_time": 0.1, "spread": 0.5,
-              "reach": 0.1}
+              "reach": 0.1, "blast_mult": 0.25}
 POWA_UNITS = {"fire_rate": "/s", "reload_time": "s", "spread": " deg", "reach": " cells"}
 PREVIEW_MIN_W, PREVIEW_MAX_W = 240, 640         # width of the 3D view's column, at the window's right
 PREVIEW_TITLE_H = 24
@@ -397,7 +406,9 @@ ZOMBIE_FIELDS = (("extra_per_player", "More per extra player", 0.1),
                  ("round_money", "Money / round cleared", 50.0),
                  ("bleed_out", "Downed bleed out (s)", 5.0), ("downed_speed", "Downed crawl (cells/s)", 0.1),
                  ("revive_time", "Revive takes (s)", 0.5), ("revive_reward", "Money / revive", 10.0),
-                 ("revive_health", "Health after revive", 5.0), ("revive_grace", "Safe after revive (s)", 0.5))
+                 ("revive_health", "Health after revive", 5.0), ("revive_grace", "Safe after revive (s)", 0.5),
+                 ("drop_chance", "Power-up drop chance (%)", 0.5), ("drop_time", "Power-up lies for (s)", 5.0),
+                 ("power_time", "Insta-kill, 2x points (s)", 5.0))
 # An enemy kind's numbers in the Details pane, and its attacks'.
 ENEMY_FIELDS = (("health", "Health", 10.0), ("speed", "Speed (cells/s)", 0.1), ("height", "Height", 0.05),
                 ("radius", "Radius", 0.05), ("kill_reward", "Money / kill", 10.0), ("hit_reward", "Money / hit", 5.0),
@@ -1488,10 +1499,16 @@ class Editor(LogicEditor):
         if e.effect == "box":
             fields += [info("box_spin", "Spins for", f"{e.box_spin:g} s"),
                        info("box_wait", "Gun waits", f"{e.box_wait:g} s")]
+        if e.effect == "punch" and e.punch_levels:
+            fields.append(info("punch_levels", "Levels", ", ".join(f"{k + 2}: ${p.price:g} +{p.boost:g}%"
+                                                                   for k, p in enumerate(e.punch_levels))
+                               + (" (the last repeats)" if e.punch_repeat else "")))
         if e.mode == "respawn" and e.effect not in USED_ITEMS:
             fields.append(info("respawn", "Respawns after", f"{e.respawn:g} s"))
         if e.price > 0 and e.mode != "scenery":
             fields.append(info("price", "Price", f"${e.price:g}, bought with E"))
+        elif e.use_key and e.mode != "scenery" and e.effect not in USED_ITEMS:
+            fields.append(info("use_key", "Picked up by", "Pressing E"))
         fields += [info("size", "Size", f"{e.size:g}"), info("lift", "Lift", f"{e.lift:g}"),
                    info("emits", "Emits", (e.emits or "none") + (f"  from {e.emits_offset_x:g}, {e.emits_offset_y:g}, "
                                                                   f"{e.emits_offset_z:g}" if e.emits and e.emits_override else "")),
@@ -1505,12 +1522,13 @@ class Editor(LogicEditor):
     def effect_text(e):
         """What an item gives, in words: 'Give a gun: Shotgun', 'Health: +25', 'Give ammo: 24 9mm rounds'..."""
         label = EFFECT_LABELS[e.effect]
-        detail = {"score": f"+{e.amount:g}", "health": f"+{e.amount:g}", "item": f"{e.amount:g} x {e.item or 'Item'}",
+        detail = {"score": f"+{e.amount:g}", "health": f"+{e.amount:g}", "money": f"+${e.amount:g}", "item": f"{e.amount:g} x {e.item or 'Item'}",
                   "gun": e.gun or "(no gun)", "ammo": f"{e.amount:g} {e.ammo or 'default'} rounds",
                   "counter": f"{e.counter or '(none)'} {e.amount:+g}",
                   "box": ", ".join(e.box_guns) or "every gun", "juggernaut": f"+{e.amount:g} max health",
                   "quick_revive": f"revives {e.amount:g}x as fast",
-                  "double_tap": f"fires {e.amount:g}x as fast"}.get(e.effect)
+                  "double_tap": f"fires {e.amount:g}x as fast",
+                  "fast_hands": f"reloads {e.amount:g}x as fast"}.get(e.effect)
         return f"{label}: {detail}" if detail else label
 
     def edit_prefab(self, name):
@@ -1538,8 +1556,10 @@ class Editor(LogicEditor):
                    *([] if e.effect in USED_ITEMS else  # (a mystery box or a punch is never picked up)
                      [field("mode", "Mode", "enum", choices=ENTITY_MODES, labels=MODE_LABELS)]),
                    field("effect", "Effect", "enum", labels=EFFECT_LABELS,
-                         choices=tuple(k for k in ENTITY_EFFECTS          # (counters: on maps that have them)
-                                       if k != "counter" or self.level.counters or e.effect == "counter"))]
+                         choices=tuple(k for k in ENTITY_EFFECTS          # (counters: on maps that have them;
+                                       if (k != "counter" or self.level.counters or e.effect == "counter")
+                                       and (k != "next_round" or self.level.settings.mode == "zombies"  # next
+                                            or e.effect == "next_round")))]                            # round: zombies)
         if e.effect == "item":
             fields.append(field("item", "Item name", "text"))
         if e.effect == "gun":
@@ -1560,20 +1580,31 @@ class Editor(LogicEditor):
             fields += self.box_gun_fields(e)
             fields += [field("box_spin", "Spin time", "num", step=0.5, low=BOX_SPIN[0], high=BOX_SPIN[1], unit="s"),
                        field("box_wait", "Gun waits", "num", step=1.0, low=BOX_WAIT[0], high=BOX_WAIT[1], unit="s")]
+        if e.effect == "punch":
+            fields += self.punch_level_fields(e)
         if e.effect == "juggernaut":
             fields.append(field("amount", "Max health +", "num", step=25.0, low=0.0, high=10000.0))
         if e.effect == "quick_revive":
             fields.append(field("amount", "Revive speed", "num", step=0.5, low=1.0, high=10.0, unit="x"))
         if e.effect == "double_tap":
             fields.append(field("amount", "Fire rate", "num", step=0.25, low=1.0, high=10.0, unit="x"))
+        if e.effect == "fast_hands":
+            fields.append(field("amount", "Reload speed", "num", step=0.25, low=1.0, high=10.0, unit="x"))
         if e.effect in ("score", "health", "item", "ammo", "counter"):
             step = {"score": 5.0, "health": 5.0, "item": 1.0, "ammo": 6.0, "counter": 1.0}[e.effect]
             fields.append(field("amount", "Amount" if e.effect != "ammo" else "Rounds", "num", step=step,
                                 low=-1000.0 if e.effect == "counter" else 0.0, high=1000.0))
+        if e.effect == "money":
+            fields.append(field("amount", "Money ($)", "num", step=50.0, low=0.0, high=MAX_MONEY))
         if e.mode == "respawn" and e.effect not in USED_ITEMS:
             fields.append(field("respawn", "Respawn", "num", step=1.0, low=0.0, high=600.0, unit="s"))
-        if e.mode != "scenery":
+        if e.mode != "scenery" and not (e.effect == "punch" and e.punch_levels):   # (levels: under Level 1)
             fields.append(field("price", "Price ($)", "num", step=50.0, low=0.0, high=MAX_MONEY))
+        if e.mode != "scenery" and e.effect not in USED_ITEMS and e.price > 0:      # (for sale: always bought with E)
+            fields.append(Field("use_key", "Picked up by", "info", (lambda: "Pressing E (it has a price)"), None))
+        elif e.mode != "scenery" and e.effect not in USED_ITEMS:
+            fields.append(field("use_key", "Picked up by", "enum", choices=(False, True),
+                                labels={False: "Touching it", True: "Pressing E"}))
         fields += [field("size", "Size", "num", step=0.1, low=0.1, high=3.0),
                    field("lift", "Lift", "num", step=0.1, low=-2.0, high=5.0),
                    field("shown", "Sprite", "enum", choices=(True, False), labels={True: "Shown", False: "Hidden"}),
@@ -1639,27 +1670,34 @@ class Editor(LogicEditor):
                          (lambda v, n=name, c=cast: self.set_gun(n, c(v) if c else v)), **options)
 
         fields = [field("name", "Name", "text"),
-                  field("tile", "Sprite", "tile", int, low=0, high=len(self.tiles) - 1),
+                  field("tile", "In-hand sprite", "tile", int, low=0, high=len(self.tiles) - 1),
+                  field("icon_tile", "Icon (HUD, menus)", "tile", int, low=-1, high=len(self.tiles) - 1,
+                        labels={-1: "same as in-hand"}),
                   field("size", "Sprite size", "num", step=0.5, low=0.2, high=20.0),
                   field("mode", "Fire mode", "enum", choices=GUN_MODES, labels=GUN_MODE_LABELS),
                   field("shot", "Shot type", "enum", choices=SHOT_TYPES, labels=SHOT_LABELS)]
         if g.shot == "multi":
             fields.append(field("pellets", "Bullets / shot", "num", int, step=1.0, low=1, high=100))
-        if g.shot in ("single", "multi"):
+        if g.shot in ("single", "multi") and self.level.settings.bullets != "per_gun":     # (the map decides)
+            shown = {"raycast": "Raycast (set in Map settings)", "fly": "Fly (set in Map settings)"}
+            fields.append(Field("raycast", "Bullets", "info", (lambda: shown[self.level.settings.bullets]), None))
+        elif g.shot in ("single", "multi"):
             fields.append(field("raycast", "Bullets", "enum", choices=(False, True),
                                 labels={False: "Fly (speed of the ammo)", True: "Raycast (strike at once)"}))
-            if g.hitscan:
-                fields.append(field("tracer", "Tracer", "enum", choices=(False, True),
-                                    labels={False: "None", True: "Line to the hit"}))
-                if g.tracer:
-                    fields += [field("tracer_r", "Tracer red", "num", int, step=15.0, low=0, high=255),
-                               field("tracer_g", "Tracer green", "num", int, step=15.0, low=0, high=255),
-                               field("tracer_b", "Tracer blue", "num", int, step=15.0, low=0, high=255),
-                               field("tracer_life", "Tracer fade", "num", step=0.02, low=0.01, high=2.0, unit="s"),
-                               field("tracer_width", "Tracer width", "num", step=0.5, low=1.0, high=8.0, unit=" px")]
+        if self.level.settings.hitscan(g):
+            fields.append(field("tracer", "Tracer", "enum", choices=(False, True),
+                                labels={False: "None", True: "Line to the hit"}))
+            if g.tracer:
+                fields += [field("tracer_r", "Tracer red", "num", int, step=15.0, low=0, high=255),
+                           field("tracer_g", "Tracer green", "num", int, step=15.0, low=0, high=255),
+                           field("tracer_b", "Tracer blue", "num", int, step=15.0, low=0, high=255),
+                           field("tracer_life", "Tracer fade", "num", step=0.02, low=0.01, high=2.0, unit="s"),
+                           field("tracer_width", "Tracer width", "num", step=0.5, low=1.0, high=8.0, unit=" px")]
         fields += [field("damage", "Damage", "num", step=1.0, low=0.0, high=10000.0),
                    field("fire_rate", "Swings / second" if g.melee else "Shots / second", "num", step=0.5, low=0.1,
                          high=100.0, unit="/s")]
+        if self.level.ammo_for(g).explodes and not g.melee:     # (its explosion's damage, times this)
+            fields.append(field("blast_mult", "Blast damage x", "num", step=0.25, low=0.0, high=1000.0))
         if g.melee:
             fields += [field("reach", "Reach", "num", step=0.1, low=0.2, high=10.0, unit=" cells"),
                        field("arc", "Swing arc", "num", step=5.0, low=0.0, high=180.0, unit=" deg")]
@@ -1698,6 +1736,7 @@ class Editor(LogicEditor):
             stats += ["reach"]
         else:
             stats += (["mag_size"] if g.mode != "single" else []) + ["start_ammo", "reload_time", "spread"]
+            stats += ["blast_mult"] if self.level.ammo_for(g).explodes else []
         for stat in stats:
             low, high, cast, _ = POWA_STATS[stat]
             label = "Swings / second" if stat == "fire_rate" and g.melee else POWA_LABELS[stat]
@@ -1714,6 +1753,7 @@ class Editor(LogicEditor):
         fields += [field("powa_tile", "Mo-powa sprite", "tile", int, low=-1, high=last, labels=purple),
                    field("powa_held_tile", "Mo-powa held (side)", "tile", int, low=-1, high=last, labels=purple),
                    field("powa_held_end_tile", "Mo-powa held (end on)", "tile", int, low=-1, high=last, labels=purple),
+                   field("powa_icon_tile", "Mo-powa icon", "tile", int, low=-1, high=last, labels=purple),
                    field("powa_glow", "Mo-powa glow", "enum", choices=glows,
                          labels={g.powa_glow: f"{g.powa_glow} (missing: none)", **self.glow_labels()})]
         return fields
@@ -1823,6 +1863,85 @@ class Editor(LogicEditor):
             self.details_for, self.details_scroll = showing, 0
         return details.rows_for(rect, self.details_fields(), (self.font, self.small), self.details_scroll)
 
+    def punch_level_fields(self, e):
+        """A mo-powa-baby o punch's levels, for the Details pane: Levels on or off, then each level beyond the first
+        (its price, boost, tint and glow, and a button to remove it) and a button to add one. With levels the
+        punch's own Price shows under a Level 1 header, first, so each price is under its own level."""
+        fields = [Field("punch_on", "Levels", "enum", (lambda: bool(e.punch_levels)), self.set_punch_levels,
+                        choices=(False, True), labels={False: "Off: punches a gun once",
+                                                       True: "On: punch again to level up"})]
+        if e.punch_levels:                              # (the punch's own price is level 1's)
+            fields += [Field("level_first", "Level 1", "header", None, None),
+                       Field("price", "Price ($)", "num", (lambda: e.price), (lambda v: self.set_entity("price", v)),
+                             step=50.0, low=0.0, high=MAX_MONEY)]
+        glows = self.glow_choices()
+        for k, step in enumerate(e.punch_levels):
+            def field(name, label, kind, k=k, **options):
+                return Field(f"level{k}_{name}", label, kind, (lambda k=k, n=name: getattr(e.punch_levels[k], n)),
+                             (lambda v, k=k, n=name: self.set_punch_level(k, n, v)), **options)
+            last = e.punch_repeat and k == len(e.punch_levels) - 1
+            fields += [Field(f"level{k}", f"Level {k + 2}" + (" and up" if last else ""), "header", None, None,
+                             action=lambda k=k: self.remove_punch_level(k)),
+                       field("price", "Price ($)", "num", step=250.0, low=0.0, high=MAX_MONEY),
+                       field("boost", "Boost (%)", "num", step=5.0, low=POWA_BOOST[0], high=POWA_BOOST[1]),
+                       field("tint_r", "Tint red", "num", step=15.0, low=0, high=255),
+                       field("tint_g", "Tint green", "num", step=15.0, low=0, high=255),
+                       field("tint_b", "Tint blue", "num", step=15.0, low=0, high=255),
+                       field("glow", "Glow", "enum", choices=glows + (() if step.glow in glows else (step.glow,)),
+                             labels={step.glow: f"{step.glow} (missing: none)", **self.glow_labels(),
+                                     "": "Keep the one before"})]
+        if e.punch_levels and len(e.punch_levels) < MAX_POWA_LEVELS - 1:
+            fields.append(Field("add_level", "Add level", "button", None, None, action=self.add_punch_level,
+                                text_override=f"+ Add level {len(e.punch_levels) + 2}"))
+        if e.punch_levels:
+            fields.append(Field("punch_repeat", "After the last level", "enum", (lambda: e.punch_repeat),
+                                (lambda v: self.set_entity("punch_repeat", v)), choices=(False, True),
+                                labels={False: "No more levels",
+                                        True: f"It repeats (up to level {MAX_REPEAT_LEVEL})"}))
+        return fields
+
+    def set_punch_levels(self, on):
+        """Turn the mo-powa-baby o punch's levels on (two of them to start, see add_punch_level) or off (it punches a
+        gun once)."""
+        e = self.editing_entity()
+        if e is None or bool(e.punch_levels) == on:
+            return
+        if not on and e.punch_repeat:
+            self.set_entity("punch_repeat", False)
+        self.set_entity("punch_levels", [] if not on else
+                        [self.new_punch_level(e.price, 0), self.new_punch_level(e.price, 1)])
+
+    @staticmethod
+    def new_punch_level(price, k):
+        """A new level k (0: level 2) of a punch whose first level costs `price`: $5000 (the price of a free punch)
+        more than the level before, boosting by the default 50%, in the next of LEVEL_TINTS."""
+        tint = LEVEL_TINTS[k % len(LEVEL_TINTS)]
+        return PunchLevel(price=min(MAX_MONEY, (price or 5000.0) * (k + 2)), tint_r=tint[0], tint_g=tint[1],
+                          tint_b=tint[2])
+
+    def add_punch_level(self):
+        e = self.editing_entity()
+        if e is None or len(e.punch_levels) >= MAX_POWA_LEVELS - 1:
+            return
+        self.set_entity("punch_levels", [replace(p) for p in e.punch_levels]
+                        + [self.new_punch_level(e.price, len(e.punch_levels))])
+
+    def remove_punch_level(self, k):
+        e = self.editing_entity()
+        if e is not None and 0 <= k < len(e.punch_levels):
+            self.set_entity("punch_levels", [replace(p) for i, p in enumerate(e.punch_levels) if i != k])
+
+    def set_punch_level(self, k, name, value):
+        """Change one setting of level k (0: level 2) of the selected mo-powa-baby o punch (one undo step)."""
+        e = self.editing_entity()
+        if e is None or not 0 <= k < len(e.punch_levels):
+            return
+        if name in ("tint_r", "tint_g", "tint_b"):
+            value = max(0, min(255, int(round(value))))
+        levels = [replace(p) for p in e.punch_levels]
+        setattr(levels[k], name, value)
+        self.set_entity("punch_levels", levels)
+
     def set_entity(self, name, value):
         """Change one setting of the selected item (one undo step); new items start with it too."""
         e = self.editing_entity()
@@ -1842,9 +1961,9 @@ class Editor(LogicEditor):
         for t in targets:
             setattr(t, name, value)
             if name == "effect" and not (old in ("score", "health") and value in ("score", "health")):
-                t.amount = {"score": 10.0, "health": 25.0, "item": 1.0, "gun": 1.0, "ammo": 24.0,
+                t.amount = {"score": 10.0, "health": 25.0, "money": 100.0, "item": 1.0, "gun": 1.0, "ammo": 24.0,
                             "counter": 1.0, "juggernaut": 150.0, "quick_revive": 2.0,
-                            "double_tap": 1.5}.get(value, t.amount)
+                            "double_tap": 1.5, "fast_hands": 2.0}.get(value, t.amount)
                 if value == "counter" and not t.counter and self.level.counters:
                     t.counter = self.level.counters[0].name
                 if value == "box":                              # (it stays, and is paid for unless made free)
@@ -2023,7 +2142,8 @@ class Editor(LogicEditor):
         if e is None or e.prefab:
             return
         self.begin_edit()
-        base = e.item or e.ammo or e.gun or {"score": "Score", "health": "Health"}.get(e.effect, "Pickup")
+        base = e.item or e.ammo or e.gun or {"score": "Score", "health": "Health", "money": "Money"}.get(e.effect,
+                                                                                                       "Pickup")
         prefab = e.clone(x=0.0, y=0.0, span=0, name="", prefab="")
         prefab.name = self.new_prefab_name(f"{base} pickup"[:MAX_NAME])
         self.level.prefabs.append(prefab)
@@ -2518,6 +2638,9 @@ class Editor(LogicEditor):
                 fields.append(field("death_cam_who", "Who can be watched", "enum", choices=DEATH_CAM_WHO,
                                     labels=DEATH_CAM_WHO_LABELS))
         fields += [field("max_health", "Max health", "num", step=10.0, low=1.0, high=10000.0),
+                   field("health_display", "Health shows as", "enum", choices=HEALTH_DISPLAYS,
+                         labels=HEALTH_DISPLAY_LABELS),
+                   field("bullets", "Bullets", "enum", choices=BULLET_MODES, labels=BULLET_MODE_LABELS),
                    field("regen_rate", "Regen / second", "num", step=1.0, low=0.0, high=10000.0)]
         if rules.regen_rate > 0:
             fields.append(field("regen_delay", "Regen after (s)", "num", step=1.0, low=0.0, high=60.0))
@@ -2549,8 +2672,14 @@ class Editor(LogicEditor):
                              labels={False: "No", True: "Yes"}),
                        field("keep_guns", "Back next round with", "enum", choices=(False, True),
                              labels={False: "Only the starting loadout", True: "Their guns"})]
+            fields += [field(f"{name}_tile", POWER_UP_LABELS[name], "tile", low=-1, high=len(self.tiles) - 1,
+                             labels={-1: "never drops"}) for name in POWER_UPS]
             if self.curve_shown != "weight":                # (the Waves card's curve, typed exactly)
                 fields += self.curve_point_fields(self.curve_shown)
+        if any(e.effect in PERKS for e in self.level.entities + self.level.prefabs):   # (a map with perks to get)
+            fields.append(Field("perk_icons", "Perk icons (HUD)", "header", None, None))
+            fields += [field(f"{name}_tile", EFFECT_LABELS[name], "tile", low=-1, high=len(self.tiles) - 1,
+                             labels={-1: "placeholder"}) for name in PERKS]
         if rules.mode == "gungame":
             low, high = BOMB_NUMBERS["round_end_time"]
             fields.append(field("round_end_time", "Winner shown for (s)", "num", step=1.0, low=low, high=high))
@@ -4546,6 +4675,12 @@ class Editor(LogicEditor):
             if self.selected_buy_item() is not None:
                 self.set_buy_item("tile", min(picked))
                 self.say(f"Buy menu icon: tile {min(picked) + 1}")
+            elif self.tile_target.endswith("_tile") and self.tile_target[:-5] in POWER_UPS:
+                self.set_rule(self.tile_target, min(picked))        # (a power-up's picture, clicked in Details first)
+                self.say(f"{POWER_UP_LABELS[self.tile_target[:-5]]} power-up: tile {min(picked) + 1}")
+            elif self.tile_target.endswith("_tile") and self.tile_target[:-5] in PERKS:
+                self.set_rule(self.tile_target, min(picked))        # (a perk's HUD icon)
+                self.say(f"{EFFECT_LABELS[self.tile_target[:-5]]} icon: tile {min(picked) + 1}")
             else:
                 self.say("Select an entry of the buy menu first (or add one), then click a tile for its icon")
             return
@@ -4567,7 +4702,7 @@ class Editor(LogicEditor):
             if self.selected_gun() is not None:
                 target = self.tile_target if self.tile_target in HELD_LABELS else "tile"
                 self.set_gun(target, min(picked))
-                self.say(f"{HELD_LABELS.get(target, 'Gun sprite')}: tile {min(picked) + 1}")
+                self.say(f"{HELD_LABELS.get(target, 'In-hand sprite')}: tile {min(picked) + 1}")
             elif self.selected_ammo() is not None:
                 self.set_ammo("tile", min(picked))
                 self.say(f"Bullet sprite: tile {min(picked) + 1}")
@@ -6141,7 +6276,7 @@ class Editor(LogicEditor):
                 summary = f"Melee   {g.damage:g} dmg   {g.fire_rate:g}/s   reach {g.reach:g}   arc {g.arc:g} deg"
             elif g.shot != "single":
                 summary += f"   {SHOT_LABELS[g.shot].lower()}" + (f" x{g.pellets}" if g.shot == "multi" else "")
-            if g.hitscan:
+            if self.level.settings.hitscan(g):
                 summary += "   raycast"
             self.blit_fitted(screen, self.small, summary, TEXT if on else DIM, (rect.x + 48, rect.y + 24), rect.right - 8)
             screen.set_clip(area)
@@ -6374,7 +6509,7 @@ class Editor(LogicEditor):
                                           f"(set to {gun.fire_rate:g} a second)", True, DIM), (card.x, below - 4))
         below = self.draw_gizmo(screen, card, gun)["bottom"]
         box = pygame.Rect(card.x, below + 8, 56, 56)
-        if gun.hitscan:                                 # (no bullet to show: it strikes at once)
+        if self.level.settings.hitscan(gun):            # (no bullet to show: it strikes at once)
             box.h = 0
         else:
             self._draw_bullet(screen, box, ammo)
@@ -6385,7 +6520,7 @@ class Editor(LogicEditor):
                  f"{gun.capacity} round{'s' if gun.capacity != 1 else ''} a magazine, {gun.start_ammo} spare "
                  f"({ammo.name}), {gun.reload_time:g}s to reload",
                  f"a shot every {1 / gun.fire_rate:.2g} s; " + (f"raycast: strikes at once up to {ammo.range:g} cells"
-                                                                 if gun.hitscan else
+                                                                 if self.level.settings.hitscan(gun) else
                                                                  f"bullets fly {ammo.speed:g} cells a second for up to "
                                                                  f"{ammo.range:g} cells"))
         self._draw_wrapped(screen, lines, card.x, box.bottom + 14, card.w)
@@ -7372,7 +7507,7 @@ class Editor(LogicEditor):
                       "projectile": "Projectile: fires as one bullet for now.",
                       "melee": f"Melee: strikes the nearest target within {gun.reach:g} cells, no ammo."}[gun.shot],
                      *(("Raycast: no bullet flies, each shot", "strikes at once (hit effects still play).")
-                       if gun.hitscan else ()),
+                       if self.level.settings.hitscan(gun) else ()),
                      "Click a Sprite row, then an atlas tile,",
                      "to set that picture.", "Hand the gun out with an item whose", "effect is Give a gun.")
         elif ammo is not None:
@@ -8363,15 +8498,25 @@ class ImportDialog:
         return cut
 
 
+def show_on_display(draw):
+    """Draw a picture on the editor's window (draw() is handed its surface) and show it."""
+    draw(pygame.display.get_surface())
+    pygame.display.flip()
+
+
 def main():
     path = starting_map(sys.argv[1:])
     pygame.init()
     pygame.display.set_mode((1280, 860), pygame.RESIZABLE)
     if not os.path.exists(ATLAS_PATH):
         sys.exit("textures.png not found - run `python make_atlas.py` first")
+    clock = pygame.time.Clock()
+    maximize()                                  # (so "Preparing..." fills the window the editor will)
+    if not warmup.prepare(show_on_display, clock, BG):     # (the 3D preview would stop to compile the renderer)
+        pygame.quit()
+        return
     editor = Editor(path, SETTINGS_PATH)
     editor.start_maximized()                    # the editor opens maximized
-    clock = pygame.time.Clock()
     while editor.running:
         dt = clock.tick(60) / 1000
         for event in pygame.event.get():

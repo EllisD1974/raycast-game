@@ -2,6 +2,7 @@
 import math
 import os
 import sys
+from dataclasses import replace
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -343,6 +344,31 @@ def test_the_weapon_picture_is_cropped_to_its_pixels_and_scaled_by_the_size_sett
     small, big = weapon_picture(tile, 2.0), weapon_picture(tile, 4.0)
     assert big.get_width() == pytest.approx(2 * small.get_width(), abs=2) and big.get_height() > small.get_height()
     assert weapon_picture(pygame.Surface((32, 32), pygame.SRCALPHA), 1.0) is None
+
+
+def test_a_gun_has_an_icon_for_the_hud_apart_from_its_in_hand_picture():
+    plain = Gun("Rifle", tile=16)
+    assert plain.icon == 16                                         # no icon: the in-hand picture stands in
+    gun = Gun.from_dict({**Gun("Rifle", tile=16, icon_tile=40, powa_icon_tile=41).__dict__})
+    assert (gun.tile, gun.icon_tile, gun.powa_icon_tile, gun.icon) == (16, 40, 41, 40)
+    assert gun.powered().icon == 41 and gun.powered().tile == 16    # punched: its mo-powa icon
+    assert replace(gun, powa_icon_tile=-1).powered().icon == 40     # ... else its own icon (turned purple)
+    assert Gun("Rifle", tile=16, powa_tile=20).powered().icon == 20  # ... else its mo-powa in-hand picture
+    assert Gun.from_dict({"name": "Old"}).icon_tile == -1           # (a map from before icons)
+
+
+def test_the_hud_weapon_list_shows_the_icon_not_the_in_hand_picture():
+    font = pygame.font.Font(None, 22)
+    tiles = [pygame.Surface((32, 32), pygame.SRCALPHA) for _ in range(20)]
+    pygame.draw.rect(tiles[16], (200, 0, 0, 255), (4, 10, 16, 6))   # in the hand: red
+    pygame.draw.rect(tiles[17], (0, 0, 200, 255), (4, 10, 16, 6))   # its icon: blue
+    inv = Inventory()
+    inv.give_gun(Gun("Pistol", tile=16, icon_tile=17))
+    picture = pygame.Surface((640, 360))
+    draw_hud(picture, font, PlayerStats(), "", inv, tiles)
+    right = pygame.surfarray.array3d(picture)[560:, 230:330]          # the weapon list, at the right edge
+    assert ((right[..., 2] > 150) & (right[..., 0] < 60)).any()
+    assert not ((right[..., 0] > 150) & (right[..., 2] < 60)).any()
 
 
 def test_the_hud_draws_the_inventory_the_guns_and_the_equipped_weapon():

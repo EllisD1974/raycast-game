@@ -8,6 +8,7 @@ times the color's own plus `add` (so even a black picture comes out purple), as 
 A gun's or item's own colors (its Color setting: picture_color) go through the same kind of matrix, and a glow's
 halo is what glow_sprites draws round any gun or item."""
 import math
+from functools import lru_cache
 
 import numpy as np
 
@@ -33,6 +34,23 @@ def tint_matrix(color, mix):
 
 
 TINT = tint_matrix(POWA_COLOR, TINT_MIX)
+
+
+@lru_cache(maxsize=64)
+def powa_tint(color=None):
+    """The sprite color a punched gun's pictures are turned by: toward `color` (r, g, b: its mo-powa level's tint,
+    mapfile.PunchLevel), or the purple (TINT) for None."""
+    return TINT if color is None else tint_matrix(tuple(color), TINT_MIX)
+
+
+def held_glow(level, state):
+    """The Glow the gun of GunState `state` shows (None for none or no gun): its mo-powa level's, else the map's
+    (Level.glow_of)."""
+    if state is None:
+        return None
+    if state.powered and state.powa_glow:
+        return level.own_glow(state.powa_glow)
+    return level.glow_of(state.gun, state.powered)
 
 
 def rows(color):
@@ -72,13 +90,14 @@ def tint_pixels(rgb, tint=TINT):
     return np.clip(out, 0.0, 255.0).astype(np.uint8)
 
 
-def powa_sprites(sprite, gun, viewer_angle=None, glow=None, clock=0.0):
+def powa_sprites(sprite, gun, viewer_angle=None, glow=None, clock=0.0, color=None):
     """[sprite] of a gun held by a player (game.held_sprite's), drawn as the punched `gun` (a Gun.powered()): in its
-    own colors (picture_color), then purple unless it is one of its own mo-powa pictures, and with `glow` (a
-    mapfile.Glow, or None for none) lighting it and a halo of its color behind it: a copy of its picture, bigger by
-    the glow's size on each side, as solid as its strength (fading as it pulses at game time `clock`)."""
+    own colors (picture_color), then purple (or toward `color`, its mo-powa level's tint) unless it is one of its
+    own mo-powa pictures, and with `glow` (a mapfile.Glow, or None for none) lighting it and a halo of its color
+    behind it: a copy of its picture, bigger by the glow's size on each side, as solid as its strength (fading as
+    it pulses at game time `clock`)."""
     return glow_sprites(sprite, glow, viewer_angle, clock,
-                        then(picture_color(gun), None if gun.powa_picture(sprite[4]) else TINT))
+                        then(picture_color(gun), None if gun.powa_picture(sprite[4]) else powa_tint(color)))
 
 
 def glow_sprites(sprite, glow, viewer_angle=None, clock=0.0, tint=None):

@@ -1,5 +1,5 @@
 """Perk dispensers: Juggernaut (more max health), Quick revive (reviving others faster, and getting back up alone)
-and Double tap (guns firing faster), bought with the use key, lost on going down, shown on the HUD, set in the editor and told to joiners."""
+Double tap (guns firing faster) and Fast hands (guns reloading faster), bought with the use key, lost on going down, shown on the HUD, set in the editor and told to joiners."""
 import json
 import math
 import os
@@ -201,6 +201,17 @@ def test_double_tap_fires_faster():
     assert plain_shots == 10 and tapped_shots >= 1.7 * plain_shots          # (frame steps round a little off)
 
 
+def test_fast_hands_reloads_faster():
+    gun = Gun(name="Rifle", mode="auto", fire_rate=5.0, mag_size=1, start_ammo=1000, reload_time=1.0)
+    plain, quick = new_game(guns=[gun]), new_game(guns=[gun])
+    for game in (plain, quick):
+        game.add_player(0)
+        game.players[0].inventory.give_gun(gun)
+    give_perk(quick.players[0].stats, "fast_hands", 2.0)
+    plain_shots, quick_shots = shots_in(plain, 4.0), shots_in(quick, 4.0)
+    assert quick_shots >= 1.7 * plain_shots
+
+
 def test_bomb_rounds_keep_juggernauts_health():
     level = Level.blank(12, 12)
     level.settings = MapSettings(mode="bomb")
@@ -245,3 +256,6 @@ def test_a_dispenser_has_no_mode_a_price_and_its_own_amount_row(ed):  # noqa: F8
     ed.set_entity("effect", "double_tap")
     rows = {r.field.key: r.field for r in ed.details_rows()}
     assert e.amount == 1.5 and rows["amount"].label == "Fire rate" and "mode" not in rows
+    ed.set_entity("effect", "fast_hands")
+    rows = {r.field.key: r.field for r in ed.details_rows()}
+    assert e.amount == 2.0 and rows["amount"].label == "Reload speed" and "mode" not in rows
