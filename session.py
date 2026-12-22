@@ -35,7 +35,7 @@ from koth import HillView, hill_sprite
 from respawn import RespawnView
 from sound import MAX_FILE, MAX_FILES, VARIANT, fire_sound, level_sounds, sound_files, steps_taken
 from sound import valid_event as valid_sound
-from zombies import ZombieView, apply_boards, apply_doors, enemy_sprites, interact_sprites
+from zombies import ZombieView, apply_boards, apply_doors, drop_sprites, enemy_sprites, interact_sprites
 from constants import CROUCH_HEIGHT, PLAYER_HEIGHT
 from game import (MAX_STEP_DT, NO_TEAM, Events, Inputs, PlayerState, character_sprite, character_tile_for, clean_name, speed_of,
                   eye, held_gun_sprites, move_body, shown_name, watchable_ids)
@@ -660,6 +660,7 @@ class ClientSession:
         elif isinstance(self.round, ZombieView):
             sprites += enemy_sprites(self.level, self.round.enemies, self.character_tile, self.me.body.angle)
             sprites += interact_sprites(self.level, self.world, self.round.used)
+            sprites += drop_sprites(self.level, self.round.drops, self.game_time or 0.0)
         if self.character_tile is not None and self.game_time is not None:
             for pid, samples in self.history.items():
                 if self.out_of_round(pid) or pid == hide:

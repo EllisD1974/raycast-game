@@ -1416,7 +1416,14 @@ KOTH_NUMBERS = {"hill_time": (10.0, 3600.0), "unlock_time": (0.0, 600.0), "captu
 ZOMBIE_NUMBERS = {"extra_per_player": (0.0, 5.0), "intermission": (0.0, 300.0),
                   "game_over_time": (1.0, 60.0), "bleed_out": (1.0, 600.0), "revive_time": (0.1, 60.0),
                   "revive_reward": (0.0, MAX_MONEY), "revive_health": (1.0, 10000.0), "downed_speed": (0.0, 3.0),
-                  "revive_grace": (0.0, 30.0), "round_money": (0.0, MAX_MONEY)}
+                  "revive_grace": (0.0, 30.0), "round_money": (0.0, MAX_MONEY), "drop_chance": (0.0, 100.0),
+                  "drop_time": (1.0, 600.0), "power_time": (1.0, 600.0)}
+# Zombies' power-ups, dropped by killed enemies (see zombies.ZombieRound.drop), and what each looks like by default:
+# its atlas tile (make_atlas.py: the bullet, the gem, the coin, the key, the wood). MapSettings.<name>_tile.
+POWER_UPS = ("max_ammo", "insta_kill", "double_points", "nuke", "carpenter")
+POWER_UP_LABELS = {"max_ammo": "Max ammo", "insta_kill": "Insta-kill", "double_points": "Double points",
+                   "nuke": "Nuke", "carpenter": "Carpenter"}
+POWER_UP_TILES = {"max_ammo": 14, "insta_kill": 10, "double_points": 12, "nuke": 13, "carpenter": 2}
 ZOMBIE_COUNT = [[1, 6], [5, 18], [10, 40], [20, 110]]      # round -> enemies in it
 ZOMBIE_HEALTH = [[1, 1.0], [10, 2.0], [20, 4.0]]            # round -> what their health is multiplied by
 ZOMBIE_ALIVE = [[1, 12], [10, 30], [20, 60]]                # round -> the most in the map at once
@@ -1593,6 +1600,17 @@ class MapSettings:
     The reviver earns revive_reward; the revived player gets up with revive_health and cannot be hurt by enemies for
     revive_grace seconds. Nobody standing is game over (alone, going down is). Players who were out come back at
     the next round with only what a new player carries, unless keep_guns.
+    drop_chance      the chance (percent) that an enemy a player kills drops a power-up (POWER_UPS), one picked at
+                     random of those that can drop; it lies there for drop_time seconds (blinking toward the end)
+                     and the first player standing to walk into it picks it up, for everyone:
+                     max ammo     every player's guns get their spare rounds back (as many as they come with)
+                     insta-kill   for power_time seconds any hit kills an enemy
+                     double points  for power_time seconds hits, kills and rebuilding earn twice as much
+                     nuke         every enemy in the map dies, and every player earns NUKE_MONEY (zombies.py)
+                     carpenter    every barricade is boarded up again, and every player earns CARPENTER_MONEY
+    max_ammo_tile, insta_kill_tile, double_points_tile, nuke_tile, carpenter_tile
+                     each power-up's picture in the atlas; -1: that one never drops (carpenter never does on a map
+                     without barricades)
 
     Gun Game (mode "gungame", see gungame.py): everyone against everyone. Each player holds a gun of gun_list (the
     names of guns, in order), besides the starting loadout, starting with the first; every kill moves them to the
@@ -1657,6 +1675,14 @@ class MapSettings:
     revive_grace: float = 2.0
     downed_can_shoot: bool = True
     keep_guns: bool = False
+    drop_chance: float = 2.0
+    drop_time: float = 30.0
+    power_time: float = 30.0
+    max_ammo_tile: int = POWER_UP_TILES["max_ammo"]
+    insta_kill_tile: int = POWER_UP_TILES["insta_kill"]
+    double_points_tile: int = POWER_UP_TILES["double_points"]
+    nuke_tile: int = POWER_UP_TILES["nuke"]
+    carpenter_tile: int = POWER_UP_TILES["carpenter"]
     gun_list: list = field(default_factory=list)
 
     def copy(self):
@@ -1689,9 +1715,9 @@ class MapSettings:
         if not isinstance(data, dict):
             return base
 
-        def number(key, low, high):
+        def number(key, low, high, cast=float):
             try:
-                return max(low, min(high, float(data.get(key, getattr(base, key)))))
+                return cast(max(low, min(high, float(data.get(key, getattr(base, key))))))
             except (TypeError, ValueError):
                 return getattr(base, key)
         items = data.get("buy_items", [])
@@ -1724,7 +1750,8 @@ class MapSettings:
                              if isinstance(name, str)][:MAX_GUN_LIST] if isinstance(data.get("gun_list"), list) else [],
                    **{name: read_curve(data.get(name), default, *CURVE_LIMITS[name])
                       for name, default in ZOMBIE_CURVES.items()},
-                   **{key: number(key, low, high) for key, (low, high) in ZOMBIE_NUMBERS.items()})
+                   **{key: number(key, low, high) for key, (low, high) in ZOMBIE_NUMBERS.items()},
+                   **{f"{name}_tile": number(f"{name}_tile", -1, MAX_TILE, int) for name in POWER_UPS})
 
 
 def mounted_position(cx, cy, wall):

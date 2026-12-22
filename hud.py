@@ -14,7 +14,7 @@ from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
                      nearest_interact)
 from mopowa import TINT, picture_color, then, tint_pixels
-from mapfile import CT_TEAM, DEFUSE_KIT, EFFECT_LABELS, KOTH_NAMES, SITE_NAMES, T_TEAM, TEAM_NAMES
+from mapfile import CT_TEAM, DEFUSE_KIT, EFFECT_LABELS, KOTH_NAMES, POWER_UP_LABELS, SITE_NAMES, T_TEAM, TEAM_NAMES
 
 TEXT = (255, 255, 255)
 SHADOW = (0, 0, 0)
@@ -320,8 +320,8 @@ def draw_round(picture, font, big, view, me_id, me, level, watching=None):
 
 def draw_zombies(picture, font, big, view, me_id, watching=None, level=None):
     """Zombies: the round at the top (in red) with how many enemies are left, or the countdown to the next round,
-    and under them the map's counters that show ("Fuses 2/4"); the round's news in the middle; and, for a player
-    who is out, that they are back next round."""
+    and under them the map's counters that show ("Fuses 2/4") and the power-ups running ("Insta-kill 23"); the
+    round's news in the middle; and, for a player who is out, that they are back next round."""
     middle = WIDTH // 2
     if view.number:
         shadowed(picture, big, f"Round {view.number}", (middle, 6), DANGER, center=True)
@@ -339,6 +339,10 @@ def draw_zombies(picture, font, big, view, me_id, watching=None, level=None):
             text = f"{counter.label or counter.name} {value:g}" + (f"/{counter.goal:g}" if counter.goal else "")
             shadowed(picture, font, text, (middle, y), HIGHLIGHT, center=True)
             y += 18
+    for kind, left in sorted(view.powers.items()):     # (insta-kill and double points, while they last)
+        shadowed(picture, font, f"{POWER_UP_LABELS.get(kind, kind)} {max(1, math.ceil(left))}", (middle, y), PERK,
+                 center=True)
+        y += 18
     if view.message and view.message_left > 0:
         shadowed(picture, big, view.message, (middle, HEIGHT // 2 - 70), HIGHLIGHT, center=True)
     if me_id not in view.alive and view.phase != "over":

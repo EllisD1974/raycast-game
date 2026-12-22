@@ -27,6 +27,10 @@ rounds start, and so on: open doors, change counters, give things, send enemies,
 seconds; a player holding the use key beside one puts a board back every repair_time seconds, for a reward (up to a
 cap each round). apply_boards keeps a world (the host's and each joiner's own) showing the boards there are.
 
+A player's kill may drop a power-up (MapSettings.drop_chance): max ammo, insta-kill, double points, nuke or
+carpenter. It lies where the enemy died for a while, and the first player standing to walk into it picks it up for
+everyone (see ZombieRound.power_up).
+
 A round goes: "intermission" (counting down to the next round) -> "live" (enemies come in and attack) -> the
 intermission again; "over" when every player is out.
 
@@ -39,7 +43,7 @@ from dataclasses import dataclass, field, replace
 
 from character import ENEMY_SHIRT, PICTURES, SHIRTS, character_view, sheet_names
 from constants import CROUCH_MULTIPLIER, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS
-from mapfile import ENEMY_SPAWN, MAX_MONEY, Enemy, curve_at
+from mapfile import ENEMY_SPAWN, MAX_MONEY, POWER_UP_LABELS, POWER_UPS, Enemy, curve_at
 from entities import lose_perks
 from logic import Logic
 from mapfile import pickup_name
@@ -59,6 +63,13 @@ REPAIR_REACH = 1.3              # how close a player has to be to a barricade's 
 BREAK_COST = 30                 # the extra cost (pathing.STRAIGHT is one cell) of a way through a boarded barricade
 DOOR_REACH = 1.0                # how close (cells) a player's middle has to be to a door to open it
 INTERACT_REACH = 1.0            # ... and to an interact point to use it (across; and this far above or below)
+DROP_REACH = 0.6                # how close (cells) a player's middle has to get to a power-up to pick it up ...
+DROP_UP = 1.0                   # ... and how far above or below it they may be
+DROP_SIZE = 0.4                 # a power-up's picture, in cells
+DROP_LIFT = 0.3                 # ... floating this far above where the enemy died (bobbing up and down)
+DROP_BLINK = 5.0                # the last seconds a power-up lies there it blinks
+NUKE_MONEY = 400.0              # what every player earns when the nuke power-up is picked up
+CARPENTER_MONEY = 200.0         # ... and the carpenter
 
 
 @dataclass
@@ -113,6 +124,8 @@ class ZombieView:
     used: list = field(default_factory=list)        # whether each of the level's interact points is used up
     crawl: float = 0.6                              # how fast the downed crawl (the map's downed_speed)
     can_buy: bool = True
+    drops: list = field(default_factory=list)       # power-ups lying in the map: [kind, x, y, z, seconds left] each
+    powers: dict = field(default_factory=dict)      # power-up kind -> seconds left of it (insta-kill, double points)
 
     def may_move(self, pid, body, use, level):
         """Whether a player may move this step: anyone not out (a downed player crawls: see restrict)."""
@@ -138,7 +151,10 @@ class ZombieView:
                 "repairs": [[pid, index, round(done, 2)] for pid, (index, done) in sorted(self.repairs.items())],
                 "doors": "".join("1" if opened else "0" for opened in self.doors),
                 "counters": {name: round(value, 3) for name, value in self.counters.items()},
-                "used": "".join("1" if gone else "0" for gone in self.used)}
+                "used": "".join("1" if gone else "0" for gone in self.used),
+                "drops": [[kind, round(x, 3), round(y, 3), round(z, 3), round(left, 2)]
+                          for kind, x, y, z, left in self.drops],
+                "powers": {kind: round(left, 2) for kind, left in self.powers.items()}}
 
     @classmethod
     def from_dict(cls, data, teams=None):
@@ -155,10 +171,13 @@ class ZombieView:
             counters = {str(name)[:40]: float(value) for name, value in data["counters"].items()}
             used = [c == "1" for c in str(data["used"])]
             phase = data["phase"] if data["phase"] in ("intermission", "live", "over") else "intermission"
+            drops = [(str(kind), float(x), float(y), float(z), float(left))
+                     for kind, x, y, z, left in data.get("drops", []) if kind in POWER_UPS]
+            powers = {str(kind): float(left) for kind, left in data.get("powers", {}).items() if kind in POWER_UPS}
             return cls({int(p) for p in data["alive"]}, dict(teams or {}), int(data["number"]), phase,
                        float(data["clock"]), int(data["left"]), str(data["msg"])[:80], float(data["msg_left"]),
                        enemies, downed, revives, boards, repairs, doors, counters, used,
-                       max(0.0, min(3.0, float(data["crawl"]))))
+                       max(0.0, min(3.0, float(data["crawl"]))), drops=drops, powers=powers)
         except (KeyError, IndexError, TypeError, ValueError):
             return None
 
@@ -297,6 +316,19 @@ def interact_sprites(level, world, used):
     return out
 
 
+def drop_sprites(level, drops, clock):
+    """The renderer's sprites of the power-ups lying in the map ([kind, x, y, z, seconds left] each, see ZombieView):
+    glowing, bobbing, and blinking in their last DROP_BLINK seconds."""
+    out = []
+    for kind, x, y, z, left in drops:
+        tile = getattr(level.settings, f"{kind}_tile", -1)
+        if tile < 0 or (left < DROP_BLINK and int(left * 4) % 2):
+            continue
+        bob = 0.08 * math.sin((clock + x * 0.37 + y * 0.71) * math.tau * 0.6)
+        out.append((x, y, z + DROP_LIFT + bob, DROP_SIZE, tile, 0.0, 1.0, 1.0))
+    return out
+
+
 def nearest_group(level, groups, boards, x, y):
     """The index of the group of barricades missing boards with a cell within REPAIR_REACH of (x, y), the nearest
     such cell's; None for none."""
@@ -388,6 +420,8 @@ class ZombieRound:
         self.started = False                    # game_start has been fired
         self.sent = []                          # kinds (indices) of enemies triggers sent, coming in first
         self.holding = set()                    # players who held the use key last step (to tell a press)
+        self.drops = []                         # power-ups lying in the map: [kind, x, y, z, seconds left] each
+        self.powers = {}                        # power-up kind -> seconds left of it (insta-kill, double points)
         apply_doors(game.world, game.level, self.doors)
         self.barricade_cells = {(game.level.barricades[i].x, game.level.barricades[i].y): g
                                 for g, group in enumerate(self.groups) for i in group}     # cell -> its group
@@ -405,14 +439,16 @@ class ZombieRound:
                           self.message_left, self.shown_enemies(), downed,
                           {pid: tuple(entry) for pid, entry in self.revives.items()}, list(self.boards),
                           {pid: tuple(entry) for pid, entry in self.repairs.items()}, list(self.doors),
-                          dict(self.logic.counters), used, self.game.level.settings.downed_speed)
+                          dict(self.logic.counters), used, self.game.level.settings.downed_speed,
+                          drops=[tuple(d) for d in self.drops], powers=dict(self.powers))
 
     def can_buy(self):
         return True
 
     def sprites(self, clock):
         used = [k in self.logic.used for k in range(len(self.game.level.interacts))]
-        return interact_sprites(self.game.level, self.game.world, used)
+        return (interact_sprites(self.game.level, self.game.world, used)
+                + drop_sprites(self.game.level, self.drops, clock))
 
     def enemy_sprites(self, first_tile, viewer_angle=None):
         return enemy_sprites(self.game.level, self.shown_enemies(), first_tile, viewer_angle)
@@ -606,6 +642,7 @@ class ZombieRound:
             apply_boards(self.game.world, level, self.boards)
             amount = max(0.0, min(barricade.reward, barricade.reward_cap - self.repaid.get(pid, 0.0)))
             self.repaid[pid] = self.repaid.get(pid, 0.0) + amount
+            amount = self.doubled(amount)                                    # (double points)
             stats = self.game.players[pid].stats
             if barricade.reward_kind == "score":
                 stats.score += amount
@@ -683,13 +720,14 @@ class ZombieRound:
         return [(("z", e.ident), e.body) for e in self.enemies.values()]
 
     def hurt_target(self, target, damage, attacker, push):
-        """A bullet or blast of `attacker`'s hurt an enemy: it loses the health (and is thrown by a blast), and the
-        attacker earns the kind's hit reward, or its kill reward when that killed it."""
+        """A bullet or blast of `attacker`'s hurt an enemy: it loses the health (all of it under insta-kill, and is
+        thrown by a blast), and the attacker earns the kind's hit reward, or its kill reward when that killed it
+        (twice as much under double points). A kill may drop a power-up."""
         enemy = self.enemies.get(target[1]) if isinstance(target, tuple) and len(target) == 2 else None
         if enemy is None or damage <= 0:
             return
         kind = enemy_kinds(self.game.level)[enemy.kind]
-        enemy.health -= damage
+        enemy.health -= enemy.health if "insta_kill" in self.powers else damage
         enemy.hit = HIT_FLASH
         if push is not None:
             enemy.body.vx += push[0]
@@ -699,7 +737,68 @@ class ZombieRound:
         killed = enemy.health <= 0
         if killed:
             del self.enemies[enemy.ident]
-        self.pay(attacker, kind.kill_reward if killed else kind.hit_reward)
+            if attacker in self.game.players:
+                self.drop(enemy.body)
+        self.pay(attacker, self.doubled(kind.kill_reward if killed else kind.hit_reward))
+
+    # ------------------------------------------------------------------ power-ups
+
+    def drop(self, body):
+        """An enemy a player killed may drop a power-up where it died (the map's drop_chance), one picked at random
+        of those the map lets drop (with a picture; the carpenter only where there are barricades)."""
+        settings = self.game.level.settings
+        if settings.drop_chance <= 0 or self.game.rng.random() * 100.0 >= settings.drop_chance:
+            return
+        kinds = [k for k in POWER_UPS if getattr(settings, f"{k}_tile") >= 0 and (k != "carpenter" or self.groups)]
+        if kinds:
+            self.drops.append([self.game.rng.choice(kinds), body.x, body.y, body.z, settings.drop_time])
+
+    def doubled(self, amount):
+        """What a hit, a kill or a board earns: twice `amount` under double points."""
+        return amount * 2 if "double_points" in self.powers else amount
+
+    def step_drops(self, dt):
+        """The power-ups lying in the map run out, or are picked up by the first player standing to walk into one;
+        insta-kill and double points wear off."""
+        standing = self.standing()
+        for d in list(self.drops):
+            d[4] -= dt
+            who = next((pid for pid, s in sorted(standing.items())
+                        if math.hypot(s.body.x - d[1], s.body.y - d[2]) <= DROP_REACH
+                        and abs(s.body.z - d[3]) <= DROP_UP), None)
+            if who is not None or d[4] <= 0:
+                self.drops.remove(d)
+            if who is not None:
+                self.power_up(d[0])
+        for kind in list(self.powers):
+            self.powers[kind] -= dt
+            if self.powers[kind] <= 0:
+                del self.powers[kind]
+
+    def power_up(self, kind):
+        """Power-up `kind` was picked up: it works for every player, and everyone is told.
+        max_ammo       every player's guns get their spare rounds back (Inventory.top_up)
+        insta_kill     for the map's power_time, any hit kills (see hurt_target)
+        double_points  for the map's power_time, hits, kills and boards earn twice as much
+        nuke           every enemy in the map dies, and every player earns NUKE_MONEY
+        carpenter      every barricade is boarded up again, and every player earns CARPENTER_MONEY"""
+        players = self.game.players
+        if kind == "max_ammo":
+            for state in players.values():
+                state.inventory.top_up()
+        elif kind in ("insta_kill", "double_points"):
+            self.powers[kind] = self.game.level.settings.power_time
+        elif kind == "nuke":
+            self.enemies = {}
+            for pid in players:
+                self.pay(pid, NUKE_MONEY)
+        elif kind == "carpenter":
+            self.boards = [self.game.level.barricades[g[0]].boards for g in self.groups]
+            self.repairs = {}
+            apply_boards(self.game.world, self.game.level, self.boards)
+            for pid in players:
+                self.pay(pid, CARPENTER_MONEY)
+        self.say(f"{POWER_UP_LABELS[kind]}!")
 
     # ------------------------------------------------------------------ the rounds
 
@@ -777,6 +876,7 @@ class ZombieRound:
         apply_doors(game.world, game.level, self.doors)
         self.logic.reset()
         self.started, self.sent = False, []
+        self.drops, self.powers = [], {}
         game.spawns.restart()
         for state in game.players.values():
             state.stats.money = game.level.settings.start_money
@@ -798,6 +898,7 @@ class ZombieRound:
         self.bleed(dt)
         if self.phase == "over":
             return
+        self.step_drops(dt)
         if self.phase == "intermission":
             self.clock -= dt
             if self.clock <= 0 and self.game.players:

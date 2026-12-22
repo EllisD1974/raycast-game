@@ -273,6 +273,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
                      BOMB_NUMBERS, SITE_NAMES, SPAWN_TEAMS, SPAWN_TEAM_LABELS, CT_TEAM, T_TEAM,
                      ATTACK_KINDS, ATTACK_KIND_LABELS, ATTACK_NUMBERS, ENEMY_NUMBERS, ENEMY_PATHING,
                      ENEMY_PATHING_LABELS, ENEMY_SPAWN, MAX_ATTACKS, MAX_ENEMIES, SPAWNER_TEAMS, ZOMBIE_NUMBERS,
+                     POWER_UP_LABELS, POWER_UPS,
                      Attack, Barricade, BarricadeKind, BARRICADE_TILE, Enemy, unique_thing_name, Door, MAX_DOORS,
                      DoorKind, DOOR_KIND_FIELDS, DOOR_TILE, MAX_TALL,
                      CURVE_LIMITS, MAX_CURVE_POINTS, MAX_CURVE_X, curve_at, BARRICADE_NUMBERS, MAX_BARRICADE_BOARDS, MAX_BARRICADE_STAGES,
@@ -397,7 +398,9 @@ ZOMBIE_FIELDS = (("extra_per_player", "More per extra player", 0.1),
                  ("round_money", "Money / round cleared", 50.0),
                  ("bleed_out", "Downed bleed out (s)", 5.0), ("downed_speed", "Downed crawl (cells/s)", 0.1),
                  ("revive_time", "Revive takes (s)", 0.5), ("revive_reward", "Money / revive", 10.0),
-                 ("revive_health", "Health after revive", 5.0), ("revive_grace", "Safe after revive (s)", 0.5))
+                 ("revive_health", "Health after revive", 5.0), ("revive_grace", "Safe after revive (s)", 0.5),
+                 ("drop_chance", "Power-up drop chance (%)", 0.5), ("drop_time", "Power-up lies for (s)", 5.0),
+                 ("power_time", "Insta-kill, 2x points (s)", 5.0))
 # An enemy kind's numbers in the Details pane, and its attacks'.
 ENEMY_FIELDS = (("health", "Health", 10.0), ("speed", "Speed (cells/s)", 0.1), ("height", "Height", 0.05),
                 ("radius", "Radius", 0.05), ("kill_reward", "Money / kill", 10.0), ("hit_reward", "Money / hit", 5.0),
@@ -2552,6 +2555,8 @@ class Editor(LogicEditor):
                              labels={False: "No", True: "Yes"}),
                        field("keep_guns", "Back next round with", "enum", choices=(False, True),
                              labels={False: "Only the starting loadout", True: "Their guns"})]
+            fields += [field(f"{name}_tile", POWER_UP_LABELS[name], "tile", low=-1, high=len(self.tiles) - 1,
+                             labels={-1: "never drops"}) for name in POWER_UPS]
             if self.curve_shown != "weight":                # (the Waves card's curve, typed exactly)
                 fields += self.curve_point_fields(self.curve_shown)
         if rules.mode == "gungame":
@@ -4549,6 +4554,9 @@ class Editor(LogicEditor):
             if self.selected_buy_item() is not None:
                 self.set_buy_item("tile", min(picked))
                 self.say(f"Buy menu icon: tile {min(picked) + 1}")
+            elif self.tile_target.endswith("_tile") and self.tile_target[:-5] in POWER_UPS:
+                self.set_rule(self.tile_target, min(picked))        # (a power-up's picture, clicked in Details first)
+                self.say(f"{POWER_UP_LABELS[self.tile_target[:-5]]} power-up: tile {min(picked) + 1}")
             else:
                 self.say("Select an entry of the buy menu first (or add one), then click a tile for its icon")
             return

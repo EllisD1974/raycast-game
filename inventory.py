@@ -71,6 +71,13 @@ class Inventory:
             spare[state.gun.ammo] = max(spare.get(state.gun.ammo, 0), state.gun.start_ammo)
         self.ammo.update(spare)
 
+    def top_up(self):
+        """The max ammo power-up: each ammo type of the guns carried gets back to at least the spare rounds a gun of
+        that type comes with (the most of them when several guns share the type). The magazines stay as they are."""
+        for state in self.guns:
+            if not state.gun.melee:
+                self.ammo[state.gun.ammo] = max(self.ammo.get(state.gun.ammo, 0), state.gun.start_ammo)
+
     def give_gun(self, gun):
         """Pick up a gun. A new one comes loaded, with its starting spare rounds added to its ammo type's
         pool, and is equipped if nothing is; one already owned just adds the starting rounds again. A melee weapon

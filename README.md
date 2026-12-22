@@ -445,6 +445,23 @@ All of these are **Map settings** with King of the Hill chosen. In the editor, p
 RED or BLU, and the buy menu works as in the other modes. The marker's pictures are tiles 27-29 of `textures.png`
 (neutral, RED, BLU).
 
+## Zombies power-ups
+
+In Zombies, an enemy a player kills may drop a power-up (**Power-up drop chance**, 2% to start; 0 turns them off).
+It floats where the enemy died for **Power-up lies for** seconds (30 to start), blinking in its last 5, and the first
+player standing to walk into it picks it up for everyone. The big message names it.
+
+| Power-up | |
+|---|---|
+| **Max ammo** | every player's guns get their spare rounds back (as many as the gun comes with; more are kept). Magazines stay as they are |
+| **Insta-kill** | for **Insta-kill, 2x points** seconds (30 to start) any hit kills an enemy |
+| **Double points** | for the same time hits, kills and rebuilding boards earn twice as much |
+| **Nuke** | every enemy in the map dies, and every player gets $400 |
+| **Carpenter** | every barricade is boarded up again, and every player gets $200. Never drops on a map without barricades |
+
+Each has a picture in Map settings (click its row, then a tile in the atlas); set one to **never drops** to leave it
+out. Insta-kill and double points show their time left under the round at the top of the screen.
+
 ## Gun Game
 
 Everyone against everyone, climbing a ladder of guns. Every player starts holding the first gun on the map's **Gun Game
