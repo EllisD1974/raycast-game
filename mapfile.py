@@ -90,6 +90,8 @@ PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount
 ENTITY_EFFECTS = ("none", "score", "health", "money", "item", "gun", "ammo", "counter", "next_round", "box", "punch",
                   "juggernaut", "quick_revive", "double_tap", "fast_hands")
 PERKS = ("juggernaut", "quick_revive", "double_tap", "fast_hands")     # the effects that give a perk (see Entity)
+PERK_TILES = {"juggernaut": 64, "quick_revive": 65, "double_tap": 66, "fast_hands": 67}   # each perk's HUD icon
+                                                # by default: its atlas tile (make_atlas.py). MapSettings.<perk>_tile
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
 EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "money": "Money", "item": "Inventory item",
                  "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "next_round": "Next round",
@@ -1705,6 +1707,9 @@ class MapSettings:
     max_ammo_tile, insta_kill_tile, double_points_tile, nuke_tile, carpenter_tile
                      each power-up's picture in the atlas; -1: that one never drops (carpenter never does on a map
                      without barricades)
+    juggernaut_tile, quick_revive_tile, double_tap_tile, fast_hands_tile
+                     (any mode) the icon the HUD shows for a player who has that perk: its atlas tile; -1: a plain
+                     placeholder badge
 
     Gun Game (mode "gungame", see gungame.py): everyone against everyone. Each player holds a gun of gun_list (the
     names of guns, in order), besides the starting loadout, starting with the first; every kill moves them to the
@@ -1778,6 +1783,10 @@ class MapSettings:
     double_points_tile: int = POWER_UP_TILES["double_points"]
     nuke_tile: int = POWER_UP_TILES["nuke"]
     carpenter_tile: int = POWER_UP_TILES["carpenter"]
+    juggernaut_tile: int = PERK_TILES["juggernaut"]
+    quick_revive_tile: int = PERK_TILES["quick_revive"]
+    double_tap_tile: int = PERK_TILES["double_tap"]
+    fast_hands_tile: int = PERK_TILES["fast_hands"]
     gun_list: list = field(default_factory=list)
 
     def copy(self):
@@ -1849,7 +1858,7 @@ class MapSettings:
                    **{name: read_curve(data.get(name), default, *CURVE_LIMITS[name])
                       for name, default in ZOMBIE_CURVES.items()},
                    **{key: number(key, low, high) for key, (low, high) in ZOMBIE_NUMBERS.items()},
-                   **{f"{name}_tile": number(f"{name}_tile", -1, MAX_TILE, int) for name in POWER_UPS})
+                   **{f"{name}_tile": number(f"{name}_tile", -1, MAX_TILE, int) for name in POWER_UPS + PERKS})
 
 
 def mounted_position(cx, cy, wall):

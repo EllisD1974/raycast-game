@@ -278,7 +278,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
                      BOMB_NUMBERS, SITE_NAMES, SPAWN_TEAMS, SPAWN_TEAM_LABELS, CT_TEAM, T_TEAM,
                      ATTACK_KINDS, ATTACK_KIND_LABELS, ATTACK_NUMBERS, ENEMY_NUMBERS, ENEMY_PATHING,
                      ENEMY_PATHING_LABELS, ENEMY_SPAWN, MAX_ATTACKS, MAX_ENEMIES, SPAWNER_TEAMS, ZOMBIE_NUMBERS,
-                     POWER_UP_LABELS, POWER_UPS,
+                     POWER_UP_LABELS, POWER_UPS, PERKS,
                      Attack, Barricade, BarricadeKind, BARRICADE_TILE, Enemy, unique_thing_name, Door, MAX_DOORS,
                      DoorKind, DOOR_KIND_FIELDS, DOOR_TILE, MAX_TALL,
                      CURVE_LIMITS, MAX_CURVE_POINTS, MAX_CURVE_X, curve_at, BARRICADE_NUMBERS, MAX_BARRICADE_BOARDS, MAX_BARRICADE_STAGES,
@@ -2672,6 +2672,10 @@ class Editor(LogicEditor):
                              labels={-1: "never drops"}) for name in POWER_UPS]
             if self.curve_shown != "weight":                # (the Waves card's curve, typed exactly)
                 fields += self.curve_point_fields(self.curve_shown)
+        if any(e.effect in PERKS for e in self.level.entities + self.level.prefabs):   # (a map with perks to get)
+            fields.append(Field("perk_icons", "Perk icons (HUD)", "header", None, None))
+            fields += [field(f"{name}_tile", EFFECT_LABELS[name], "tile", low=-1, high=len(self.tiles) - 1,
+                             labels={-1: "placeholder"}) for name in PERKS]
         if rules.mode == "gungame":
             low, high = BOMB_NUMBERS["round_end_time"]
             fields.append(field("round_end_time", "Winner shown for (s)", "num", step=1.0, low=low, high=high))
@@ -4670,6 +4674,9 @@ class Editor(LogicEditor):
             elif self.tile_target.endswith("_tile") and self.tile_target[:-5] in POWER_UPS:
                 self.set_rule(self.tile_target, min(picked))        # (a power-up's picture, clicked in Details first)
                 self.say(f"{POWER_UP_LABELS[self.tile_target[:-5]]} power-up: tile {min(picked) + 1}")
+            elif self.tile_target.endswith("_tile") and self.tile_target[:-5] in PERKS:
+                self.set_rule(self.tile_target, min(picked))        # (a perk's HUD icon)
+                self.say(f"{EFFECT_LABELS[self.tile_target[:-5]]} icon: tile {min(picked) + 1}")
             else:
                 self.say("Select an entry of the buy menu first (or add one), then click a tile for its icon")
             return

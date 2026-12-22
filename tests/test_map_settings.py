@@ -548,3 +548,10 @@ def test_the_map_settings_button_is_lit_while_the_section_shows(tmp_path):
     assert editor.settings_mode and button_color() == map_editor.BUTTON_ON
     editor.do("mapsettings")
     assert not editor.settings_mode and button_color() == map_editor.BUTTON
+
+
+def test_each_perk_has_a_hud_icon_tile_in_the_map_settings():
+    from mapfile import PERK_TILES, PERKS
+    assert all(getattr(MapSettings(), f"{perk}_tile") == PERK_TILES[perk] for perk in PERKS)
+    settings = MapSettings.from_dict({"juggernaut_tile": 3, "fast_hands_tile": -1, "double_tap_tile": "x"})
+    assert (settings.juggernaut_tile, settings.fast_hands_tile, settings.double_tap_tile) == (3, -1, PERK_TILES["double_tap"])

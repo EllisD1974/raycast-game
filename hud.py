@@ -44,13 +44,15 @@ HEALTH_BAR = (90, 6)                   # the health bar's width and height (heal
 LOW_HEALTH = 0.25                      # below this share of the most health the red edge beats ("vignette")
 VIGNETTE_CLEAR = 0.45                  # how far from the middle to a corner the red edge starts
 VIGNETTE_MOST = 0.8                    # how strong the red edge is at the edges with no health left (of opaque)
-BADGE = 16                             # a perk's or power-up's icon, pixels a side
+BADGE = 16                             # a placeholder perk or power-up badge, pixels a side
+PERK_ICON = 18                         # a perk's icon, pixels across (its longer side)
 PERK_BADGES = {"juggernaut": ((215, 60, 55), "J"), "quick_revive": ((70, 150, 235), "QR"),
                "double_tap": ((235, 170, 50), "DT"), "fast_hands": ((90, 205, 110), "FH")}
 POWER_BADGES = {"max_ammo": ((230, 230, 235), "A"), "insta_kill": ((235, 70, 70), "IK"),
                 "double_points": ((250, 210, 70), "x2"), "nuke": ((255, 140, 40), "N"),
                 "carpenter": ((175, 120, 70), "C")}     # (a power-up whose atlas tile is missing)
 POWER_ICON = 18                        # a running power-up's icon, pixels across (its longer side)
+POWERS_TOP = 80                        # the running power-ups' column starts this far down the left edge
 POWER_BLINK = 5.0                      # a power-up with less than this many seconds left blinks
 STRIP_SLOT = (72, 30)                 # the weapon list's gun in hand: the box its picture fits in, pixels
 STRIP_SHRINK = 0.62                    # each slot further from it is drawn this much smaller ...
@@ -287,13 +289,28 @@ def draw_health(picture, stats, style):
     return y
 
 
-def perk_badge(perk):
-    """A perk's placeholder icon: a small rounded square in its color with its initials."""
-    key = ("perk", perk)
+def perk_icon(perk, level, tiles):
+    """A perk's small icon: its picture in the atlas (the map's <perk>_tile), or a placeholder badge in its color
+    with its initials."""
+    tile = getattr(level.settings, f"{perk}_tile", -1) if level is not None else -1
+    key = ("perk", perk, tile, id(tiles[tile]) if tiles and 0 <= tile < len(tiles) else None)
     if key not in _badges:
-        color, letters = PERK_BADGES.get(perk, (NEUTRAL, (EFFECT_LABELS.get(perk, perk) or "?")[:1].upper()))
-        _badges[key] = badge(color, letters, BADGE)
+        art = tile_icon(tiles[tile], PERK_ICON) if key[3] is not None else None
+        if art is None:
+            color, letters = PERK_BADGES.get(perk, (NEUTRAL, (EFFECT_LABELS.get(perk, perk) or "?")[:1].upper()))
+            art = badge(color, letters, BADGE)
+        _badges[key] = art
     return _badges[key]
+
+
+def tile_icon(tile, size):
+    """An atlas tile cropped to what is drawn in it and scaled (crisp pixels) so its longer side is `size`; None
+    when the tile is empty."""
+    box = tile.get_bounding_rect()
+    if box.w == 0 or box.h == 0:
+        return None
+    scale = size / max(box.w, box.h)
+    return pygame.transform.scale(tile.subsurface(box), (max(1, round(box.w * scale)), max(1, round(box.h * scale))))
 
 
 _badges = {}                           # (what, which) -> its icon
@@ -310,13 +327,16 @@ def badge(color, letters, size):
     return out
 
 
-def draw_perks(picture, perks, bottom):
+def draw_perks(picture, perks, bottom, level=None, tiles=None):
     """The player's perks as a row of small icons at the bottom left, their bottom at `bottom`; returns the top."""
     if not perks:
         return bottom
-    top = bottom - BADGE
-    for i, perk in enumerate(perks):
-        picture.blit(perk_badge(perk), (8 + i * (BADGE + 3), top))
+    top = bottom - PERK_ICON
+    x = 8
+    for perk in perks:
+        art = perk_icon(perk, level, tiles)
+        picture.blit(art, art.get_rect(midleft=(x, top + PERK_ICON // 2)))
+        x += art.get_width() + 3
     return top - 4
 
 
@@ -434,7 +454,7 @@ def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0
     width, height = picture.get_size()
     style = level.settings.health_display if level is not None else HEALTH_DISPLAYS[0]
     top = draw_health(picture, stats, style)
-    top = draw_perks(picture, stats.perks, top)
+    top = draw_perks(picture, stats.perks, top, level, tiles)
     small = hud_font(16)
     y = 6
     if money:
@@ -544,13 +564,7 @@ def power_icon(kind, level, tiles):
     tile = getattr(level.settings, f"{kind}_tile", -1) if level is not None else -1
     key = ("power", kind, tile, id(tiles[tile]) if tiles and 0 <= tile < len(tiles) else None)
     if key not in _badges:
-        art = None
-        if key[3] is not None:
-            box = tiles[tile].get_bounding_rect()
-            if box.w and box.h:
-                scale = POWER_ICON / max(box.w, box.h)
-                art = pygame.transform.scale(tiles[tile].subsurface(box), (max(1, round(box.w * scale)),
-                                                                           max(1, round(box.h * scale))))
+        art = tile_icon(tiles[tile], POWER_ICON) if key[3] is not None else None
         if art is None:
             color, letters = POWER_BADGES.get(kind, (NEUTRAL, POWER_UP_LABELS.get(kind, kind)[:1]))
             art = badge(color, letters, BADGE)
@@ -558,31 +572,33 @@ def power_icon(kind, level, tiles):
     return _badges[key]
 
 
-def draw_powers(picture, powers, level, tiles, top):
-    """The power-ups running (insta-kill, double points) as a row of small icons centered at the top, `top` down,
-    each with its seconds left under it; one about to run out blinks."""
+def draw_powers(picture, powers, level, tiles):
+    """The power-ups running (insta-kill, double points) as a column of small icons down the left edge, between
+    the money and score above and the health and perks below, each with its seconds left beside it; one about to
+    run out blinks."""
     if not powers:
         return
     small = hud_font(14)
-    kinds = sorted(powers)
-    gap = POWER_ICON + 8
-    x = WIDTH // 2 - (len(kinds) * gap - 8) // 2
+    gap = POWER_ICON + 6
+    top = POWERS_TOP
     blink = (pygame.time.get_ticks() // 200) % 2 == 0
-    for kind in kinds:
+    for kind in sorted(powers):
         left = powers[kind]
+        middle = top + POWER_ICON // 2
         if left > POWER_BLINK or blink:
             art = power_icon(kind, level, tiles)
-            picture.blit(art, art.get_rect(center=(x + POWER_ICON // 2, top + POWER_ICON // 2)))
-        shadowed(picture, small, str(max(1, math.ceil(left))), (x + POWER_ICON // 2, top + POWER_ICON + 1), DIM,
-                 center=True)
-        x += gap
+            picture.blit(art, art.get_rect(center=(8 + POWER_ICON // 2, middle)))
+        shadowed(picture, small, str(max(1, math.ceil(left))), (8 + POWER_ICON + 4, middle - 5), DIM)
+        top += gap
 
 
 def draw_zombies(picture, font, big, view, me_id, watching=None, level=None, tiles=None):
-    """Zombies: the round at the top (in red) with how many enemies are left, or the countdown to the next round,
-    and under them the map's counters that show ("Fuses 2/4") and icons of the power-ups running (with their
-    seconds left); the round's news in the middle; and, for a player who is out, that they are back next round."""
+    """Zombies: the round at the top (in red) with, small under it, how many enemies are left or the countdown to
+    the next round; the map's counters that show ("Fuses 2/4") at the bottom middle; icons of the power-ups running
+    (with their seconds left) down the left edge; the round's news in the middle; and, for a player who is out,
+    that they are back next round."""
     middle = WIDTH // 2
+    small = hud_font(16)
     if view.number:
         shadowed(picture, big, f"Round {view.number}", (middle, 6), DANGER, center=True)
     if view.phase == "live":
@@ -591,15 +607,15 @@ def draw_zombies(picture, font, big, view, me_id, watching=None, level=None, til
         under = f"{'Next round' if view.number else 'First round'} in {max(1, math.ceil(view.clock))}"
     else:
         under = f"New game in {max(1, math.ceil(view.clock))}"
-    shadowed(picture, font, under, (middle, 32 if view.number else 10), DIM, center=True)
-    y = 52 if view.number else 30
-    for counter in (level.counters if level is not None else ()):
+    shadowed(picture, small, under, (middle, 29 if view.number else 8), DIM, center=True)
+    y = HEIGHT - 6 - small.get_height()                 # (the counters, from the bottom up)
+    for counter in reversed(level.counters if level is not None else ()):
         if counter.show and counter.name in view.counters:
             value = view.counters[counter.name]
             text = f"{counter.label or counter.name} {value:g}" + (f"/{counter.goal:g}" if counter.goal else "")
-            shadowed(picture, font, text, (middle, y), HIGHLIGHT, center=True)
-            y += 18
-    draw_powers(picture, view.powers, level, tiles, y + 2)
+            shadowed(picture, small, text, (middle, y), HIGHLIGHT, center=True)
+            y -= small.get_height() + 1
+    draw_powers(picture, view.powers, level, tiles)
     if view.message and view.message_left > 0:
         shadowed(picture, big, view.message, (middle, HEIGHT // 2 - 70), HIGHLIGHT, center=True)
     if me_id not in view.alive and view.phase != "over":

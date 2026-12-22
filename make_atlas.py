@@ -2,6 +2,7 @@
 
 Run once:  python make_atlas.py            (refuses to overwrite an existing textures.png;
            python make_atlas.py --force    regenerates it, replacing any hand-made changes)
+           python make_atlas.py --perks    draws only the perk icons into the existing textures.png
 main.py then loads the atlas and unpacks it into one surface per tile.
 
 You can edit textures.png in any image editor. Give a tile transparent or semi-transparent pixels
@@ -13,7 +14,8 @@ TEXTURES below are drawn; every other slot shows a magenta/black "missing textur
 checker so an unpopulated map id is obvious. To add a texture, write a function
 like brick() and append it to TEXTURES. Its index (row-major) is its map id - 1.
 Tile order: 0 brick, 1 mossy stone, 2 wood, 3 blue tiles, 4 floor, 5 ceiling, 6-9 left free for
-hand-drawn textures, 10 gem, 11 heart, 12 coin, 13 key, 14 bullet, 16 pistol. Tiles 10-14 are sprites for map entities: they have transparent corners, so
+hand-drawn textures, 10 gem, 11 heart, 12 coin, 13 key, 14 bullet, 16 pistol, 64-67 the perks' HUD icons
+(juggernaut, quick revive, double tap, fast hands: mapfile.PERK_TILES). Tiles 10-14 are sprites for map entities: they have transparent corners, so
 only the shape is drawn.
 Map ids are index + 1; mapfile.DEFAULTS uses ids 5 and 6 as the default floor and ceiling.
 """
@@ -185,14 +187,80 @@ def pistol(rng):
     return s
 
 
+def _perk_badge(color):
+    """A perk icon's background: a rounded square of `color` with a dark rim and a lighter top edge."""
+    s = _sprite()
+    dark = tuple(c // 3 for c in color)
+    pygame.draw.rect(s, dark, (2, 2, 28, 28), border_radius=7)
+    pygame.draw.rect(s, color, (4, 4, 24, 24), border_radius=5)
+    pygame.draw.line(s, tuple(min(255, c + 70) for c in color), (8, 5), (23, 5))
+    return s, dark
+
+
+def perk_juggernaut(rng):
+    """HUD icon of the juggernaut perk: a shield on red."""
+    s, dark = _perk_badge((200, 50, 45))
+    shield = ((9, 9), (23, 9), (23, 17), (16, 25), (9, 17))
+    pygame.draw.polygon(s, (240, 235, 230), shield)
+    pygame.draw.polygon(s, dark, shield, 1)
+    pygame.draw.line(s, (200, 50, 45), (16, 11), (16, 21), 2)
+    return s
+
+
+def perk_quick_revive(rng):
+    """HUD icon of the quick revive perk: a white cross on blue."""
+    s, dark = _perk_badge((55, 130, 220))
+    pygame.draw.rect(s, dark, (12, 7, 9, 19))
+    pygame.draw.rect(s, dark, (7, 12, 19, 9))
+    pygame.draw.rect(s, (245, 250, 255), (13, 8, 7, 17))
+    pygame.draw.rect(s, (245, 250, 255), (8, 13, 17, 7))
+    return s
+
+
+def perk_double_tap(rng):
+    """HUD icon of the double tap perk: two bullets on orange."""
+    s, dark = _perk_badge((230, 150, 35))
+    for x in (9, 18):
+        pygame.draw.rect(s, dark, (x - 1, 11, 7, 15))
+        pygame.draw.rect(s, (250, 215, 110), (x, 14, 5, 11))          # the case
+        pygame.draw.circle(s, (190, 110, 50), (x + 2, 13), 3)          # the tip
+        pygame.draw.rect(s, (190, 110, 50), (x, 12, 5, 3))
+        pygame.draw.line(s, dark, (x, 21), (x + 4, 21))
+    return s
+
+
+def perk_fast_hands(rng):
+    """HUD icon of the fast hands perk: a lightning bolt on green."""
+    s, dark = _perk_badge((60, 175, 85))
+    bolt = ((18, 6), (9, 18), (15, 18), (12, 27), (23, 13), (17, 13), (20, 6))
+    pygame.draw.polygon(s, (255, 240, 120), bolt)
+    pygame.draw.polygon(s, dark, bolt, 1)
+    return s
+
+
+PERK_ICONS = (perk_juggernaut, perk_quick_revive, perk_double_tap, perk_fast_hands)
+PERK_FIRST = 64                                    # the slot of the first perk icon (mapfile.PERK_TILES)
+
 TEXTURES = (brick, mossy_stone, wood, blue_tiles, floor_tile, ceiling_panel,
             missing, missing, missing, missing,     # 6-9: free slots (draw your own)
             gem, heart, coin, key,
             bullet, missing,                        # 14: bullet sprite, 15: free
             pistol)                                 # 16: the pistol; append new textures here
-
+TEXTURES += (missing,) * (PERK_FIRST - len(TEXTURES)) + PERK_ICONS     # (17-63: drawn by hand in textures.png)
 
 ATLAS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "textures.png")
+
+
+def add_perk_icons(path=ATLAS_FILE):
+    """Draw the perk icons into their slots of an existing atlas, leaving every other tile as it is."""
+    atlas = pygame.image.load(path)
+    for i, make in enumerate(PERK_ICONS):
+        slot = PERK_FIRST + i
+        x, y = (slot % COLUMNS) * TILE, (slot // COLUMNS) * TILE
+        atlas.fill((0, 0, 0, 0), (x, y, TILE, TILE))
+        atlas.blit(make(None), (x, y))
+    pygame.image.save(atlas, path)
+    print(f"drew the perk icons into {path} (tiles {PERK_FIRST + 1}-{PERK_FIRST + len(PERK_ICONS)})")
 
 
 def main(path=ATLAS_FILE, force=False):
@@ -215,4 +283,7 @@ def main(path=ATLAS_FILE, force=False):
 
 if __name__ == "__main__":
     import sys
-    main(force="--force" in sys.argv)
+    if "--perks" in sys.argv:
+        add_perk_icons()
+    else:
+        main(force="--force" in sys.argv)
