@@ -83,7 +83,7 @@ _UPPER_DEFAULTS = {"floor_tex": 3, "ceil_tex": 6, "floor_h": 0.0, "ceil_h": 0.0,
 
 
 ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
-PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
+PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price", "use_key",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
                  "counter", "box_guns", "box_spin", "box_wait", "punch_levels", "punch_repeat", "glow",
                  "color", "hue", "tint_r", "tint_g", "tint_b")
@@ -1335,6 +1335,8 @@ class Entity:
     amount   size of the effect
     price    0: touching it picks it up. Above 0: it is for sale: standing by it and pressing the use key (E) buys
              it for that much money (what touching it would give); touching it alone does nothing
+    use_key  true: it is picked up by standing by it and pressing the use key (E) instead of by touching it (free
+             when its price is 0). Its mode still applies: one that stays can be used again with each press
     respawn  seconds until a respawning item comes back
     size     sprite height in world units (it is as wide as it is tall)
     lift     height of the sprite's bottom above the floor
@@ -1402,6 +1404,7 @@ class Entity:
     gun: str = ""                   # effect "gun": the name of the gun it hands out
     ammo: str = ""                  # effect "ammo": the name of the ammo type it gives (amount rounds)
     price: float = 0.0              # money it costs, bought with E (0: picked up by touching it)
+    use_key: bool = False           # picked up with E rather than by touching it (see the docstring)
     shown: bool = True              # draw the sprite
     emits: str = ""                 # the particle effect it sends out
     emits_override: bool = False    # use emits_offset_* instead of the effect's own start offset
@@ -1455,6 +1458,7 @@ class Entity:
                        item=str(data.get("item", ""))[:MAX_NAME], gun=str(data.get("gun", ""))[:MAX_NAME],
                        ammo=str(data.get("ammo", ""))[:MAX_NAME],
                        price=max(0.0, min(MAX_MONEY, float(data.get("price", 0.0)))),
+                       use_key=data.get("use_key") is True,
                        counter=str(data.get("counter", ""))[:MAX_NAME],
                        box_guns=tuple(str(n)[:MAX_NAME] for n in data.get("box_guns", ())
                                       if isinstance(n, str) and n)[:MAX_BOX_GUNS]

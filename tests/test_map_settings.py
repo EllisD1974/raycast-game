@@ -195,6 +195,31 @@ def test_an_item_bought_once_is_gone_and_one_far_away_cannot_be_bought():
     assert press_use(far) == [] and far.players[0].stats.money == 400
 
 
+def test_an_item_picked_up_with_e_is_not_picked_up_by_touching_it_and_one_that_stays_gives_each_press():
+    game = game_for(sale_level(effect="score", amount=10, price=0, use_key=True, mode="persistent"))
+    me = game.players[0]
+    me.body.x = 2.3
+    assert game.tick({0: Inputs()}, 1 / 60)[0].picked == [] and me.stats.score == 0     # (touching: nothing)
+    line, price = game.items.offer_line(game.items.items[0])
+    assert line == "E: pick up 10 score" and price == 0
+    assert press_use(game) == ["+10 score"] and press_use(game) == ["+10 score"]
+    assert me.stats.score == 20 and me.stats.money == 400 and game.items.items[0].present
+    once = game_for(sale_level(effect="score", amount=10, price=0, use_key=True))
+    assert press_use(once) == ["+10 score"] and not once.items.items[0].present and press_use(once) == []
+
+
+def test_picked_up_with_e_is_saved_with_the_map_and_set_by_a_prefab(tmp_path):
+    level = sale_level(price=0, use_key=True)
+    path = tmp_path / "m.json"
+    save_level(str(path), level)
+    assert load_level(str(path)).entities[0].use_key is True
+    assert Entity.from_dict({"x": 1, "y": 1}).use_key is False                          # (an older map: touching)
+    level.prefabs = [Entity(0, 0, name="Fountain", effect="health", price=0, use_key=True, mode="persistent")]
+    level.entities = [Entity(2.3, 1.5, prefab="Fountain")]
+    level.apply_prefabs()
+    assert level.entities[0].use_key is True
+
+
 def test_a_price_is_saved_with_the_map_and_shows_money(tmp_path):
     level = sale_level()
     level.settings = MapSettings()

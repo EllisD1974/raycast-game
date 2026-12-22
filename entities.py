@@ -238,14 +238,14 @@ class Entities:
         return player.z < item.z + e.size and top > item.z      # the heights overlap
 
     def usable(self, item, who=None):
-        """Whether `who` can use `item` with the use key: buy it (for sale), spin it (a mystery box that is not
+        """Whether `who` can use `item` with the use key: buy it (for sale), pick it up (Entity.use_key), spin it (a mystery box that is not
         spinning or showing a gun) or take the gun it shows (theirs, after they paid for the spin)."""
         e = item.entity
         if not item.present or e.mode == "scenery":
             return False
         if e.effect == "box":
             return not item.box_gun or (item.box_ready(self.clock) and item.box_owner == who)
-        return e.price > 0 or e.effect == "punch" or e.effect in PERKS
+        return e.price > 0 or e.use_key or e.effect == "punch" or e.effect in PERKS
 
     def offer(self, player, who=None):
         """The nearest item `player` (`who`) stands close enough to use with the use key (see usable), or None."""
@@ -265,6 +265,8 @@ class Entities:
             return f"E: take {item.box_gun}", 0.0
         if e.effect == "box":
             return "E: spin the mystery box" + (f" for ${e.price:g}" if e.price > 0 else ""), e.price
+        if e.price <= 0:
+            return f"E: pick up {offer_text(e)}", 0.0
         return f"E: buy {offer_text(e)} for ${e.price:g}", e.price
 
     def buy(self, player, stats, inventory=None, who=None):
@@ -290,7 +292,7 @@ class Entities:
             item.present = False
         elif e.mode == "respawn":
             item.present, item.back_at = False, self.clock + e.respawn
-        return f"Bought {offer_text(e)} for ${e.price:g}"
+        return f"Bought {offer_text(e)} for ${e.price:g}" if e.price > 0 else describe(e)
 
     def _use_box(self, item, stats, inventory, who):
         """The use key by a mystery box: take the gun it shows, or pay for a spin and choose the gun."""
@@ -390,9 +392,10 @@ class Entities:
         they are still picked up but give nothing."""
         messages = []
         for item in self.items:
-            if (not item.present or item.entity.mode == "scenery" or item.entity.price > 0
+            if (not item.present or item.entity.mode == "scenery" or item.entity.price > 0 or item.entity.use_key
                     or item.entity.effect in ("box", "punch") or item.entity.effect in PERKS):
-                continue                        # (one for sale, a box or a punch is used with the use key: see buy)
+                continue                        # (one for sale or picked up with E, a box or a punch is used with
+                                                # the use key: see buy)
             e = item.entity
             touching = self._touched(item, player)
             if touching and who not in item.touching:

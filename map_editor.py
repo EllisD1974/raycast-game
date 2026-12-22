@@ -129,6 +129,8 @@ cell (it stays on its wall if the new cell has a wall on that side). A selected 
 Details pane, docked beside the map, where you change it in place: Sprite (or click a tile in the
 atlas), Mode ("Pick up once": touching it gives the effect and it is gone; "Respawns": gone, then
 back after the set seconds; "Stays": the effect counts each visit but it is never removed),
+Picked up by ("Touching it", or "Pressing E": standing by it and pressing E, so one that stays can be
+used again with each press),
 Effect (a drop-down list: none, score or health) and its Amount, Size, and Lift (how far it floats
 above the floor). "+ Add animation" adds a Float and / or Rotate animation; each one in the list
 has its own speed (and Float its height) and an x to remove it. Values step with - / +, the wheel
@@ -1505,6 +1507,8 @@ class Editor(LogicEditor):
             fields.append(info("respawn", "Respawns after", f"{e.respawn:g} s"))
         if e.price > 0 and e.mode != "scenery":
             fields.append(info("price", "Price", f"${e.price:g}, bought with E"))
+        elif e.use_key and e.mode != "scenery" and e.effect not in USED_ITEMS:
+            fields.append(info("use_key", "Picked up by", "Pressing E"))
         fields += [info("size", "Size", f"{e.size:g}"), info("lift", "Lift", f"{e.lift:g}"),
                    info("emits", "Emits", (e.emits or "none") + (f"  from {e.emits_offset_x:g}, {e.emits_offset_y:g}, "
                                                                   f"{e.emits_offset_z:g}" if e.emits and e.emits_override else "")),
@@ -1596,6 +1600,11 @@ class Editor(LogicEditor):
             fields.append(field("respawn", "Respawn", "num", step=1.0, low=0.0, high=600.0, unit="s"))
         if e.mode != "scenery" and not (e.effect == "punch" and e.punch_levels):   # (levels: under Level 1)
             fields.append(field("price", "Price ($)", "num", step=50.0, low=0.0, high=MAX_MONEY))
+        if e.mode != "scenery" and e.effect not in USED_ITEMS and e.price > 0:      # (for sale: always bought with E)
+            fields.append(Field("use_key", "Picked up by", "info", (lambda: "Pressing E (it has a price)"), None))
+        elif e.mode != "scenery" and e.effect not in USED_ITEMS:
+            fields.append(field("use_key", "Picked up by", "enum", choices=(False, True),
+                                labels={False: "Touching it", True: "Pressing E"}))
         fields += [field("size", "Size", "num", step=0.1, low=0.1, high=3.0),
                    field("lift", "Lift", "num", step=0.1, low=-2.0, high=5.0),
                    field("shown", "Sprite", "enum", choices=(True, False), labels={True: "Shown", False: "Hidden"}),
