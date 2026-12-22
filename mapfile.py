@@ -88,13 +88,14 @@ PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount
                  "counter", "box_guns", "box_spin", "box_wait", "glow",
                  "color", "hue", "tint_r", "tint_g", "tint_b")
 ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box", "punch", "juggernaut",
-                  "quick_revive", "double_tap")
-PERKS = ("juggernaut", "quick_revive", "double_tap")     # the effects that give a perk (see Entity)
+                  "quick_revive", "double_tap", "fast_hands")
+PERKS = ("juggernaut", "quick_revive", "double_tap", "fast_hands")     # the effects that give a perk (see Entity)
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
 EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "item": "Inventory item",
                  "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "box": "Mystery box",
                  "punch": "Mo-powa-baby o punch", "juggernaut": "Juggernaut",
-                 "quick_revive": "Quick revive", "double_tap": "Double tap"}
+                 "quick_revive": "Quick revive", "double_tap": "Double tap",
+                 "fast_hands": "Fast hands"}
 MAX_SPRITE_TILES = 8                            # most atlas tiles an item's picture may be across or down
 MAX_BOX_GUNS = 32                               # guns a mystery box may choose from
 BOX_SPIN = (0.5, 60.0)                          # a mystery box's spin time, seconds: (lowest, highest)
@@ -1290,7 +1291,7 @@ class Entity:
              effect "punch", the mo-powa-baby o punch: pressing the use key (E) by it pays its price and punches the
              gun in the player's hands: it becomes that gun's Gun.powered(), boosted, with a full magazine and its
              spare rounds topped up. A gun is punched once. Never picked up, like a box
-             effects "juggernaut", "quick_revive" and "double_tap", perks: pressing the use key (E) by it pays its
+             effects "juggernaut", "quick_revive", "double_tap" and "fast_hands", perks: pressing the use key (E) by it pays its
              price and gives the player the perk (once: a player has a perk or not), until they go down or are
              knocked out.
              juggernaut   their max health goes up by `amount` (and their health with it)
@@ -1299,6 +1300,7 @@ class Entity:
                           other modes the next time their health runs out they are back up at once, where they
                           are, at half health. Either way the perk is lost
              double_tap   every gun (and melee weapon) they use fires `amount` times as fast
+             fast_hands   every gun they use reloads `amount` times as fast
              Never picked up, like a box
     A "scenery" item cannot be touched or picked up: it is only there to look at (a torch, a vent)."""
     x: float

@@ -261,7 +261,7 @@ fills, its spare rounds are topped up to its (boosted) Spare rounds, and it turn
 around it, in your hands and in the other players' view. A gun can be punched once. It stays punched until
 you lose it (dying in a mode that takes your guns, a new round of bomb defusal...).
 
-### Perks: Juggernaut, Quick revive and Double tap
+### Perks: Juggernaut, Quick revive, Double tap and Fast hands
 
 A perk dispenser is a prefab (or a single item) whose effect is a perk. Give it a picture as its icon and a
 Price ($0 makes it free). Press `E` by it to pay and get the perk. A player has each perk at most once, and the
@@ -272,6 +272,7 @@ HUD lists the ones they have under their money. Going down (zombies) or being kn
 | **Juggernaut** | Max health + | how much it raises your max health (and your health with it). 150 to start, $2500 |
 | **Quick revive** | Revive speed | in zombies you revive downed teammates this many times as fast (holding `E` beside them takes the map's revive time divided by it), and if you go down with nobody else standing you get back up by yourself after the map's revive time, with its revive health (nobody can revive you meanwhile). In other modes, the next time your health runs out you are back up at once, where you are, at half your max health. Either way the perk is lost. 2x to start, $1500 |
 | **Double tap** | Fire rate | every gun (and melee weapon) you use fires this many times as fast. 1.5x to start, $2000 |
+| **Fast hands** | Reload speed | every gun you use reloads this many times as fast (a reload takes the gun's reload time divided by it). 2x to start, $3000 |
 
 ## Inventory and guns
 

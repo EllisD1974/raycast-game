@@ -491,7 +491,8 @@ class Game:
         held = inventory.current()
         was_reloading = held is not None and held.reloading
         fired = inventory.update(dt, wish.fire, wish.reload,
-                                 max(1.0, state.stats.perks.get("double_tap", 1.0)))    # (the double tap perk)
+                                 max(1.0, state.stats.perks.get("double_tap", 1.0)),    # (the double tap perk)
+                                 max(1.0, state.stats.perks.get("fast_hands", 1.0)))    # (the fast hands perk)
         if fired:
             state.kick = HELD_KICK
         for gun in fired:

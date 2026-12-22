@@ -146,10 +146,11 @@ class Inventory:
         state.reload_left = max(state.gun.reload_time, 1e-6)
         return True
 
-    def update(self, dt, trigger, reload_pressed=False, rate=1.0):
+    def update(self, dt, trigger, reload_pressed=False, rate=1.0, reload_rate=1.0):
         """Advance dt seconds. `trigger` is whether the fire button is held. Returns the list of Gun
         definitions fired this tick (one per round or swing; usually zero or one). A melee weapon swings at its
-        fire rate and never runs out. `rate` multiplies every gun's fire rate (the double tap perk)."""
+        fire rate and never runs out. `rate` multiplies every gun's fire rate (the double tap perk), `reload_rate`
+        how fast it reloads (the fast hands perk)."""
         fired = []
         for state in self.guns:                      # guns in the bag still count down their timers
             state.cooldown = max(0.0, state.cooldown - dt)
@@ -158,7 +159,7 @@ class Inventory:
             return fired
         gun = state.gun
         if state.reloading:
-            state.reload_left -= dt
+            state.reload_left -= dt * reload_rate
             if state.reload_left <= 0.0:
                 state.reload_left = 0.0
                 take = min(gun.capacity - state.mag, state.reserve)

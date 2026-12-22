@@ -77,7 +77,8 @@ def give_perk(stats, perk, amount):
     """`stats` get `perk` (one of mapfile.PERKS): juggernaut raises their max health (and health) by `amount`;
     quick_revive keeps `amount`, how many times as fast they revive others (see zombies.ZombieRound.revive_step) and
     gets them up by themselves (see zombies.ZombieRound.killed and game.Game.hurt); double_tap keeps `amount`, how
-    many times as fast their guns fire (see game.Game.move_player)."""
+    many times as fast their guns fire, and fast_hands how many times as fast they reload (see
+    game.Game.move_player)."""
     if perk in stats.perks:
         return
     stats.perks[perk] = amount
