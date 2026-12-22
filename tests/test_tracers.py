@@ -144,3 +144,29 @@ def test_old_tracers_are_dropped_and_too_many_are_not_kept():
     assert 0 < len(tracers.lines()) < 500
     tracers.update(1.0)
     assert tracers.lines() == []
+
+
+def test_the_maps_bullets_setting_makes_every_bullet_gun_raycast_or_fly_but_never_a_projectile():
+    from mapfile import MapSettings
+    rail, pistol = Gun("Rail", raycast=True), Gun("Pistol")
+    rocket, knife = Gun("Rocket", shot="projectile", raycast=True), Gun("Knife", shot="melee", raycast=True)
+    each, every, none = MapSettings(), MapSettings(bullets="raycast"), MapSettings(bullets="fly")
+    assert each.hitscan(rail) and not each.hitscan(pistol)                          # (by default: as the gun says)
+    assert every.hitscan(pistol) and every.hitscan(Gun(shot="multi"))
+    assert not none.hitscan(rail)
+    assert not any(s.hitscan(g) for s in (each, every, none) for g in (rocket, knife))
+    assert MapSettings.from_dict({"bullets": "raycast"}).bullets == "raycast"
+    assert MapSettings.from_dict({"bullets": "lasers"}).bullets == "per_gun" == MapSettings.from_dict({}).bullets
+    pistol = Gun("Pistol", ammo="Ray")                                              # in a game: no bullet flies,
+    game = railgun_game(pistol)                                                     # it leaves a tracer
+    game.level.settings.bullets = "raycast"
+    session = LocalSession(game)
+    session.me.inventory.give_gun(pistol)
+    session.step(Inputs(fire=True), DT)
+    assert session.lines() and game.projectiles.bullets == []
+    rail = railgun_game()
+    rail.level.settings.bullets = "fly"
+    session = LocalSession(rail)
+    session.me.inventory.give_gun(RAIL)
+    session.step(Inputs(fire=True), DT)
+    assert session.lines() == [] and rail.projectiles.bullets

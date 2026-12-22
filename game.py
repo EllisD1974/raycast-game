@@ -503,7 +503,7 @@ class Game:
                                    player_id)
                 if hit is not None:
                     self.strike(hit)
-            elif gun.hitscan:
+            elif self.level.settings.hitscan(gun):
                 for start, end, hit in self.projectiles.raycast(self.world.for_team(state.team), body, gun,
                                                                 self.level.ammo_for(gun), self.targets(), player_id):
                     if gun.tracer:

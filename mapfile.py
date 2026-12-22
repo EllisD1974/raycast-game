@@ -1487,6 +1487,9 @@ BUY_COSTS = ("free", "money", "score")
 BUY_COST_LABELS = {"free": "Free", "money": "Money", "score": "Score"}
 DEATH_CAM_WHO = ("team", "all")                 # who a knocked-out player may watch (MapSettings.death_cam_who)
 DEATH_CAM_WHO_LABELS = {"team": "Teammates only", "all": "All teams"}
+BULLET_MODES = ("per_gun", "raycast", "fly")    # whether bullets fly or strike at once (MapSettings.bullets)
+BULLET_MODE_LABELS = {"per_gun": "As each gun says", "raycast": "All raycast (strike at once)",
+                      "fly": "All fly (speed of the ammo)"}
 HEALTH_DISPLAYS = ("number", "bar", "vignette")   # how the HUD shows a player's health (MapSettings.health_display)
 HEALTH_DISPLAY_LABELS = {"number": "Number", "bar": "Health bar", "vignette": "Red around the screen"}
 BUY_KINDS = ("gun", "item", "health")         # (no ammo: guns come with theirs, filled up each bomb defusal round)
@@ -1624,6 +1627,9 @@ class MapSettings:
                    teammate's name shows white); coop: everyone on one team
     friendly_fire  whether bullets and blasts hurt teammates (a player's own blast always hurts them)
     max_health     the health every player starts and comes back with
+    bullets        per_gun: each gun's bullets fly or are raycast as its Bullets setting (Gun.raycast) says;
+                   raycast / fly: every gun's single and multi shots are raycast, or fly, whatever the gun says.
+                   Projectiles and melee swings are never raycast (see hitscan)
     health_display how the HUD shows a player's health (HEALTH_DISPLAYS): number: just the number; bar: a health
                    bar; vignette: a see-through red round the edge of the screen, stronger the less is left
     regen_rate     health a player gets back each second by themselves (0: none), up to their max health; not while
@@ -1719,6 +1725,7 @@ class MapSettings:
     friendly_fire: bool = False
     max_health: float = 100.0
     health_display: str = "number"
+    bullets: str = "per_gun"
     regen_rate: float = 0.0
     regen_delay: float = 5.0
     start_money: float = 0.0
@@ -1799,6 +1806,13 @@ class MapSettings:
         return (self.buy_menu and self.buy_cost == "money") or self.start_money > 0 or self.kill_money > 0 \
             or self.mode == "zombies"                   # (zombies pay for every hit and kill)
 
+    def hitscan(self, gun):
+        """Whether `gun`'s shots strike at once (raycast) on this map rather than fly as bullets: as the gun says
+        (Gun.hitscan), unless `bullets` makes every gun's raycast or fly. Only a single or multi shot can be."""
+        if gun.shot not in ("single", "multi"):
+            return False
+        return gun.raycast if self.bullets == "per_gun" else self.bullets == "raycast"
+
     def has_waiting(self):
         """True if knocked-out players are out for a while (bomb defusal, King of the Hill, or a respawn delay), so
         the death camera means something."""
@@ -1834,6 +1848,7 @@ class MapSettings:
                    max_health=number("max_health", 1.0, 10000.0),
                    health_display=data.get("health_display") if data.get("health_display") in HEALTH_DISPLAYS
                    else base.health_display,
+                   bullets=data.get("bullets") if data.get("bullets") in BULLET_MODES else base.bullets,
                    regen_rate=number("regen_rate", 0.0, 10000.0),
                    regen_delay=number("regen_delay", 0.0, 60.0), start_money=number("start_money", 0.0, MAX_MONEY),
                    kill_score=number("kill_score", 0.0, MAX_MONEY), kill_money=number("kill_money", 0.0, MAX_MONEY),

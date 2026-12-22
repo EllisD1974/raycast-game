@@ -274,7 +274,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
-                     DEATH_CAM_WHO, DEATH_CAM_WHO_LABELS, HEALTH_DISPLAYS, HEALTH_DISPLAY_LABELS, MAX_GUN_LIST, MAX_START_ITEMS, START_KIND_LABELS, START_KINDS, StartItem,
+                     DEATH_CAM_WHO, DEATH_CAM_WHO_LABELS, BULLET_MODES, BULLET_MODE_LABELS, HEALTH_DISPLAYS, HEALTH_DISPLAY_LABELS, MAX_GUN_LIST, MAX_START_ITEMS, START_KIND_LABELS, START_KINDS, StartItem,
                      BOMB_NUMBERS, SITE_NAMES, SPAWN_TEAMS, SPAWN_TEAM_LABELS, CT_TEAM, T_TEAM,
                      ATTACK_KINDS, ATTACK_KIND_LABELS, ATTACK_NUMBERS, ENEMY_NUMBERS, ENEMY_PATHING,
                      ENEMY_PATHING_LABELS, ENEMY_SPAWN, MAX_ATTACKS, MAX_ENEMIES, SPAWNER_TEAMS, ZOMBIE_NUMBERS,
@@ -1678,18 +1678,21 @@ class Editor(LogicEditor):
                   field("shot", "Shot type", "enum", choices=SHOT_TYPES, labels=SHOT_LABELS)]
         if g.shot == "multi":
             fields.append(field("pellets", "Bullets / shot", "num", int, step=1.0, low=1, high=100))
-        if g.shot in ("single", "multi"):
+        if g.shot in ("single", "multi") and self.level.settings.bullets != "per_gun":     # (the map decides)
+            shown = {"raycast": "Raycast (set in Map settings)", "fly": "Fly (set in Map settings)"}
+            fields.append(Field("raycast", "Bullets", "info", (lambda: shown[self.level.settings.bullets]), None))
+        elif g.shot in ("single", "multi"):
             fields.append(field("raycast", "Bullets", "enum", choices=(False, True),
                                 labels={False: "Fly (speed of the ammo)", True: "Raycast (strike at once)"}))
-            if g.hitscan:
-                fields.append(field("tracer", "Tracer", "enum", choices=(False, True),
-                                    labels={False: "None", True: "Line to the hit"}))
-                if g.tracer:
-                    fields += [field("tracer_r", "Tracer red", "num", int, step=15.0, low=0, high=255),
-                               field("tracer_g", "Tracer green", "num", int, step=15.0, low=0, high=255),
-                               field("tracer_b", "Tracer blue", "num", int, step=15.0, low=0, high=255),
-                               field("tracer_life", "Tracer fade", "num", step=0.02, low=0.01, high=2.0, unit="s"),
-                               field("tracer_width", "Tracer width", "num", step=0.5, low=1.0, high=8.0, unit=" px")]
+        if self.level.settings.hitscan(g):
+            fields.append(field("tracer", "Tracer", "enum", choices=(False, True),
+                                labels={False: "None", True: "Line to the hit"}))
+            if g.tracer:
+                fields += [field("tracer_r", "Tracer red", "num", int, step=15.0, low=0, high=255),
+                           field("tracer_g", "Tracer green", "num", int, step=15.0, low=0, high=255),
+                           field("tracer_b", "Tracer blue", "num", int, step=15.0, low=0, high=255),
+                           field("tracer_life", "Tracer fade", "num", step=0.02, low=0.01, high=2.0, unit="s"),
+                           field("tracer_width", "Tracer width", "num", step=0.5, low=1.0, high=8.0, unit=" px")]
         fields += [field("damage", "Damage", "num", step=1.0, low=0.0, high=10000.0),
                    field("fire_rate", "Swings / second" if g.melee else "Shots / second", "num", step=0.5, low=0.1,
                          high=100.0, unit="/s")]
@@ -2637,6 +2640,7 @@ class Editor(LogicEditor):
         fields += [field("max_health", "Max health", "num", step=10.0, low=1.0, high=10000.0),
                    field("health_display", "Health shows as", "enum", choices=HEALTH_DISPLAYS,
                          labels=HEALTH_DISPLAY_LABELS),
+                   field("bullets", "Bullets", "enum", choices=BULLET_MODES, labels=BULLET_MODE_LABELS),
                    field("regen_rate", "Regen / second", "num", step=1.0, low=0.0, high=10000.0)]
         if rules.regen_rate > 0:
             fields.append(field("regen_delay", "Regen after (s)", "num", step=1.0, low=0.0, high=60.0))
@@ -6272,7 +6276,7 @@ class Editor(LogicEditor):
                 summary = f"Melee   {g.damage:g} dmg   {g.fire_rate:g}/s   reach {g.reach:g}   arc {g.arc:g} deg"
             elif g.shot != "single":
                 summary += f"   {SHOT_LABELS[g.shot].lower()}" + (f" x{g.pellets}" if g.shot == "multi" else "")
-            if g.hitscan:
+            if self.level.settings.hitscan(g):
                 summary += "   raycast"
             self.blit_fitted(screen, self.small, summary, TEXT if on else DIM, (rect.x + 48, rect.y + 24), rect.right - 8)
             screen.set_clip(area)
@@ -6505,7 +6509,7 @@ class Editor(LogicEditor):
                                           f"(set to {gun.fire_rate:g} a second)", True, DIM), (card.x, below - 4))
         below = self.draw_gizmo(screen, card, gun)["bottom"]
         box = pygame.Rect(card.x, below + 8, 56, 56)
-        if gun.hitscan:                                 # (no bullet to show: it strikes at once)
+        if self.level.settings.hitscan(gun):            # (no bullet to show: it strikes at once)
             box.h = 0
         else:
             self._draw_bullet(screen, box, ammo)
@@ -6516,7 +6520,7 @@ class Editor(LogicEditor):
                  f"{gun.capacity} round{'s' if gun.capacity != 1 else ''} a magazine, {gun.start_ammo} spare "
                  f"({ammo.name}), {gun.reload_time:g}s to reload",
                  f"a shot every {1 / gun.fire_rate:.2g} s; " + (f"raycast: strikes at once up to {ammo.range:g} cells"
-                                                                 if gun.hitscan else
+                                                                 if self.level.settings.hitscan(gun) else
                                                                  f"bullets fly {ammo.speed:g} cells a second for up to "
                                                                  f"{ammo.range:g} cells"))
         self._draw_wrapped(screen, lines, card.x, box.bottom + 14, card.w)
@@ -7503,7 +7507,7 @@ class Editor(LogicEditor):
                       "projectile": "Projectile: fires as one bullet for now.",
                       "melee": f"Melee: strikes the nearest target within {gun.reach:g} cells, no ammo."}[gun.shot],
                      *(("Raycast: no bullet flies, each shot", "strikes at once (hit effects still play).")
-                       if gun.hitscan else ()),
+                       if self.level.settings.hitscan(gun) else ()),
                      "Click a Sprite row, then an atlas tile,",
                      "to set that picture.", "Hand the gun out with an item whose", "effect is Give a gun.")
         elif ammo is not None:

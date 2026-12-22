@@ -425,7 +425,13 @@ def click(ed, pos, button=1):
 
 
 def row(ed, name):
-    return next(r for r in ed.details_rows() if r.field.key == name)
+    """The Details pane's row `name`, scrolled into view (the pane is short in the test window)."""
+    r = next(r for r in ed.details_rows() if r.field.key == name)
+    pane = ed.details_rect()
+    if r.rect.bottom > pane.bottom:
+        ed.details_scroll += r.rect.bottom - pane.bottom + 4
+        r = next(r for r in ed.details_rows() if r.field.key == name)
+    return r
 
 
 def choose(ed, name, choice):
