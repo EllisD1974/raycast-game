@@ -163,8 +163,9 @@ To build on your own machine (for testing: always the dev version, the latest ta
     uv run build                                            # makes dist/BOP/
     ISCC packaging\installer.iss /DAppVersion=0.8b-dev      # then dist/BOPSetup.exe (Inno Setup 6)
 
-The first start compiles the renderer (about 20 seconds); it is cached in `%LOCALAPPDATA%\raycast-game\numba-cache`, so
-later starts take a second or two. Maps are read from and saved to the `maps` folder next to the programs.
+The first start compiles the renderer (about 20 seconds, behind a "Preparing..." screen); it is cached in
+`%LOCALAPPDATA%\raycast-game\numba-cache`, so later starts take a second or two. Maps are read from and saved to the
+`maps` folder next to the programs.
 
 ## Build for Linux
 

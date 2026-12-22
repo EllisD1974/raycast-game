@@ -23,12 +23,15 @@ Edit the map with:  python map_editor.py
 Debug: python main.py --snapshot out.png [--at X Y ANGLE_RADIANS [--span 0|1]] [--pitch DEGREES]
        (render one frame without a window; --span N stands on floor N, counting from 0)
 
-The first start compiles the renderer with numba (some seconds); later starts use a cache.
+The first start compiles the renderer with numba (about 20 seconds, behind a "Preparing..." screen); later starts use a
+cache.
 """
 import math
 import os
 import sys
+import threading
 import time
+import traceback
 import warnings
 
 import pygame
@@ -45,13 +48,14 @@ from hud import (KICK_DECAY, draw_doors, draw_downed, draw_hud, draw_hurt, draw_
                  draw_rebuild, draw_round, hurt_flash)
 from home import Home
 from mapfile import KOTH_NAMES, MAP_PATH, TEAM_TITLES, load_or_default
-from menu import DIM, GameSettings, Menu
+from menu import DIM, TEXT, GameSettings, Menu
 from physics import look
 from renderer import BACKGROUND, Renderer, fit_rect  # noqa: F401  (re-exported: main.Renderer etc.)
 from session import ClientSession, HostSession, LocalSession
 from sound import Audio
 from sheets import composed_png, watched_files
 from version import label as version_label
+from warmup import warm_up
 from watch import FileWatcher
 from window import maximize
 from world import World
@@ -342,6 +346,46 @@ def apply_settings(settings, screen, mouse=None, audio=None):
     settings.save()
 
 
+def prepare(screen, clock, events=None, work=warm_up):
+    """Show "Preparing..." while `work` (compiling the renderer: about 20 seconds on the first start, a second or two
+    once numba has it cached) runs in the background, so the window keeps answering. Returns False if the window
+    was closed meanwhile."""
+    done = threading.Event()
+    failed = []
+
+    def run():
+        try:
+            work()
+        except Exception:                           # (shown once the screen is gone; the first picture will fail too)
+            failed.append(traceback.format_exc())
+        done.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    backdrop = pygame.Surface((WIDTH, HEIGHT))
+    backdrop.fill(HOME_BACKDROP)
+    title_font, note_font = pygame.font.Font(None, 56), pygame.font.Font(None, 26)
+    events = events or pygame.event.get                 # (tests hand in their own)
+    started = time.monotonic()
+    while not done.is_set():
+        clock.tick(30)
+        for event in events():
+            if event.type in (pygame.QUIT, pygame.WINDOWCLOSE):
+                return False
+        overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)
+        overlay.fill(HOME_BACKDROP)
+        dots = "." * (1 + int(time.monotonic() - started) % 3)
+        title = title_font.render(f"Preparing{dots}", True, TEXT)
+        note = note_font.render("Getting the renderer ready - the first start takes about 20 seconds", True, DIM)
+        middle = overlay.get_rect().center
+        overlay.blit(title, title.get_rect(midleft=(middle[0] - title_font.size("Preparing...")[0] // 2,
+                                                    middle[1] - 20)))     # (the word stays put as the dots change)
+        overlay.blit(note, note.get_rect(center=(middle[0], middle[1] + 24)))
+        screen.show(backdrop, overlay)
+    if failed:
+        print(failed[0], file=sys.stderr)
+    return True
+
+
 def home_screen(screen, clock, graphics, settings, note="", events=None):
     """Show the home screen until the player starts a game. Returns (session, map path) - the path is None for a
     joiner - or None to quit. `note` is shown first (why the last game ended)."""
@@ -620,12 +664,17 @@ def main():
     audio = Audio()
     if os.path.exists(ATLAS_PATH):
         graphics.load(ATLAS_PATH)
-    # Started with --map (the map editor's Play), --host, --join or --snapshot: straight into that game.
-    # Otherwise the home screen, which comes back after each game.
-    if not any(flag in sys.argv for flag in ("--map", "--host", "--join", "--steam-host", "--steam-join", "--snapshot")):
+    snapshot = "--snapshot" in sys.argv
+    if not snapshot:
         maximize(screen.window)      # the game opens maximized; the picture scales to fit
         if settings.fullscreen:
             screen.toggle_fullscreen()
+        if not prepare(screen, clock):
+            pygame.quit()
+            return
+    # Started with --map (the map editor's Play), --host, --join or --snapshot: straight into that game.
+    # Otherwise the home screen, which comes back after each game.
+    if not any(flag in sys.argv for flag in ("--map", "--host", "--join", "--steam-host", "--steam-join", "--snapshot")):
         why = ""
         while True:
             started = home_screen(screen, clock, graphics, settings, why)
@@ -672,7 +721,7 @@ def main():
                                    settings.name)
 
     # `--snapshot out.png` renders one frame and exits (for checking).
-    if "--snapshot" in sys.argv:
+    if snapshot:
         player, world = session.me.body, session.game.world
         at = arg_values("--at", 3)
         if at:
@@ -686,9 +735,6 @@ def main():
         pygame.image.save(graphics.renderer.draw(world, player, session.game.items.sprites(), session.lighting()), arg_values("--snapshot", 1)[0])
         return
 
-    maximize(screen.window)          # the game opens maximized; the picture scales to fit
-    if settings.fullscreen:
-        screen.toggle_fullscreen()
     play(screen, clock, graphics, settings, session, map_path, audio=audio)
     pygame.quit()
 
