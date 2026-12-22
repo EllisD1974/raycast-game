@@ -272,7 +272,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
-                     DEATH_CAM_WHO, DEATH_CAM_WHO_LABELS, MAX_GUN_LIST, MAX_START_ITEMS, START_KIND_LABELS, START_KINDS, StartItem,
+                     DEATH_CAM_WHO, DEATH_CAM_WHO_LABELS, HEALTH_DISPLAYS, HEALTH_DISPLAY_LABELS, MAX_GUN_LIST, MAX_START_ITEMS, START_KIND_LABELS, START_KINDS, StartItem,
                      BOMB_NUMBERS, SITE_NAMES, SPAWN_TEAMS, SPAWN_TEAM_LABELS, CT_TEAM, T_TEAM,
                      ATTACK_KINDS, ATTACK_KIND_LABELS, ATTACK_NUMBERS, ENEMY_NUMBERS, ENEMY_PATHING,
                      ENEMY_PATHING_LABELS, ENEMY_SPAWN, MAX_ATTACKS, MAX_ENEMIES, SPAWNER_TEAMS, ZOMBIE_NUMBERS,
@@ -317,7 +317,8 @@ DEFAULT_SHOW_PREVIEW = True                     # the live 3D view opens with th
 HELD_LABELS = {"held_tile": "Held picture (side)",      # a gun's tile fields other than its sprite, which atlas
                "held_end_tile": "Held picture (end on)",  # clicks set once their row is clicked
                "powa_tile": "Mo-powa sprite", "powa_held_tile": "Mo-powa held picture (side)",
-               "powa_held_end_tile": "Mo-powa held picture (end on)"}
+               "powa_held_end_tile": "Mo-powa held picture (end on)",
+               "icon_tile": "Gun icon", "powa_icon_tile": "Mo-powa icon"}
 USED_ITEMS = ("box", "punch", "juggernaut", "quick_revive", "double_tap", "fast_hands")    # item effects used with E (no Mode)
 PERK_PRICES = {"juggernaut": 2500.0, "quick_revive": 1500.0, "double_tap": 2000.0, "fast_hands": 3000.0}  # what a new perk dispenser costs
 POWA_LABELS = {"damage": "Damage", "fire_rate": "Shots / second", "mag_size": "Rounds / mag",
@@ -1660,7 +1661,9 @@ class Editor(LogicEditor):
                          (lambda v, n=name, c=cast: self.set_gun(n, c(v) if c else v)), **options)
 
         fields = [field("name", "Name", "text"),
-                  field("tile", "Sprite", "tile", int, low=0, high=len(self.tiles) - 1),
+                  field("tile", "In-hand sprite", "tile", int, low=0, high=len(self.tiles) - 1),
+                  field("icon_tile", "Icon (HUD, menus)", "tile", int, low=-1, high=len(self.tiles) - 1,
+                        labels={-1: "same as in-hand"}),
                   field("size", "Sprite size", "num", step=0.5, low=0.2, high=20.0),
                   field("mode", "Fire mode", "enum", choices=GUN_MODES, labels=GUN_MODE_LABELS),
                   field("shot", "Shot type", "enum", choices=SHOT_TYPES, labels=SHOT_LABELS)]
@@ -1738,6 +1741,7 @@ class Editor(LogicEditor):
         fields += [field("powa_tile", "Mo-powa sprite", "tile", int, low=-1, high=last, labels=purple),
                    field("powa_held_tile", "Mo-powa held (side)", "tile", int, low=-1, high=last, labels=purple),
                    field("powa_held_end_tile", "Mo-powa held (end on)", "tile", int, low=-1, high=last, labels=purple),
+                   field("powa_icon_tile", "Mo-powa icon", "tile", int, low=-1, high=last, labels=purple),
                    field("powa_glow", "Mo-powa glow", "enum", choices=glows,
                          labels={g.powa_glow: f"{g.powa_glow} (missing: none)", **self.glow_labels()})]
         return fields
@@ -2622,6 +2626,8 @@ class Editor(LogicEditor):
                 fields.append(field("death_cam_who", "Who can be watched", "enum", choices=DEATH_CAM_WHO,
                                     labels=DEATH_CAM_WHO_LABELS))
         fields += [field("max_health", "Max health", "num", step=10.0, low=1.0, high=10000.0),
+                   field("health_display", "Health shows as", "enum", choices=HEALTH_DISPLAYS,
+                         labels=HEALTH_DISPLAY_LABELS),
                    field("regen_rate", "Regen / second", "num", step=1.0, low=0.0, high=10000.0)]
         if rules.regen_rate > 0:
             fields.append(field("regen_delay", "Regen after (s)", "num", step=1.0, low=0.0, high=60.0))
@@ -4676,7 +4682,7 @@ class Editor(LogicEditor):
             if self.selected_gun() is not None:
                 target = self.tile_target if self.tile_target in HELD_LABELS else "tile"
                 self.set_gun(target, min(picked))
-                self.say(f"{HELD_LABELS.get(target, 'Gun sprite')}: tile {min(picked) + 1}")
+                self.say(f"{HELD_LABELS.get(target, 'In-hand sprite')}: tile {min(picked) + 1}")
             elif self.selected_ammo() is not None:
                 self.set_ammo("tile", min(picked))
                 self.say(f"Bullet sprite: tile {min(picked) + 1}")

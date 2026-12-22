@@ -18,12 +18,12 @@ def price_text(cost, price):
 
 
 def entry_tile(entry, guns):
-    """The atlas tile shown beside an entry: its own, or for a gun with none the gun's picture (-1: none)."""
+    """The atlas tile shown beside an entry: its own, or for a gun with none the gun's icon (-1: none)."""
     if entry.tile >= 0:
         return entry.tile
     if entry.kind == "gun":
         gun = next((g for g in guns if g.name == entry.gun), None)
-        return gun.tile if gun is not None else -1
+        return gun.icon if gun is not None else -1
     return -1
 
 

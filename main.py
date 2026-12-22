@@ -605,7 +605,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                      (view is None or session.id in view.alive) else None, graphics.tiles, kick,
                      money=session.level.uses_money(), score=session.level.uses_score(), team=team,
                      buy_key=rules.buy_menu and not buy.open and (view is None or view.can_buy), level=session.level)
-        draw_round(picture, font, big_font, view, session.id, me, session.level, watching)
+        draw_round(picture, font, big_font, view, session.id, me, session.level, watching, graphics.tiles)
         if hidden is None:
             draw_downed(picture, font, big_font, graphics.renderer, camera, view, session.id, me, session.level)
             draw_rebuild(picture, font, view, session.id, me, session.level)

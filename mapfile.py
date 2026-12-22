@@ -1038,7 +1038,9 @@ class Gun:
     (the editor's Guns section); entities hand them out.
 
     name        what it is called (also how an item that gives it or its ammo refers to it)
-    tile        atlas tile drawn at the bottom of the screen while it is equipped
+    tile        atlas tile drawn at the bottom of the screen while it is equipped (its in-hand picture)
+    icon_tile   atlas tile that stands for it everywhere else it is shown: the HUD's weapon list, the buy menu.
+                -1: its in-hand picture (`tile`)
     size        scale of that picture: 1.0 draws the 32 pixel tile at 1 / 8 of the screen's height
     mode        single: one round per trigger pull, reloaded after every shot (the magazine is one
                 round); semi: one round per trigger pull, as fast as the fire rate allows;
@@ -1092,8 +1094,9 @@ class Gun:
     powa_boost  percent the mo-powa-baby o punch (an item with the "punch" effect) raises the gun's POWA_STATS by
                 (reload time and spread come down by as much: divided by 1 + boost / 100)
     powa        {setting: value} of the POWA_STATS set by hand for the punched gun instead of from the boost
-    powa_tile, powa_held_tile, powa_held_end_tile
-                pictures of the punched gun instead of tile, held_tile and held_end_tile. -1: the gun's own picture,
+    powa_tile, powa_held_tile, powa_held_end_tile, powa_icon_tile
+                pictures of the punched gun instead of tile, held_tile, held_end_tile and icon_tile (a punched gun
+                with no icon of either kind shows its mo-powa in-hand picture). -1: the gun's own picture,
                 turned purple
     powa_glow   the glow the punched gun has: a Glow of the map's by name, DEFAULT_GLOW for the built-in purple
                 MOPOWA_GLOW, or "" for none (see Level.glow_for)
@@ -1138,11 +1141,13 @@ class Gun:
     blast_mult: float = 1.0
     held_tile: int = -1
     held_end_tile: int = -1
+    icon_tile: int = -1
     powa_boost: float = 50.0
     powa: dict = field(default_factory=dict)
     powa_tile: int = -1
     powa_held_tile: int = -1
     powa_held_end_tile: int = -1
+    powa_icon_tile: int = -1
     powa_glow: str = DEFAULT_GLOW
     glow: str = ""
     color: str = "original"
@@ -1154,6 +1159,11 @@ class Gun:
     @property
     def melee(self):
         return self.shot == "melee"
+
+    @property
+    def icon(self):
+        """The atlas tile shown for it outside the hands (the HUD, the buy menu): its icon, else its in-hand picture."""
+        return self.icon_tile if self.icon_tile >= 0 else self.tile
 
     @property
     def hitscan(self):
@@ -1183,11 +1193,12 @@ class Gun:
         return replace(self, **{stat: self.powa_value(stat, boosts) for stat in POWA_STATS}, powa=dict(self.powa),
                        tile=self.powa_tile if self.powa_tile >= 0 else self.tile,
                        held_tile=self.powa_held_tile if self.powa_held_tile >= 0 else self.held_tile,
-                       held_end_tile=self.powa_held_end_tile if self.powa_held_end_tile >= 0 else self.held_end_tile)
+                       held_end_tile=self.powa_held_end_tile if self.powa_held_end_tile >= 0 else self.held_end_tile,
+                       icon_tile=self.powa_icon_tile if self.powa_icon_tile >= 0 else self.icon_tile)
 
     def powa_picture(self, tile):
         """Whether `tile`, a picture of this gun punched, is one of its own mo-powa pictures (not turned purple)."""
-        return tile >= 0 and tile in (self.powa_tile, self.powa_held_tile, self.powa_held_end_tile)
+        return tile >= 0 and tile in (self.powa_tile, self.powa_held_tile, self.powa_held_end_tile, self.powa_icon_tile)
 
     @classmethod
     def from_dict(cls, data):
@@ -1218,10 +1229,12 @@ class Gun:
                    muzzle_offset_x=number("muzzle_offset_x", -10.0, 10.0), muzzle_offset_y=number("muzzle_offset_y", -10.0, 10.0),
                    muzzle_offset_z=number("muzzle_offset_z", -10.0, 10.0), reach=number("reach", 0.2, 10.0),
                    arc=number("arc", 0.0, 180.0), blast_mult=number("blast_mult", 0.0, 1000.0), held_tile=number("held_tile", -1, MAX_TILE, int),
-                   held_end_tile=number("held_end_tile", -1, MAX_TILE, int), powa_boost=number("powa_boost", *POWA_BOOST),
+                   held_end_tile=number("held_end_tile", -1, MAX_TILE, int),
+                   icon_tile=number("icon_tile", -1, MAX_TILE, int), powa_boost=number("powa_boost", *POWA_BOOST),
                    powa=powa_overrides(data.get("powa")), powa_tile=number("powa_tile", -1, MAX_TILE, int),
                    powa_held_tile=number("powa_held_tile", -1, MAX_TILE, int),
                    powa_held_end_tile=number("powa_held_end_tile", -1, MAX_TILE, int),
+                   powa_icon_tile=number("powa_icon_tile", -1, MAX_TILE, int),
                    powa_glow=glow_from(data.get("powa_glow", base.powa_glow)),
                    glow=own_glow_from(data.get("glow", base.glow)), **picture_color_from(data))
 
@@ -1468,6 +1481,8 @@ BUY_COSTS = ("free", "money", "score")
 BUY_COST_LABELS = {"free": "Free", "money": "Money", "score": "Score"}
 DEATH_CAM_WHO = ("team", "all")                 # who a knocked-out player may watch (MapSettings.death_cam_who)
 DEATH_CAM_WHO_LABELS = {"team": "Teammates only", "all": "All teams"}
+HEALTH_DISPLAYS = ("number", "bar", "vignette")   # how the HUD shows a player's health (MapSettings.health_display)
+HEALTH_DISPLAY_LABELS = {"number": "Number", "bar": "Health bar", "vignette": "Red around the screen"}
 BUY_KINDS = ("gun", "item", "health")         # (no ammo: guns come with theirs, filled up each bomb defusal round)
 BUY_KIND_LABELS = {"gun": "A gun", "item": "Inventory item", "health": "Health"}
 MAX_BUY_ITEMS = 40                              # entries a buy menu may have
@@ -1603,6 +1618,8 @@ class MapSettings:
                    teammate's name shows white); coop: everyone on one team
     friendly_fire  whether bullets and blasts hurt teammates (a player's own blast always hurts them)
     max_health     the health every player starts and comes back with
+    health_display how the HUD shows a player's health (HEALTH_DISPLAYS): number: just the number; bar: a health
+                   bar; vignette: a see-through red round the edge of the screen, stronger the less is left
     regen_rate     health a player gets back each second by themselves (0: none), up to their max health; not while
                    downed (zombies) or out
     regen_delay    seconds after being hurt before regen_rate starts giving health back
@@ -1692,6 +1709,7 @@ class MapSettings:
     mode: str = "ffa"
     friendly_fire: bool = False
     max_health: float = 100.0
+    health_display: str = "number"
     regen_rate: float = 0.0
     regen_delay: float = 5.0
     start_money: float = 0.0
@@ -1800,7 +1818,10 @@ class MapSettings:
             start = [{"kind": "gun", "name": gun}] if gun else []
         return cls(mode=data.get("mode") if data.get("mode") in GAME_MODES else base.mode,
                    friendly_fire=bool(data.get("friendly_fire", base.friendly_fire)),
-                   max_health=number("max_health", 1.0, 10000.0), regen_rate=number("regen_rate", 0.0, 10000.0),
+                   max_health=number("max_health", 1.0, 10000.0),
+                   health_display=data.get("health_display") if data.get("health_display") in HEALTH_DISPLAYS
+                   else base.health_display,
+                   regen_rate=number("regen_rate", 0.0, 10000.0),
                    regen_delay=number("regen_delay", 0.0, 60.0), start_money=number("start_money", 0.0, MAX_MONEY),
                    kill_score=number("kill_score", 0.0, MAX_MONEY), kill_money=number("kill_money", 0.0, MAX_MONEY),
                    start_items=[StartItem.from_dict(i) for i in start if isinstance(i, dict)][:MAX_START_ITEMS],

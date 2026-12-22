@@ -4,6 +4,7 @@ and what the player can do."""
 import math
 from dataclasses import astuple
 
+import numpy as np
 import pygame
 
 from bomb import can_defuse, can_plant, clock_text, site_under
@@ -14,7 +15,8 @@ from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
                      nearest_interact)
 from mopowa import TINT, held_glow, picture_color, powa_tint, then, tint_pixels
-from mapfile import CT_TEAM, DEFUSE_KIT, EFFECT_LABELS, KOTH_NAMES, POWER_UP_LABELS, SITE_NAMES, T_TEAM, TEAM_NAMES
+from mapfile import (CT_TEAM, DEFUSE_KIT, EFFECT_LABELS, HEALTH_DISPLAYS, KOTH_NAMES, POWER_UP_LABELS, SITE_NAMES,
+                     T_TEAM, TEAM_NAMES)
 
 TEXT = (255, 255, 255)
 SHADOW = (0, 0, 0)
@@ -38,6 +40,23 @@ KOTH_TEXT = {T_TEAM: (255, 120, 105), CT_TEAM: (140, 180, 255)}
 NEUTRAL = (150, 150, 158)
 DANGER = (255, 80, 60)
 BAR_BACK, BAR_FILL = (20, 20, 24), (250, 210, 90)
+HEALTH_BAR = (90, 6)                   # the health bar's width and height (health_display "bar")
+LOW_HEALTH = 0.25                      # below this share of the most health the red edge beats ("vignette")
+VIGNETTE_CLEAR = 0.45                  # how far from the middle to a corner the red edge starts
+VIGNETTE_MOST = 0.8                    # how strong the red edge is at the edges with no health left (of opaque)
+BADGE = 16                             # a perk's or power-up's icon, pixels a side
+PERK_BADGES = {"juggernaut": ((215, 60, 55), "J"), "quick_revive": ((70, 150, 235), "QR"),
+               "double_tap": ((235, 170, 50), "DT"), "fast_hands": ((90, 205, 110), "FH")}
+POWER_BADGES = {"max_ammo": ((230, 230, 235), "A"), "insta_kill": ((235, 70, 70), "IK"),
+                "double_points": ((250, 210, 70), "x2"), "nuke": ((255, 140, 40), "N"),
+                "carpenter": ((175, 120, 70), "C")}     # (a power-up whose atlas tile is missing)
+POWER_ICON = 18                        # a running power-up's icon, pixels across (its longer side)
+POWER_BLINK = 5.0                      # a power-up with less than this many seconds left blinks
+STRIP_SLOT = (72, 30)                 # the weapon list's gun in hand: the box its picture fits in, pixels
+STRIP_SHRINK = 0.62                    # each slot further from it is drawn this much smaller ...
+STRIP_SMALLEST = 0.32                  # ... down to this share of it
+STRIP_REACH = 110                      # guns further than this above or below it (pixels) are not drawn
+STRIP_EASE = 14.0                      # how fast the list scrolls to the gun taken out (higher: faster)
 
 
 def draw_names(picture, font, renderer, viewer, labels, team):
@@ -200,49 +219,248 @@ def draw_weapon(picture, tiles, state, kick=0.0, glow=None):
     picture.blit(kicked, kicked.get_rect(center=(round(center_x), round(center_y))))
 
 
+_fonts = {}                            # size -> the HUD's own font of that size
+
+
+def hud_font(size):
+    """The default font at `size` (made once, and again after pygame's font module was restarted)."""
+    try:
+        _fonts[size].get_height()
+    except (KeyError, pygame.error):
+        _fonts[size] = pygame.font.Font(None, size)
+    return _fonts[size]
+
+
+def health_color(share):
+    """Green when healthy through yellow to red near death, for `share` (0 to 1) of the most health."""
+    share = max(0.0, min(1.0, share))
+    if share > 0.5:
+        return round(255 * (1.0 - share) * 2), 220, 90
+    return 255, round(220 * share * 2), 70
+
+
+_vignettes = {}                        # picture size -> the red edge (see vignette)
+
+
+def vignette(size):
+    """A red, see-through edge round a picture of `size`: clear in the middle, strongest in the corners."""
+    if size not in _vignettes:
+        width, height = size
+        edge = pygame.Surface(size, pygame.SRCALPHA)
+        edge.fill((*HURT_COLOR, 0))
+        xs = (np.arange(width) + 0.5) / width * 2.0 - 1.0
+        ys = (np.arange(height) + 0.5) / height * 2.0 - 1.0
+        reach = np.sqrt(xs[:, None] ** 2 + ys[None, :] ** 2) / math.sqrt(2.0)       # 0 in the middle, 1 in a corner
+        alpha = np.clip((reach - VIGNETTE_CLEAR) / (1.0 - VIGNETTE_CLEAR), 0.0, 1.0) ** 1.6
+        pixels = pygame.surfarray.pixels_alpha(edge)
+        pixels[...] = (alpha * 255).astype(np.uint8)
+        del pixels
+        _vignettes[size] = edge
+    return _vignettes[size]
+
+
+def draw_health(picture, stats, style):
+    """The player's health, as the map's health_display says: a number or a bar at the bottom left (returns the
+    top of what it drew), or ("vignette") a red edge round the picture that grows as health runs out."""
+    width, height = picture.get_size()
+    share = stats.health / max(1.0, stats.max_health)
+    if style == "vignette":
+        strength = max(0.0, min(1.0, 1.0 - share))
+        if strength > 0.0 and stats.health > 0:
+            if share < LOW_HEALTH:                  # (close to death it beats)
+                strength *= 0.85 + 0.15 * math.sin(pygame.time.get_ticks() / 1000.0 * 6.0)
+            edge = vignette((width, height))
+            edge.set_alpha(round(255 * VIGNETTE_MOST * strength))
+            picture.blit(edge, (0, 0))
+        return height - 6
+    if style == "bar":
+        x, y = 8, height - 8 - HEALTH_BAR[1]
+        pygame.draw.rect(picture, BAR_BACK, (x - 1, y - 1, HEALTH_BAR[0] + 2, HEALTH_BAR[1] + 2))
+        pygame.draw.rect(picture, health_color(share), (x, y, round(HEALTH_BAR[0] * max(0.0, min(1.0, share))),
+                                                        HEALTH_BAR[1]))
+        return y - 3
+    number = hud_font(26)
+    text = str(max(0, math.ceil(stats.health)))
+    y = height - 6 - number.get_height()
+    shown = shadowed(picture, number, text, (8, y), health_color(share) if share < 0.5 else TEXT)
+    shadowed(picture, hud_font(14), "HP", (8 + shown + 3, y + number.get_height() - 14), DIM)
+    return y
+
+
+def perk_badge(perk):
+    """A perk's placeholder icon: a small rounded square in its color with its initials."""
+    key = ("perk", perk)
+    if key not in _badges:
+        color, letters = PERK_BADGES.get(perk, (NEUTRAL, (EFFECT_LABELS.get(perk, perk) or "?")[:1].upper()))
+        _badges[key] = badge(color, letters, BADGE)
+    return _badges[key]
+
+
+_badges = {}                           # (what, which) -> its icon
+
+
+def badge(color, letters, size):
+    """A rounded square of `color`, `size` pixels a side, with `letters` in the middle."""
+    out = pygame.Surface((size, size), pygame.SRCALPHA)
+    pygame.draw.rect(out, SHADOW, (0, 0, size, size), border_radius=3)
+    pygame.draw.rect(out, color, (1, 1, size - 2, size - 2), border_radius=3)
+    font = hud_font(size + 1 if len(letters) == 1 else size - 2)
+    label = font.render(letters, True, SHADOW)
+    out.blit(label, label.get_rect(center=(size / 2, size / 2 + 1)))
+    return out
+
+
+def draw_perks(picture, perks, bottom):
+    """The player's perks as a row of small icons at the bottom left, their bottom at `bottom`; returns the top."""
+    if not perks:
+        return bottom
+    top = bottom - BADGE
+    for i, perk in enumerate(perks):
+        picture.blit(perk_badge(perk), (8 + i * (BADGE + 3), top))
+    return top - 4
+
+
+def gun_icon(tiles, state, width, height):
+    """The gun's icon (Gun.icon) for the weapon list: cropped to what is drawn in its tile, in its own colors (purple once
+    punched), scaled (crisp pixels) to fit `width` x `height`; None for a gun with no picture."""
+    gun = state.gun
+    if not tiles:
+        return None
+    tile = tiles[max(0, min(gun.icon, len(tiles) - 1))]
+    tint = then(picture_color(gun), powa_tint(state.powa_tint) if state.powered and not gun.powa_picture(gun.icon)
+                else None)
+    key = (id(tile), gun.icon, tint, width, height)
+    if key not in _icons:
+        if len(_icons) > 128:
+            _icons.clear()
+        box = tile.get_bounding_rect()
+        if box.w == 0 or box.h == 0:
+            _icons[key] = None
+        else:
+            scale = min(width / box.w, height / box.h)
+            art = pygame.transform.scale(tile.subsurface(box), (max(1, round(box.w * scale)),
+                                                                max(1, round(box.h * scale))))
+            if tint is not None:
+                pixels = pygame.surfarray.pixels3d(art)
+                pixels[...] = tint_pixels(pixels, tint)
+                del pixels
+            _icons[key] = art
+    return _icons[key]
+
+
+_icons = {}                            # (tile, gun tile, tint, width, height) -> gun_icon's answer
+_strip = {"inventory": None, "focus": 0.0, "ticks": 0}   # where the weapon list is scrolled to (it eases along)
+
+
+def strip_scale(distance):
+    """How big a gun `distance` slots from the one in hand is drawn in the weapon list, of the one in hand."""
+    return max(STRIP_SMALLEST, STRIP_SHRINK ** abs(distance))
+
+
+def strip_offset(distance):
+    """How far (in slot heights of the one in hand) a gun `distance` slots away sits from the one in hand: each
+    slot as far from the next as half their two sizes, so the shrinking ones close up."""
+    steps, part = int(abs(distance)), abs(distance) % 1.0
+    offset = sum((strip_scale(k) + strip_scale(k + 1)) / 2 for k in range(steps))
+    offset += part * (strip_scale(steps) + strip_scale(steps + 1)) / 2
+    return math.copysign(offset, distance)
+
+
+def draw_weapon_list(picture, tiles, inventory, middle):
+    """The guns carried, as a column of their pictures at the right edge centered at `middle`: the one in hand
+    biggest, the others shrinking and fading the further they are from it in the list, which scrolls smoothly as
+    the player switches."""
+    if not inventory.guns:
+        return
+    now = pygame.time.get_ticks()
+    target = inventory.equipped if inventory.equipped is not None else _strip["focus"]
+    if _strip["inventory"] is not inventory:                # (another player's, or a new game: no scrolling over)
+        _strip.update(inventory=inventory, focus=float(target or 0))
+    else:
+        step = 1.0 - math.exp(-STRIP_EASE * max(0, now - _strip["ticks"]) / 1000.0)
+        _strip["focus"] += (target - _strip["focus"]) * step
+    _strip["ticks"] = now
+    focus = min(max(_strip["focus"], 0.0), len(inventory.guns) - 1.0)
+    small = hud_font(14)
+    right = picture.get_width() - 8
+    for slot, state in enumerate(inventory.guns):
+        distance = slot - focus
+        scale = strip_scale(distance)
+        y = middle + strip_offset(distance) * STRIP_SLOT[1]
+        if abs(y - middle) > STRIP_REACH:
+            continue
+        held = slot == inventory.equipped
+        fade = 1.0 if held else max(0.25, 0.75 * scale)
+        art = gun_icon(tiles, state, round(STRIP_SLOT[0] * scale), round(STRIP_SLOT[1] * scale * 0.8))
+        if art is None:                                     # (no picture: its name, small)
+            art = small.render(state.gun.name, True, HIGHLIGHT if held else DIM)
+        art = art.copy()
+        art.set_alpha(round(255 * fade))
+        shade = pygame.mask.from_surface(art).to_surface(setcolor=(0, 0, 0, round(160 * fade)), unsetcolor=(0, 0, 0, 0))
+        place = art.get_rect(midright=(right, round(y)))
+        picture.blit(shade, place.move(1, 1))
+        picture.blit(art, place)
+        if held and state.powered and state.powa_level > 1:
+            shadowed(picture, small, f"Lv {state.powa_level}", (place.left - 4 - small.size(f"Lv {state.powa_level}")[0],
+                                                                place.centery - 6), PERK)
+
+
+def draw_ammo(picture, state):
+    """The gun in hand's rounds at the bottom right: those ready large, the spare ones small after them (or that it
+    is reloading). Nothing for a melee weapon."""
+    if state is None or state.gun.melee:
+        return
+    number, small = hud_font(26), hud_font(16)
+    right, bottom = picture.get_width() - 8, picture.get_height() - 6
+    spare = f"/{state.reserve}"
+    x = right - small.size(spare)[0]
+    shadowed(picture, small, spare, (x, bottom - small.get_height()), DIM)
+    if state.reloading:
+        text, color, font = "reloading", DIM, small
+    else:
+        text = str(state.mag)
+        color = DANGER if state.mag == 0 else HIGHLIGHT if state.mag <= state.gun.capacity // 4 else TEXT
+        font = number
+    shadowed(picture, font, text, (x - 2 - font.size(text)[0], bottom - font.get_height() + (2 if font is number else 0)),
+             color)
+
+
 def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0, money=False, team=None, buy_key=False,
              score=True, level=None):
     """`score` and `money` show the player's score and money (on maps where they mean something), `team` their team
-    (None: not on one), and `buy_key` a reminder that B opens the buy menu. The player's perks are listed under them.
-    `level` gives the gun in their hands its glow (Level.glow_of)."""
-    shadowed(picture, font, f"Health {math.ceil(stats.health)}", (8, 8))
-    y = 26
-    if score:
-        shadowed(picture, font, f"Score {stats.score:g}", (8, y))
-        y += 18
+    (None: not on one), and `buy_key` a reminder that B opens the buy menu. Health is at the bottom left (shown as
+    the map's health_display says), the perks above it; the guns carried at the right with the rounds of the one in
+    hand under them. `level` gives the gun in their hands its glow (Level.glow_of)."""
+    width, height = picture.get_size()
+    style = level.settings.health_display if level is not None else HEALTH_DISPLAYS[0]
+    top = draw_health(picture, stats, style)
+    top = draw_perks(picture, stats.perks, top)
+    small = hud_font(16)
+    y = 6
     if money:
-        shadowed(picture, font, f"Money ${stats.money:g}", (8, y), HIGHLIGHT)
-        y += 18
+        shadowed(picture, hud_font(22), f"${stats.money:g}", (8, y), HIGHLIGHT)
+        y += 17
+    if score:
+        shadowed(picture, small, f"{stats.score:g} pts", (8, y), TEXT if not money else DIM)
+        y += 13
     if team is not None:
-        shadowed(picture, font, team if isinstance(team, str) else f"Team {team}", (8, y), DIM)
-        y += 18
-    if stats.perks:
-        shadowed(picture, font, "Perks: " + ", ".join(EFFECT_LABELS.get(p, p) for p in stats.perks), (8, y), PERK)
-        y += 18
+        shadowed(picture, small, team if isinstance(team, str) else f"Team {team}", (8, y), DIM)
+        y += 13
     if buy_key:
-        shadowed(picture, font, "B: buy menu", (8, y), DIM)
+        shadowed(picture, small, "B  buy", (8, y), DIM)
     if message:
-        shadowed(picture, font, message, (picture.get_width() // 2, picture.get_height() // 2 + 40),
-                 HIGHLIGHT, center=True)
+        shadowed(picture, font, message, (width // 2, height // 2 + 40), HIGHLIGHT, center=True)
     if inventory is None:
         return
-    y = picture.get_height() - 8
-    for name, count in sorted(inventory.items.items(), reverse=True):          # carried items, bottom left
-        y -= 18
-        shadowed(picture, font, f"{name} x{count}", (8, y), DIM)
-    if inventory.items:
-        shadowed(picture, font, "Inventory", (8, y - 18), HIGHLIGHT)
-    for slot, state in enumerate(inventory.guns):                              # the guns, top right
-        out = slot == inventory.equipped
-        name = state.gun.name + (f" (mo-powa {state.powa_level})" if state.powered and state.powa_level > 1 else "")
-        text = f"{slot + 1} {name}  {ammo_text(state)}".rstrip()
-        label = font.render(text, True, HIGHLIGHT if out else DIM)
-        shadowed(picture, font, text, (picture.get_width() - label.get_width() - 8, 8 + slot * 18),
-                 HIGHLIGHT if out else DIM)
+    for name, count in sorted(inventory.items.items(), reverse=True):          # carried items, over the perks
+        top -= 13
+        shadowed(picture, small, f"{name} x{count}" if count != 1 else name, (8, top), DIM)
+    current = inventory.current()
     if tiles is not None:
-        current = inventory.current()
         glow = held_glow(level, current) if level is not None else None
         draw_weapon(picture, tiles, current, kick, glow)
+    draw_weapon_list(picture, tiles, inventory, height - 70)
+    draw_ammo(picture, current)
 
 
 def draw_bar(picture, font, text, share):
@@ -254,10 +472,11 @@ def draw_bar(picture, font, text, share):
     shadowed(picture, font, text, (WIDTH // 2, y - 18), center=True)
 
 
-def draw_round(picture, font, big, view, me_id, me, level, watching=None):
+def draw_round(picture, font, big, view, me_id, me, level, watching=None, tiles=None):
     """Bomb defusal: the score and the timer at the top, the round's result in the middle, and what this player can
     do (or who they are watching while out of the round). `view` is the bomb.RoundView, `me` their PlayerState.
-    King of the Hill (a koth.HillView) is drawn by draw_hill instead."""
+    King of the Hill (a koth.HillView) is drawn by draw_hill instead. `tiles` (the atlas's) draw zombies'
+    power-ups."""
     if view is None:
         return
     if isinstance(view, HillView):
@@ -267,7 +486,7 @@ def draw_round(picture, font, big, view, me_id, me, level, watching=None):
         draw_respawn(picture, font, view, me_id, watching)
         return
     if isinstance(view, ZombieView):
-        draw_zombies(picture, font, big, view, me_id, watching, level)
+        draw_zombies(picture, font, big, view, me_id, watching, level, tiles)
         return
     if isinstance(view, GunGameView):
         draw_gungame(picture, font, big, view, me_id, watching)
@@ -320,10 +539,49 @@ def draw_round(picture, font, big, view, me_id, me, level, watching=None):
                  TEAM_COLORS[T_TEAM], center=True)
 
 
-def draw_zombies(picture, font, big, view, me_id, watching=None, level=None):
+def power_icon(kind, level, tiles):
+    """A power-up's small icon: its picture in the atlas (the map's <kind>_tile), or a placeholder badge."""
+    tile = getattr(level.settings, f"{kind}_tile", -1) if level is not None else -1
+    key = ("power", kind, tile, id(tiles[tile]) if tiles and 0 <= tile < len(tiles) else None)
+    if key not in _badges:
+        art = None
+        if key[3] is not None:
+            box = tiles[tile].get_bounding_rect()
+            if box.w and box.h:
+                scale = POWER_ICON / max(box.w, box.h)
+                art = pygame.transform.scale(tiles[tile].subsurface(box), (max(1, round(box.w * scale)),
+                                                                           max(1, round(box.h * scale))))
+        if art is None:
+            color, letters = POWER_BADGES.get(kind, (NEUTRAL, POWER_UP_LABELS.get(kind, kind)[:1]))
+            art = badge(color, letters, BADGE)
+        _badges[key] = art
+    return _badges[key]
+
+
+def draw_powers(picture, powers, level, tiles, top):
+    """The power-ups running (insta-kill, double points) as a row of small icons centered at the top, `top` down,
+    each with its seconds left under it; one about to run out blinks."""
+    if not powers:
+        return
+    small = hud_font(14)
+    kinds = sorted(powers)
+    gap = POWER_ICON + 8
+    x = WIDTH // 2 - (len(kinds) * gap - 8) // 2
+    blink = (pygame.time.get_ticks() // 200) % 2 == 0
+    for kind in kinds:
+        left = powers[kind]
+        if left > POWER_BLINK or blink:
+            art = power_icon(kind, level, tiles)
+            picture.blit(art, art.get_rect(center=(x + POWER_ICON // 2, top + POWER_ICON // 2)))
+        shadowed(picture, small, str(max(1, math.ceil(left))), (x + POWER_ICON // 2, top + POWER_ICON + 1), DIM,
+                 center=True)
+        x += gap
+
+
+def draw_zombies(picture, font, big, view, me_id, watching=None, level=None, tiles=None):
     """Zombies: the round at the top (in red) with how many enemies are left, or the countdown to the next round,
-    and under them the map's counters that show ("Fuses 2/4") and the power-ups running ("Insta-kill 23"); the
-    round's news in the middle; and, for a player who is out, that they are back next round."""
+    and under them the map's counters that show ("Fuses 2/4") and icons of the power-ups running (with their
+    seconds left); the round's news in the middle; and, for a player who is out, that they are back next round."""
     middle = WIDTH // 2
     if view.number:
         shadowed(picture, big, f"Round {view.number}", (middle, 6), DANGER, center=True)
@@ -341,10 +599,7 @@ def draw_zombies(picture, font, big, view, me_id, watching=None, level=None):
             text = f"{counter.label or counter.name} {value:g}" + (f"/{counter.goal:g}" if counter.goal else "")
             shadowed(picture, font, text, (middle, y), HIGHLIGHT, center=True)
             y += 18
-    for kind, left in sorted(view.powers.items()):     # (insta-kill and double points, while they last)
-        shadowed(picture, font, f"{POWER_UP_LABELS.get(kind, kind)} {max(1, math.ceil(left))}", (middle, y), PERK,
-                 center=True)
-        y += 18
+    draw_powers(picture, view.powers, level, tiles, y + 2)
     if view.message and view.message_left > 0:
         shadowed(picture, big, view.message, (middle, HEIGHT // 2 - 70), HIGHLIGHT, center=True)
     if me_id not in view.alive and view.phase != "over":
