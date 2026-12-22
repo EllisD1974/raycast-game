@@ -270,7 +270,7 @@ from constants import FOV_DEG, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIG
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, MAX_REPEAT_LEVEL, LEVEL_TINTS, PunchLevel, POWA_BOOST, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, MAX_REPEAT_LEVEL, LEVEL_TINTS, PunchLevel, POWA_BOOST, SCOPE_ZOOM, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -289,6 +289,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
 from buymenu import entry_tile, price_text
 import details
 import hud
+from menu import GameSettings
 from mopowa import TINT, picture_color, then
 from entities import describe
 from details import PANE_WIDTH, Field
@@ -785,6 +786,7 @@ class Editor(LogicEditor):
         self.show_preview = DEFAULT_SHOW_PREVIEW
         self.preview = None                     # the live 3D view; built the first time it is shown
         self.look_drag = False                  # dragging inside the 3D view turns the camera
+        self.look_speed = MOUSE_SENSITIVITY     # ... by this much per pixel (the player's game sensitivity)
         self.camera_drag = False                # Camera tool: placing / aiming from the map
         self.fit_view()
 
@@ -1709,8 +1711,13 @@ class Editor(LogicEditor):
                        field("spread", "Spread", "num", step=0.5, low=0.0, high=45.0, unit=" deg"),
                        field("bullet_offset_x", "Bullets ahead", "num", step=0.05, low=-5.0, high=5.0),
                        field("bullet_offset_y", "Bullets right", "num", step=0.05, low=-5.0, high=5.0),
-                       field("bullet_offset_z", "Bullets up", "num", step=0.05, low=-5.0, high=5.0)]
-        names = ("",) + tuple(a.name for a in self.level.ammo_types)
+                       field("bullet_offset_z", "Bullets up", "num", step=0.05, low=-5.0, high=5.0),
+                       field("scope", "Scope", "enum", choices=(False, True),
+                             labels={False: "None", True: "Right mouse zooms in"})]
+            if g.scope:
+                fields.append(field("scope_zoom", "Scope zoom", "num", step=0.5, low=SCOPE_ZOOM[0], high=SCOPE_ZOOM[1],
+                                    unit="x"))
+        names =("",) + tuple(a.name for a in self.level.ammo_types)
         fields.append(field("ammo", "Hits like ammo" if g.melee else "Ammo type", "enum", choices=names,
                             labels={"": "(none)" if g.melee else "(default bullet)", **{n: n for n in names}}))
         fields.append(field("muzzle", "Muzzle effect", "enum", choices=self.effect_choices(),
@@ -2617,6 +2624,12 @@ class Editor(LogicEditor):
                          (lambda v, n=name: self.set_rule(n, v)), **options)
 
         fields = [field("mode", "Game mode", "enum", choices=GAME_MODES, labels=GAME_MODE_LABELS)]
+        lobbies = [n for n in map_files(self.map_folder()) if n != os.path.basename(self.path)]
+        labels = {"": "(none)", **{n: n for n in lobbies}}
+        if rules.lobby_map and rules.lobby_map not in lobbies:     # (named, but not in the folder)
+            lobbies.append(rules.lobby_map)
+            labels[rules.lobby_map] = f"{rules.lobby_map} (missing)"
+        fields.append(field("lobby_map", "Lobby map", "enum", choices=("",) + tuple(lobbies), labels=labels))
         if rules.mode not in ("ffa", "gungame"):
             fields.append(field("friendly_fire", "Friendly fire", "enum", choices=(False, True),
                                 labels={False: "Off", True: "On"}))
@@ -5487,6 +5500,7 @@ class Editor(LogicEditor):
         if self.over_preview() and e.pos[1] >= TOOLBAR_H:
             if e.button == 1 and self.preview_rect().collidepoint(e.pos):
                 self.look_drag = True
+                self.look_speed = MOUSE_SENSITIVITY * GameSettings.load().sensitivity   # (as last set in the game)
             return
         if e.button == 1 and e.pos[1] < TOOLBAR_H:
             for rect, _label, action in self.layout():
@@ -5567,7 +5581,7 @@ class Editor(LogicEditor):
         elif self.curve_drag is not None:
             self.curve_move(e.pos)
         elif self.look_drag and self.preview is not None:
-            self.preview.look(e.rel[0] * MOUSE_SENSITIVITY, -e.rel[1] * MOUSE_SENSITIVITY)
+            self.preview.look(e.rel[0] * self.look_speed, -e.rel[1] * self.look_speed)
         elif self.camera_drag and self.preview is not None:
             self.preview.aim(*self.map_point(e.pos))
         elif self.atlas_pan:
@@ -7326,6 +7340,8 @@ class Editor(LogicEditor):
         if rules.has_waiting():
             who = "everyone" if rules.mode in ("ffa", "gungame") else DEATH_CAM_WHO_LABELS[rules.death_cam_who].lower()
             text += f"   death cam: {who}" if rules.death_cam else "   no death cam"
+        if rules.lobby_map:
+            text += f"   lobby: {rules.lobby_map}"
         return text
 
     def buy_summary(self):

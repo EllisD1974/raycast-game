@@ -114,6 +114,7 @@ POWA_STATS = {                                  # a gun's settings the mo-powa-b
     "blast_mult": (0.0, 1000.0, float, 1),
 }
 POWA_BOOST = (0.0, 1000.0)                      # a gun's mo-powa boost, percent: (lowest, highest)
+SCOPE_ZOOM = (1.5, 20.0)                        # how many times a gun's scope magnifies the view: (lowest, highest)
 MAX_POWA_LEVELS = 10                            # the most levels a mo-powa-baby o punch may list (the first too)
 MAX_REPEAT_LEVEL = 99                           # ... and the highest a gun goes when its last level repeats
 POWA_PURPLE = (150, 60, 230)                    # the purple a punched gun turns toward (mopowa.POWA_COLOR)
@@ -1106,7 +1107,11 @@ class Gun:
                 default): punched, its powa_glow takes over unless that is none (see Level.glow_of)
     color       original: its pictures as drawn; hue: their colors turned round the color wheel by `hue`; rgb:
                 their colors multiplied by the tint (tint_r, tint_g, tint_b), as a particle effect's Color does it
-    hue, tint_r, tint_g, tint_b   (see Effect)"""
+    hue, tint_r, tint_g, tint_b   (see Effect)
+    scope       true: holding the right mouse button looks down its scope (not a melee weapon): the view is
+                magnified `scope_zoom` times, with the scope's black ring and cross over it and the gun out of
+                sight, and the mouse turns the view slower by as much. A reload takes the eye off the scope
+    scope_zoom  how many times the scope magnifies the view"""
     name: str = "Pistol"
     tile: int = 16
     size: float = 5.0
@@ -1157,6 +1162,8 @@ class Gun:
     tint_r: int = 255
     tint_g: int = 255
     tint_b: int = 255
+    scope: bool = False
+    scope_zoom: float = 4.0
 
     @property
     def melee(self):
@@ -1166,6 +1173,11 @@ class Gun:
     def icon(self):
         """The atlas tile shown for it outside the hands (the HUD, the buy menu): its icon, else its in-hand picture."""
         return self.icon_tile if self.icon_tile >= 0 else self.tile
+
+    @property
+    def scoped(self):
+        """Whether it has a scope to look down (a melee weapon never has)."""
+        return self.scope and not self.melee
 
     @property
     def hitscan(self):
@@ -1238,7 +1250,8 @@ class Gun:
                    powa_held_end_tile=number("powa_held_end_tile", -1, MAX_TILE, int),
                    powa_icon_tile=number("powa_icon_tile", -1, MAX_TILE, int),
                    powa_glow=glow_from(data.get("powa_glow", base.powa_glow)),
-                   glow=own_glow_from(data.get("glow", base.glow)), **picture_color_from(data))
+                   glow=own_glow_from(data.get("glow", base.glow)), scope=bool(data.get("scope", False)),
+                   scope_zoom=number("scope_zoom", *SCOPE_ZOOM), **picture_color_from(data))
 
 
 def powa_overrides(data):
@@ -1485,6 +1498,7 @@ GAME_MODE_LABELS = {"ffa": "Free for all", "teams": "Two teams", "coop": "Co-op"
                     "koth": "King of the Hill", "zombies": "Zombies", "gungame": "Gun Game"}
 BUY_COSTS = ("free", "money", "score")
 BUY_COST_LABELS = {"free": "Free", "money": "Money", "score": "Score"}
+MAX_LOBBY_NAME = 128                            # characters in a lobby map's file name (MapSettings.lobby_map)
 DEATH_CAM_WHO = ("team", "all")                 # who a knocked-out player may watch (MapSettings.death_cam_who)
 DEATH_CAM_WHO_LABELS = {"team": "Teammates only", "all": "All teams"}
 BULLET_MODES = ("per_gun", "raycast", "fly")    # whether bullets fly or strike at once (MapSettings.bullets)
@@ -1649,6 +1663,9 @@ class MapSettings:
                    through their eyes; off, they only see where they were knocked out
     death_cam_who  team: only their teammates can be watched; all: their teammates first, then the other team (free
                    for all has no teammates: everyone can be watched)
+    lobby_map      the file name of another map in this map's folder ("" for none): hosting this map starts everyone
+                   there, until they have all been ready for lobby.READY_TIME seconds, then moves them all here (see
+                   lobby.py; that map's own lobby_map is not used)
 
     Bomb defusal (mode "bomb", see bomb.py): team 1 (T) plants the bomb in a bomb site (the site layer), team 2 (CT)
     stops them or defuses it. Times are in seconds, distances in cells, and the defaults are Counter-Strike's.
@@ -1738,6 +1755,7 @@ class MapSettings:
     respawn_delay: float = 0.0
     death_cam: bool = True
     death_cam_who: str = "team"
+    lobby_map: str = ""
     freeze_time: float = 15.0
     round_time: float = 115.0
     buy_time: float = 20.0
@@ -1862,6 +1880,7 @@ class MapSettings:
                    death_cam=bool(data.get("death_cam", base.death_cam)),
                    death_cam_who=data.get("death_cam_who") if data.get("death_cam_who") in DEATH_CAM_WHO
                    else base.death_cam_who,
+                   lobby_map=lobby_file(data.get("lobby_map")),
                    bomb_effect=str(data.get("bomb_effect", ""))[:MAX_NAME],
                    bomb_light=str(data.get("bomb_light", ""))[:MAX_NAME],
                    **{key: number(key, low, high) for key, (low, high) in BOMB_NUMBERS.items()},
@@ -1874,6 +1893,13 @@ class MapSettings:
                       for name, default in ZOMBIE_CURVES.items()},
                    **{key: number(key, low, high) for key, (low, high) in ZOMBIE_NUMBERS.items()},
                    **{f"{name}_tile": number(f"{name}_tile", -1, MAX_TILE, int) for name in POWER_UPS + PERKS})
+
+
+def lobby_file(name):
+    """A lobby map's file name as it may be used: a .json file name with no folder in it ("" for anything else)."""
+    if not isinstance(name, str) or not name.lower().endswith(".json") or len(name) > MAX_LOBBY_NAME:
+        return ""
+    return name if os.path.basename(name.replace("\\", "/")) == name else ""
 
 
 def mounted_position(cx, cy, wall):

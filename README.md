@@ -135,7 +135,14 @@ The host can also move everyone to another map while playing: Esc opens the menu
 Change map** lists the maps in the current map's folder. Everyone switches over the same way, without
 rejoining, and the host's live reload then follows the new map.
 
-In the game, Esc opens a menu: **Resume**, **Settings** (mouse sensitivity and fullscreen, kept between runs),
+**Lobby**: a map's **Lobby map** setting (Map settings, any other map in the same folder) makes a hosted game start
+everyone in that map instead. Each player presses `F` when they are ready (and again to unready); the top of the screen
+shows how many are ready. Once everyone has been ready for 10 seconds in a row the game starts: everyone moves to the
+hosted map the same way as a Change map. Someone joining, or unreadying, stops the countdown until all are ready again.
+Players knocked out in the lobby come straight back. Playing alone, and the editor's Play, go straight to the map.
+
+In the game, Esc opens a menu: **Resume**, **Settings** (mouse sensitivity, volume and fullscreen, kept between runs in
+`%LOCALAPPDATA%\raycast-game\game.json`; the map editor's 3D view turns by the same sensitivity),
 **Host settings** (for the host) and **Leave game** (back to the home screen; **Exit game** when the game was
 started straight into a map). Playing alone, the menu pauses the game; in a hosted game
 it carries on for everyone else.
@@ -157,6 +164,11 @@ button starts the game next to it). The flags work as on the command line, e.g. 
 
 The version comes from the git tag: built from a tag such as `v0.8b`, the programs are version `0.8b`; built from
 anything else, they are the next dev version (`0.9b-dev`). It shows on the home screen and in the window titles.
+
+From the command line (with the GitHub CLI, `gh auth login` once), the files are saved in `dist/ci/`:
+
+    uv run ci-build                                         # runs the workflow on main, waits, downloads both
+    uv run ci-download                                      # downloads both from the latest successful run
 
 To build on your own machine (for testing: always the dev version, the latest tag one minor version on):
 
@@ -389,6 +401,7 @@ The editor's **Map settings** section (`J`) says how a map is played; the settin
 | --- | --- |
 | Game mode | **Free for all** (everyone against everyone), **Two teams** (players are split between team 1 and team 2 as they join; a teammate's name shows white), **Co-op** (everyone on one team), **Bomb defusal** (rounds, as in Counter-Strike: see below) or **King of the Hill** (a capture point, as in Team Fortress 2: see below), **Zombies** or **Gun Game** (a kill moves you to the next gun on a list: see below) |
 | Friendly fire | whether bullets and blasts hurt teammates (your own blast always hurts you) |
+| Lobby map | another map in this map's folder where everyone waits, when this map is hosted, until all are ready (see Multiplayer); **(none)** starts straight away |
 | Max health | the health every player starts and comes back with |
 | Start money | money a player has when they join |
 | Score / kill, Money / kill | what knocking out an opponent earns |

@@ -10,6 +10,7 @@ import pygame
 import pytest
 
 import main
+import menu as menu_module
 import net
 from game import Game, Inputs
 from mapfile import Entity, Level, save_level
@@ -128,6 +129,11 @@ def test_the_sensitivity_can_be_typed_and_is_held_to_the_range():
     type_keys(menu, "0.75")
     assert mouse(menu, pygame.MOUSEBUTTONDOWN, (5, 5)) == "settings"    # clicking away keeps it
     assert settings.sensitivity == 0.75
+
+
+def test_tests_never_touch_the_players_own_settings_file():
+    assert menu_module.SETTINGS_PATH != os.path.join(
+        os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".config"), "raycast-game", "game.json")
 
 
 def test_fullscreen_toggles_and_back_returns():

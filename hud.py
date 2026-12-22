@@ -11,6 +11,7 @@ from bomb import can_defuse, can_plant, clock_text, site_under
 from constants import HEIGHT, WIDTH
 from gungame import GunGameView
 from koth import HillView, on_hill
+from lobby import LobbyView
 from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
                      nearest_interact)
@@ -58,6 +59,9 @@ STRIP_SLOT = (72, 30)                 # the weapon list's gun in hand: the box i
 STRIP_SHRINK = 0.62                    # each slot further from it is drawn this much smaller ...
 STRIP_SMALLEST = 0.32                  # ... down to this share of it
 STRIP_REACH = 110                      # guns further than this above or below it (pixels) are not drawn
+SCOPE_RADIUS = 0.47                    # the scope's clear circle, of the picture's height across from the middle
+SCOPE_RING = (12, 12, 14)              # the black round the scope's circle, and its cross
+SCOPE_GAP = 0.08                       # the scope's cross leaves this much of its circle clear in the middle
 STRIP_EASE = 14.0                      # how fast the list scrolls to the gun taken out (higher: faster)
 
 
@@ -219,6 +223,41 @@ def draw_weapon(picture, tiles, state, kick=0.0, glow=None):
     kicked = pygame.transform.scale(art, (round(art.get_width() * grow), round(art.get_height() * grow)))
     kicked = pygame.transform.rotate(kicked, -recoil * KICK_TILT)      # (crisp pixels, as weapon_picture)
     picture.blit(kicked, kicked.get_rect(center=(round(center_x), round(center_y))))
+
+
+def scope_zoom(state, aiming):
+    """How many times the view is magnified: the scope's zoom of the gun in hand (a GunState, or None) while `aiming`
+    (the right mouse button held) down a gun that has one and is not reloading, else 1."""
+    if not aiming or state is None or not state.gun.scoped or state.reloading:
+        return 1.0
+    return state.gun.scope_zoom
+
+
+_scopes = {}                           # picture size -> the scope's ring and cross (see scope_picture)
+
+
+def scope_picture(size):
+    """The look down a scope over a picture of `size`: black all round a clear circle, with a thin cross over it
+    that leaves the middle clear."""
+    if size not in _scopes:
+        width, height = size
+        ring = pygame.Surface(size, pygame.SRCALPHA)
+        ring.fill((*SCOPE_RING, 255))
+        center, radius = (width // 2, height // 2), round(height * SCOPE_RADIUS)
+        pygame.draw.circle(ring, (0, 0, 0, 0), center, radius)
+        gap = round(radius * SCOPE_GAP)
+        for start, end in (((center[0] - radius, center[1]), (center[0] - gap, center[1])),
+                           ((center[0] + gap, center[1]), (center[0] + radius, center[1])),
+                           ((center[0], center[1] - radius), (center[0], center[1] - gap)),
+                           ((center[0], center[1] + gap), (center[0], center[1] + radius))):
+            pygame.draw.line(ring, (*SCOPE_RING, 255), start, end)
+        _scopes[size] = ring
+    return _scopes[size]
+
+
+def draw_scope(picture):
+    """Black out all but the scope's circle of `picture`, with its cross (looking down a gun's scope)."""
+    picture.blit(scope_picture(picture.get_size()), (0, 0))
 
 
 _fonts = {}                            # size -> the HUD's own font of that size
@@ -446,11 +485,12 @@ def draw_ammo(picture, state):
 
 
 def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0, money=False, team=None, buy_key=False,
-             score=True, level=None):
+             score=True, level=None, scoped=False):
     """`score` and `money` show the player's score and money (on maps where they mean something), `team` their team
     (None: not on one), and `buy_key` a reminder that B opens the buy menu. Health is at the bottom left (shown as
     the map's health_display says), the perks above it; the guns carried at the right with the rounds of the one in
-    hand under them. `level` gives the gun in their hands its glow (Level.glow_of)."""
+    hand under them. `level` gives the gun in their hands its glow (Level.glow_of). `scoped`: looking down the gun's
+    scope, so the gun in their hands is not drawn."""
     width, height = picture.get_size()
     style = level.settings.health_display if level is not None else HEALTH_DISPLAYS[0]
     top = draw_health(picture, stats, style)
@@ -476,7 +516,7 @@ def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0
         top -= 13
         shadowed(picture, small, f"{name} x{count}" if count != 1 else name, (8, top), DIM)
     current = inventory.current()
-    if tiles is not None:
+    if tiles is not None and not scoped:
         glow = held_glow(level, current) if level is not None else None
         draw_weapon(picture, tiles, current, kick, glow)
     draw_weapon_list(picture, tiles, inventory, height - 70)
@@ -510,6 +550,9 @@ def draw_round(picture, font, big, view, me_id, me, level, watching=None, tiles=
         return
     if isinstance(view, GunGameView):
         draw_gungame(picture, font, big, view, me_id, watching)
+        return
+    if isinstance(view, LobbyView):
+        draw_lobby(picture, font, big, view, me_id)
         return
     settings = level.settings
     middle = WIDTH // 2
@@ -751,6 +794,23 @@ def draw_respawn(picture, font, view, me_id, watching=None):
     if watching:
         text += f" - watching {watching} (left / right click: next / previous)"
     shadowed(picture, font, text, (WIDTH // 2, HEIGHT - 70), DIM, center=True)
+
+
+def draw_lobby(picture, font, big, view, me_id):
+    """The lobby: how many players are ready at the top, the countdown to the game under it once everyone is, and
+    whether this player is ready (and how to change that) at the bottom."""
+    middle = WIDTH // 2
+    ready, total = len(view.ready & view.alive), len(view.alive)
+    if view.countdown >= 0:
+        shadowed(picture, big, f"Starting in {max(1, math.ceil(view.countdown))}", (middle, 6), HIGHLIGHT, center=True)
+    else:
+        shadowed(picture, big, "Lobby", (middle, 6), TEXT, center=True)
+    shadowed(picture, font, f"{ready} of {total} ready", (middle, 32), DIM, center=True)
+    if me_id in view.ready:
+        text, color = "You are ready - press F to unready", HIGHLIGHT
+    else:
+        text, color = "Press F when you are ready", TEXT
+    shadowed(picture, font, text, (middle, HEIGHT - 70), color, center=True)
 
 
 def draw_gungame(picture, font, big, view, me_id, watching=None):

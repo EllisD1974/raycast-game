@@ -22,9 +22,16 @@ class Renderer:
         self.framebuffer = np.zeros((WIDTH, HEIGHT, 3), np.uint8)    # indexed [x, y, rgb]
         self.surface = pygame.Surface((WIDTH, HEIGHT))
         self.depth = np.zeros((WIDTH, HEIGHT), np.float32)           # distance of what is drawn in each pixel
-        self.half_fov_tan = math.tan(math.radians(FOV_DEG) / 2)
-        self.focal = (WIDTH / 2) / self.half_fov_tan                 # focal length in pixels
+        self.zoom = 1.0
+        self.set_zoom(1.0)
         self.tilt_scratch = TiltScratch()                            # the tilted renderer's buffers, kept
+
+    def set_zoom(self, zoom):
+        """Magnify the view `zoom` times (looking down a gun's scope): a narrower field of view drawn on the same
+        picture. 1 is the normal view."""
+        self.zoom = zoom
+        self.half_fov_tan = math.tan(math.radians(FOV_DEG) / 2) / zoom
+        self.focal = (WIDTH / 2) / self.half_fov_tan                 # focal length in pixels
 
     def horizon(self, player):
         """Screen row of the horizon: where the level ground meets the sky. Looking up moves it down the

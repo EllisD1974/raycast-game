@@ -15,6 +15,7 @@ import map_editor
 import preview as preview_module
 from atlas import ATLAS_PATH, atlas_array, unpack_atlas
 from constants import MOUSE_SENSITIVITY
+from menu import GameSettings
 from mapfile import Level
 from preview import Preview
 
@@ -189,6 +190,15 @@ def test_dragging_in_the_view_looks_around_and_clamps_the_pitch(ed):
     assert p.pitch == pytest.approx(np.radians(MAX_PITCH_DEG), abs=0.02)
     release(ed, start)
     assert not ed.look_drag
+
+
+def test_the_view_turns_by_the_sensitivity_set_in_the_game(ed):
+    GameSettings(sensitivity=2.0).save()                                # (the test's own settings file)
+    start = ed.preview_rect().center
+    angle = ed.preview.player.angle
+    click(ed, start)
+    move(ed, (start[0] + 40, start[1]), rel=(40, 0))
+    assert ed.preview.player.angle == pytest.approx(angle + 40 * MOUSE_SENSITIVITY * 2.0)
 
 
 def test_a_look_drag_does_not_paint_the_map(ed):

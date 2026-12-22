@@ -49,10 +49,11 @@ class GameSettings:
     effects_volume: float = 1.0                 # the sound effects' volume, 0 to 1 (times the master volume)
 
     @classmethod
-    def load(cls, path=SETTINGS_PATH):
-        """The settings saved at `path`, or the defaults for anything missing or unreadable."""
+    def load(cls, path=None):
+        """The settings saved at `path` (SETTINGS_PATH if None), or the defaults for anything missing or
+        unreadable."""
         try:
-            with open(path, encoding="utf-8") as f:
+            with open(path or SETTINGS_PATH, encoding="utf-8") as f:
                 data = json.load(f)
             if not isinstance(data, dict):
                 return cls()
@@ -72,8 +73,10 @@ class GameSettings:
             settings.network = "ip"
         return settings
 
-    def save(self, path=SETTINGS_PATH):
-        """Keep the settings at `path`. Not being able to write them changes nothing else."""
+    def save(self, path=None):
+        """Keep the settings at `path` (SETTINGS_PATH if None). Not being able to write them changes nothing
+        else."""
+        path = path or SETTINGS_PATH
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:

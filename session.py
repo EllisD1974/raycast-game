@@ -32,6 +32,7 @@ from bomb import BOMB_TILE, RoundView, bomb_sprite
 from entities import Entities, PlayerStats
 from gungame import GunGameView
 from koth import HillView, hill_sprite
+from lobby import LobbyRound, LobbyView
 from respawn import RespawnView
 from sound import MAX_FILE, MAX_FILES, VARIANT, fire_sound, level_sounds, sound_files, steps_taken
 from sound import valid_event as valid_sound
@@ -99,15 +100,20 @@ class LocalSession:
     def take_sound_files(self):
         return {}                               # (the sounds are all here already)
 
-    def reload(self, level, world, character_tile=None, atlas_png=None):
-        """Carry on in a new map (see Game.load_level). `atlas_png` is the textures it is drawn with, if they
-        changed: a host passes them on to its joiners."""
-        self.game.load_level(level, world, character_tile)
+    def reload(self, level, world, character_tile=None, atlas_png=None, lobby=False):
+        """Carry on in a new map (see Game.load_level; with `lobby`, a lobby map). `atlas_png` is the textures it is
+        drawn with, if they changed: a host passes them on to its joiners."""
+        self.game.load_level(level, world, character_tile, lobby)
         self.world = world
         self.particles = ParticleSystem(level.effects, world)
         self.lights = LightSystem(level, world)
         self.tracers.clear()
         self.heard = []
+
+    def lobby_over(self):
+        """Whether everyone in the lobby map has stayed ready long enough: time to move to the real map (see
+        lobby.py). False when not in a lobby."""
+        return isinstance(self.game.round, LobbyRound) and self.game.round.finished
 
     def animate(self, dt, effects, flashes=(), tracers=()):
         """Move the particles and lights on: play the effects and flashes just fired, attach trails and lights
@@ -250,10 +256,10 @@ class HostSession(LocalSession):
             self.send_snapshots()
         return events
 
-    def reload(self, level, world, character_tile=None, atlas_png=None):
+    def reload(self, level, world, character_tile=None, atlas_png=None, lobby=False):
         """Carry on in a new map and send it (with the textures, if they changed) to every joiner, who
         switch to it between two snapshots."""
-        super().reload(level, world, character_tile, atlas_png)
+        super().reload(level, world, character_tile, atlas_png, lobby)
         self.level_text = level_text(level)
         if atlas_png:
             self.atlas = base64.b64encode(atlas_png).decode()
@@ -612,7 +618,7 @@ class ClientSession:
             teams = {pid: team for pid, (_, team) in self.names.items()}
             data = message["round"]
             kinds = {HillView.mode: HillView, RespawnView.mode: RespawnView, ZombieView.mode: ZombieView,
-                     GunGameView.mode: GunGameView}
+                     GunGameView.mode: GunGameView, LobbyView.mode: LobbyView}
             kind = kinds.get(data.get("mode"), RoundView) if isinstance(data, dict) else RoundView
             self.round = kind.from_dict(data, teams)
             self.me.alive = self.round is None or self.id in self.round.alive
