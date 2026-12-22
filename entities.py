@@ -103,16 +103,31 @@ def perk_line(entity, stats=None):
     return f"E: buy {name}" + (f" for ${entity.price:g}" if entity.price > 0 else ""), entity.price
 
 
+def punch_level(entity, state):
+    """The level the mo-powa-baby o punch would take the gun of GunState `state` to, or None if it cannot go up."""
+    level = state.powa_level + 1 if state.powered else 1
+    return level if level <= max(1, entity.powa_levels) else None
+
+
+def punch_price(entity, level):
+    """What the mo-powa-baby o punch costs to take a gun to `level`: its price, and level_price more each level."""
+    return entity.price + (level - 1) * entity.level_price
+
+
 def punch_line(entity, inventory=None):
     """(the HUD's line beside the mo-powa-baby o punch, its price): what it would punch, or why it cannot (then at an
     infinite price, so the line is dim)."""
     state = inventory.current() if inventory is not None else None
-    price = f" for ${entity.price:g}" if entity.price > 0 else ""
     if state is None:
         return "Mo-powa-baby o punch: hold a gun to punch", math.inf
-    if state.powered:
-        return f"Your {state.gun.name} already has mo-powa", math.inf
-    return f"E: mo-powa-baby o punch your {state.gun.name}{price}", entity.price
+    level = punch_level(entity, state)
+    if level is None:
+        return f"Your {state.gun.name} already has {'all the ' if state.powa_level > 1 else ''}mo-powa", math.inf
+    cost = punch_price(entity, level)
+    price = f" for ${cost:g}" if cost > 0 else ""
+    if entity.powa_levels > 1:
+        return f"E: mo-powa level {level} for your {state.gun.name}{price}", cost
+    return f"E: mo-powa-baby o punch your {state.gun.name}{price}", cost
 
 
 class Entities:
@@ -294,14 +309,20 @@ class Entities:
         state = inventory.current() if inventory is not None else None
         if state is None:
             return "Hold the gun to punch with mo-powa"
-        if state.powered:
-            return f"Your {state.gun.name} already has mo-powa, baby"
-        if stats.money < e.price:
-            return f"Not enough money for the mo-powa-baby o punch (${e.price:g})"
-        stats.money -= e.price
-        inventory.punch(self.glow_for(state.gun))
+        level = punch_level(e, state)
+        base = self.guns.get(state.gun.name)
+        if level is None or (level > 1 and base is None):
+            return f"Your {state.gun.name} already has {'all the ' if state.powa_level > 1 else ''}mo-powa, baby"
+        cost = punch_price(e, level)
+        if stats.money < cost:
+            return f"Not enough money for the mo-powa-baby o punch (${cost:g})"
+        stats.money -= cost
+        inventory.punch(self.glow_for(state.gun), base, e.powa_levels)
         self.picked.append((who, e))
-        return f"Mo-powa, baby! Your {state.gun.name} is punched" + (f" for ${e.price:g}" if e.price > 0 else "")
+        paid = f" for ${cost:g}" if cost > 0 else ""
+        if e.powa_levels > 1:
+            return f"Mo-powa, baby! Your {state.gun.name} is at level {level}" + paid
+        return f"Mo-powa, baby! Your {state.gun.name} is punched" + paid
 
     def _use_perk(self, item, stats, who):
         """The use key by a perk dispenser: pay and get its perk, unless the player has it already."""

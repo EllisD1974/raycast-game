@@ -233,7 +233,8 @@ def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0
         shadowed(picture, font, "Inventory", (8, y - 18), HIGHLIGHT)
     for slot, state in enumerate(inventory.guns):                              # the guns, top right
         out = slot == inventory.equipped
-        text = f"{slot + 1} {state.gun.name}  {ammo_text(state)}".rstrip()
+        name = state.gun.name + (f" (mo-powa {state.powa_level})" if state.powered and state.powa_level > 1 else "")
+        text = f"{slot + 1} {name}  {ammo_text(state)}".rstrip()
         label = font.render(text, True, HIGHLIGHT if out else DIM)
         shadowed(picture, font, text, (picture.get_width() - label.get_width() - 8, 8 + slot * 18),
                  HIGHLIGHT if out else DIM)

@@ -41,7 +41,7 @@ from game import (MAX_STEP_DT, NO_TEAM, Events, Inputs, PlayerState, character_s
                   eye, held_gun_sprites, move_body, shown_name, watchable_ids)
 from inventory import GunState, Inventory
 from lighting import LightSystem, follow as follow_lights, item_lights
-from mapfile import PERKS, level_text, parse_level
+from mapfile import MAX_POWA_LEVELS, PERKS, level_text, parse_level
 from particles import ParticleSystem, emitters_in_view, follow
 from physics import Player
 from tracers import Tracers, valid_event
@@ -823,7 +823,8 @@ def private_fields(state, ack):
         "score": state.stats.score, "health": state.stats.health, "max_health": state.stats.max_health,
         "money": state.stats.money, "perks": dict(state.stats.perks),
         "items": dict(inventory.items), "ammo": dict(inventory.ammo), "equipped": inventory.equipped,
-        "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered}
+        "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered,
+                  "level": g.powa_level}
                  for g in inventory.guns],
         "ack": ack,
     }
@@ -836,7 +837,8 @@ def watched_fields(state):
         "score": state.stats.score, "health": state.stats.health, "max_health": state.stats.max_health,
         "money": state.stats.money, "perks": dict(state.stats.perks),
         "items": dict(inventory.items), "ammo": dict(inventory.ammo), "equipped": inventory.equipped,
-        "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered}
+        "guns": [{"name": g.gun.name, "mag": g.mag, "reload_left": g.reload_left, "powered": g.powered,
+                  "level": g.powa_level}
                  for g in inventory.guns],
     }
 
@@ -873,10 +875,12 @@ def inventory_from(fields, level):
     for g in fields["guns"]:
         if g["name"] in known:
             powered = g.get("powered") is True
+            powa_level = g.get("level", 1)
+            powa_level = max(1, min(MAX_POWA_LEVELS, powa_level)) if type(powa_level) is int else 1
             gun = known[g["name"]]
-            inventory.guns.append(GunState(gun.powered() if powered else gun, mag=g["mag"], reload_left=g["reload_left"],
-                                           powered=powered, glow=level.glow_of(gun, powered),
-                                           inventory=inventory))
+            inventory.guns.append(GunState(gun.powered(powa_level) if powered else gun, mag=g["mag"],
+                                           reload_left=g["reload_left"], powered=powered, powa_level=powa_level,
+                                           glow=level.glow_of(gun, powered), inventory=inventory))
     if inventory.equipped is not None and not 0 <= inventory.equipped < len(inventory.guns):
         inventory.equipped = None
     return inventory

@@ -168,7 +168,8 @@ A mo-powa-baby o punch is an item (or a prefab) whose effect is Mo-powa-baby o p
 ($5000 to start). In the game E by it pays and punches the gun in the player's hands, once: its
 settings go up by the gun's Mo-powa section (in the Guns section: a Boost percent, or values set by
 hand), its magazine fills and it turns purple and glows (or shows its Mo-powa pictures, if it has
-them).
+them). With Levels on, a punched gun can be punched again, up to Most levels: each level boosts it
+once more and costs Each level costs + more than the one before.
 
 The Guns section (G or the Guns button) replaces the map with the list of the map's guns: add one
 with "+ Add gun", click one to edit it in the Details pane (name, picture and its size, fire mode,
@@ -265,7 +266,7 @@ from constants import FOV_DEG, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIG
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, POWA_BOOST, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, POWA_BOOST, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -1491,6 +1492,8 @@ class Editor(LogicEditor):
         if e.effect == "box":
             fields += [info("box_spin", "Spins for", f"{e.box_spin:g} s"),
                        info("box_wait", "Gun waits", f"{e.box_wait:g} s")]
+        if e.effect == "punch" and e.powa_levels > 1:
+            fields.append(info("powa_levels", "Levels", f"up to {e.powa_levels}, each ${e.level_price:g} more"))
         if e.mode == "respawn" and e.effect not in USED_ITEMS:
             fields.append(info("respawn", "Respawns after", f"{e.respawn:g} s"))
         if e.price > 0 and e.mode != "scenery":
@@ -1564,6 +1567,13 @@ class Editor(LogicEditor):
             fields += self.box_gun_fields(e)
             fields += [field("box_spin", "Spin time", "num", step=0.5, low=BOX_SPIN[0], high=BOX_SPIN[1], unit="s"),
                        field("box_wait", "Gun waits", "num", step=1.0, low=BOX_WAIT[0], high=BOX_WAIT[1], unit="s")]
+        if e.effect == "punch":
+            fields.append(Field("punch_levels", "Levels", "enum", (lambda: e.powa_levels > 1), self.set_punch_levels,
+                                choices=(False, True), labels={False: "Off: punches a gun once",
+                                                               True: "On: punch again to level up"}))
+            if e.powa_levels > 1:
+                fields += [field("powa_levels", "Most levels", "num", step=1.0, low=2.0, high=float(MAX_POWA_LEVELS)),
+                           field("level_price", "Each level costs +", "num", step=250.0, low=0.0, high=MAX_MONEY)]
         if e.effect == "juggernaut":
             fields.append(field("amount", "Max health +", "num", step=25.0, low=0.0, high=10000.0))
         if e.effect == "quick_revive":
@@ -1829,6 +1839,16 @@ class Editor(LogicEditor):
             self.details_for, self.details_scroll = showing, 0
         return details.rows_for(rect, self.details_fields(), (self.font, self.small), self.details_scroll)
 
+    def set_punch_levels(self, on):
+        """Turn the mo-powa-baby o punch's levels on (3 to start, each costing its price more than the one before,
+        or $5000 for a free one) or off (it punches a gun once)."""
+        e = self.editing_entity()
+        if e is None or (e.powa_levels > 1) == on:
+            return
+        self.set_entity("powa_levels", 3 if on else 1)
+        if on and e.level_price <= 0:
+            self.set_entity("level_price", e.price or 5000.0)
+
     def set_entity(self, name, value):
         """Change one setting of the selected item (one undo step); new items start with it too."""
         e = self.editing_entity()
@@ -1837,6 +1857,8 @@ class Editor(LogicEditor):
         is_prefab = e is self.selected_prefab()
         if name in ("tiles_across", "tiles_down"):
             value = max(1, min(MAX_SPRITE_TILES, int(round(value))))
+        if name == "powa_levels":
+            value = max(1, min(MAX_POWA_LEVELS, int(round(value))))
         if name == "name" and is_prefab:
             value = self.new_prefab_name(str(value).strip()[:MAX_NAME], skip=self.prefab_selected) \
                 if str(value).strip() else e.name

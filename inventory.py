@@ -18,6 +18,7 @@ class GunState:
     reload_left: float = 0.0     # seconds left of a reload in progress (0 when not reloading)
     trigger_was_down: bool = False
     powered: bool = False        # punched by the mo-powa-baby o punch (`gun` is then the map's gun's Gun.powered())
+    powa_level: int = 1          # ... how many times (`gun` is Gun.powered(powa_level))
     glow: object = None          # ... and the mapfile.Glow it has then (None: none)
     inventory: object = field(default=None, repr=False)      # whose pool of spare rounds this draws on
 
@@ -94,14 +95,17 @@ class Inventory:
             self.equipped = len(self.guns) - 1
         return state
 
-    def punch(self, glow=None):
+    def punch(self, glow=None, base=None, most=1):
         """The mo-powa-baby o punch: the gun in the player's hands becomes its powered self, with a full magazine and
         at least its (boosted) spare rounds, glowing with `glow` (a mapfile.Glow: the map's Level.glow_for the gun;
-        None for none). Returns its GunState, or None with no gun out or one already punched."""
+        None for none). A gun already punched goes up a level, up to `most` levels: `base` is then the map's gun it
+        was (its stats before any punch). Returns its GunState, or None with no gun out or one that cannot go up."""
         state = self.current()
-        if state is None or state.powered:
+        if state is None or (state.powered and (state.powa_level >= most or base is None)):
             return None
-        state.gun, state.powered, state.glow = state.gun.powered(), True, glow
+        level = state.powa_level + 1 if state.powered else 1
+        state.gun = (base if state.powered else state.gun).powered(level)
+        state.powered, state.powa_level, state.glow = True, level, glow
         state.mag, state.reload_left, state.cooldown = state.gun.capacity, 0.0, 0.0
         if not state.gun.melee:
             state.reserve = max(state.reserve, state.gun.start_ammo)

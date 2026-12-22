@@ -85,7 +85,7 @@ _UPPER_DEFAULTS = {"floor_tex": 3, "ceil_tex": 6, "floor_h": 0.0, "ceil_h": 0.0,
 ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
 PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
-                 "counter", "box_guns", "box_spin", "box_wait", "glow",
+                 "counter", "box_guns", "box_spin", "box_wait", "powa_levels", "level_price", "glow",
                  "color", "hue", "tint_r", "tint_g", "tint_b")
 ENTITY_EFFECTS = ("none", "score", "health", "item", "gun", "ammo", "counter", "box", "punch", "juggernaut",
                   "quick_revive", "double_tap", "fast_hands")
@@ -110,6 +110,7 @@ POWA_STATS = {                                  # a gun's settings the mo-powa-b
     "reach": (0.2, 10.0, float, 1),
 }
 POWA_BOOST = (0.0, 1000.0)                      # a gun's mo-powa boost, percent: (lowest, highest)
+MAX_POWA_LEVELS = 10                            # the most times a mo-powa-baby o punch may punch the same gun
 GUN_MODES = ("single", "semi", "auto")
 GUN_MODE_LABELS = {"single": "Single shot", "semi": "Semi-auto", "auto": "Full auto"}
 SHOT_TYPES = ("single", "multi", "projectile", "melee")
@@ -1154,18 +1155,21 @@ class Gun:
         """Rounds the gun holds ready to fire (a melee weapon never runs out: this is just its one swing)."""
         return 1 if self.mode == "single" or self.melee else max(1, int(self.mag_size))
 
-    def powa_value(self, stat):
-        """What setting `stat` (one of POWA_STATS) is once the gun is punched: set by hand, or boosted."""
-        if stat in self.powa:
-            return self.powa[stat]
+    def powa_value(self, stat, level=1):
+        """What setting `stat` (one of POWA_STATS) is once the gun is punched `level` times: set by hand, or boosted,
+        then boosted again for each level beyond the first."""
         low, high, cast, way = POWA_STATS[stat]
-        value = getattr(self, stat) * (1.0 + self.powa_boost / 100.0) ** way
+        value = self.powa[stat] if stat in self.powa else getattr(self, stat) * (1.0 + self.powa_boost / 100.0) ** way
+        if stat in self.powa and level <= 1:
+            return value
+        value *= (1.0 + self.powa_boost / 100.0) ** (way * (max(1, level) - 1))
         value = max(low, min(high, value))
         return int(round(value)) if cast is int else round(value, 3)
 
-    def powered(self):
-        """The gun as the mo-powa-baby o punch leaves it: boosted, with its mo-powa pictures (the same name)."""
-        return replace(self, **{stat: self.powa_value(stat) for stat in POWA_STATS}, powa=dict(self.powa),
+    def powered(self, level=1):
+        """The gun as the mo-powa-baby o punch leaves it, punched `level` times: boosted (once more for each level
+        beyond the first), with its mo-powa pictures (the same name)."""
+        return replace(self, **{stat: self.powa_value(stat, level) for stat in POWA_STATS}, powa=dict(self.powa),
                        tile=self.powa_tile if self.powa_tile >= 0 else self.tile,
                        held_tile=self.powa_held_tile if self.powa_held_tile >= 0 else self.held_tile,
                        held_end_tile=self.powa_held_end_tile if self.powa_held_end_tile >= 0 else self.held_end_tile)
@@ -1290,7 +1294,10 @@ class Entity:
              never picked up: its mode does not matter (but a scenery one cannot be used)
              effect "punch", the mo-powa-baby o punch: pressing the use key (E) by it pays its price and punches the
              gun in the player's hands: it becomes that gun's Gun.powered(), boosted, with a full magazine and its
-             spare rounds topped up. A gun is punched once. Never picked up, like a box
+             spare rounds topped up. A gun is punched once, unless powa_levels is more than 1: then a punched gun
+             can be punched again, up to that many times, each level boosting its stats by the gun's powa_boost
+             once more and costing level_price more than the one before (level n: price + (n - 1) * level_price).
+             Never picked up, like a box
              effects "juggernaut", "quick_revive", "double_tap" and "fast_hands", perks: pressing the use key (E) by it pays its
              price and gives the player the perk (once: a player has a perk or not), until they go down or are
              knocked out.
@@ -1338,6 +1345,8 @@ class Entity:
     box_guns: tuple = ()            # effect "box": the guns it can give (empty: every gun in the map)
     box_spin: float = 4.0           # effect "box": seconds it spins before showing the gun it chose
     box_wait: float = 10.0          # effect "box": seconds that gun waits to be taken before it is gone
+    powa_levels: int = 1            # effect "punch": the most times it punches the same gun (1: once, no levels)
+    level_price: float = 0.0        # effect "punch": what each level costs more than the one before
     name: str = ""                  # a prefab's name (an item placed in the map has none)
     prefab: str = ""                # the prefab this item is an instance of ("" for a plain item)
     wall: str = ""                  # the side of its cell whose wall it hangs on ("" for none)
@@ -1376,6 +1385,8 @@ class Entity:
                        if isinstance(data.get("box_guns"), list) else (),
                        box_spin=max(BOX_SPIN[0], min(BOX_SPIN[1], float(data.get("box_spin", base.box_spin)))),
                        box_wait=max(BOX_WAIT[0], min(BOX_WAIT[1], float(data.get("box_wait", base.box_wait)))),
+                       powa_levels=max(1, min(MAX_POWA_LEVELS, int(data.get("powa_levels", 1)))),
+                       level_price=max(0.0, min(MAX_MONEY, float(data.get("level_price", 0.0)))),
                        shown=bool(data.get("shown", base.shown)), emits=str(data.get("emits", ""))[:MAX_NAME],
                        emits_override=bool(data.get("emits_override", False)),
                        emits_offset_x=float(data.get("emits_offset_x", 0.0)),

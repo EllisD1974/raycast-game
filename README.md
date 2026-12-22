@@ -261,6 +261,12 @@ fills, its spare rounds are topped up to its (boosted) Spare rounds, and it turn
 around it, in your hands and in the other players' view. A gun can be punched once. It stays punched until
 you lose it (dying in a mode that takes your guns, a new round of bomb defusal...).
 
+**Levels** (off to start): turn them on and a punched gun can be punched again, up to **Most levels** times (3 to
+start, at most 10). Each level boosts the gun's settings by its Boost once more, on top of the last (or of the
+values set by hand, for level 1), fills its magazine and tops up its spare rounds, and costs **Each level costs +**
+more than the one before: level 2 costs the Price plus that, level 3 the Price plus twice that. Turning levels on
+starts it at the Price ($5000 for a free punch). The HUD shows a gun's level beside its name from level 2.
+
 ### Perks: Juggernaut, Quick revive, Double tap and Fast hands
 
 A perk dispenser is a prefab (or a single item) whose effect is a perk. Give it a picture as its icon and a
