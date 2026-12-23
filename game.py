@@ -294,6 +294,8 @@ class PlayerState:
     name: str = ""
     team: int = NO_TEAM
     alive: bool = True
+    god: bool = False               # nothing hurts them (the /god command)
+    speed: float = 1.0              # times as fast as the round lets them walk (the /speed command)
 
 
 @dataclass
@@ -491,7 +493,7 @@ class Game:
             inventory.cycle(wish.cycle)
         was = (body.x, body.y, body.on_ground, body.vz)
         move_body(self.world.for_team(state.team), body, wish, dt,     # (through their own team's barriers only)
-                  speed_of(self.round, player_id))
+                  speed_of(self.round, player_id) * state.speed)
         state.stride, steps = steps_taken(state.stride, was, body, wish.sprint)
         for name, reach in steps:
             self.sound(name, (body.x, body.y, body.z + 0.05), reach, player_id, predicted=True)
@@ -539,8 +541,8 @@ class Game:
         start), with full health and only what a new player carries (their score and money stay), and `attacker`,
         if that was an opponent, earns the map's score and money for knocking someone out."""
         state = self.players[player_id]
-        if not state.alive:
-            return                                      # (out of the round: nothing reaches them)
+        if not state.alive or (state.god and damage > 0):
+            return                                      # (out of the round, or /god: nothing reaches them)
         if damage > 0:
             self.hurts[player_id] = self.hurts.get(player_id, 0.0) + damage
             self.sound("hurt", eye(state.body), REACH["hurt"])

@@ -13,6 +13,10 @@ Run:  python make_atlas.py   (once: creates assets/textures.png, the 32x32 textu
           E   (hold) plant the bomb in a bomb site, or defuse it; G throws the bomb (bomb defusal)
           F   ready / not ready, in a lobby map (hosting, or changing to, a map whose settings name one: the game
               starts on that map once everyone has been ready for 10 seconds)
+          Y   chat to everyone, U chat to your team (to everyone on maps without teams): type, Enter sends, Esc
+              forgets it. A line starting with / is a command (the host's, or playing alone): /help, /give,
+              /heal, /god, /speed, /pos, /tp, and in zombies /round, /spawn, /powerup (see commands.py); the
+              options show under it and Tab completes them. / on its own opens the chat with a command started
       The game opens maximized and can be resized; the picture keeps its aspect ratio.
       python main.py --map other.json   (play that map straight away, as the map editor's Play does)
 Multiplayer (one player hosts, the others join with the password):
@@ -41,10 +45,12 @@ import net
 import steamnet
 from atlas import ATLAS_PATH, atlas_array, transparent_tiles, unpack_atlas
 from buymenu import BuyMenu
+from chat import ChatInput
+from commands import suggestions
 from character import character_tiles, sheet_tiles
 from constants import FPS_CAP, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
 from game import NO_TEAM, Events, Game, Inputs, next_watch
-from hud import (KICK_DECAY, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact, draw_names, draw_offer,
+from hud import (KICK_DECAY, draw_chat, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact, draw_names, draw_offer,
                  draw_rebuild, draw_round, draw_scope, hurt_flash, scope_zoom)
 from home import Home
 from mapfile import KOTH_NAMES, MAP_PATH, TEAM_TITLES, load_or_default
@@ -500,6 +506,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
     watching_id, watch_step = None, 0            # out of a round (or respawning): who we watch, and clicks to move on
     loads = getattr(session, "loads", 0)
     zoom = 1.0                                   # how many times the view is magnified (looking down a gun's scope)
+    typing = None                                # the chat line being typed (a ChatInput), while Y or U is open
     running, quit_all, why = True, False, None
     while running:
         elapsed = clock.tick(FPS_CAP) / 1000
@@ -542,6 +549,32 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                     mouse.set_captured(True)
                 elif action and action.startswith("buy:"):
                     buys.append(int(action[4:]))                # bought in the next step, by the game
+            elif typing is not None:                            # the chat line being typed takes every other key
+                if event.type != pygame.KEYDOWN:
+                    mouse.handle_event(event)
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    session.say(typing.text, typing.team_only)
+                    typing = None
+                elif event.key == pygame.K_ESCAPE:
+                    typing = None
+                elif event.key == pygame.K_BACKSPACE:
+                    typing.erase()
+                elif event.key == pygame.K_TAB:                 # complete a command (again: the next option)
+                    typing.complete([c for c, _ in suggestions(typing.base, session.level) if c is not None])
+                elif ((event.key == pygame.K_v and event.mod & pygame.KMOD_CTRL)
+                      or (event.key == pygame.K_INSERT and event.mod & pygame.KMOD_SHIFT)):
+                    try:
+                        typing.type(pygame.scrap.get_text() or "")
+                    except pygame.error:
+                        pass
+                elif getattr(event, "unicode", ""):
+                    typing.type(event.unicode)
+            elif event.type == pygame.KEYDOWN and event.key in (pygame.K_y, pygame.K_u):
+                typing = ChatInput(team_only=event.key == pygame.K_u)     # Y says it to everyone, U to the team
+            elif event.type == pygame.KEYDOWN and (getattr(event, "unicode", "") == "/"
+                                                   or event.key == pygame.K_KP_DIVIDE):
+                typing = ChatInput()                            # / starts a command straight away
+                typing.type("/")
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 menu.show()                                     # Esc opens the menu and lets go of the mouse
                 mouse.set_captured(False)
@@ -578,8 +611,8 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                       mouse.captured and pygame.mouse.get_pressed()[0], reload_pressed, tuple(equips), cycle,
                       tuple(buys), use=bool(pygame.key.get_pressed()[pygame.K_e]), drop=drop_pressed,
                       crouch=read_crouch(pygame.key.get_pressed()), ready=ready_pressed)
-        if menu.open:
-            wish = Inputs()                                     # (the player stands still while in the menu)
+        if menu.open or typing is not None:
+            wish = Inputs()                                     # (the player stands still in the menu or typing)
         jump_pressed = reload_pressed = drop_pressed = ready_pressed = False
         equips, cycle, buys = [], 0, []
         if watcher and watcher.changed():
@@ -620,6 +653,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             buy.hide()                                      # the map has no buy menu now, or the buy time is over
             mouse.set_captured(True)
         message_left = max(0.0, message_left - dt)
+        session.chat.update(elapsed)
 
         me = session.me
         camera, hidden, watching, shown = me.body, None, None, me
@@ -668,6 +702,10 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             draw_doors(picture, font, view, session.id, me, session.level)
             draw_interact(picture, font, view, session.id, me, session.level)
             draw_offer(picture, font, session.items, view, session.id, me)
+        if typing is not None and not (session.level.settings.has_teams() and me.team != NO_TEAM):
+            typing.team_only = False                        # (no teams to keep it to: it goes to everyone)
+        draw_chat(picture, session.chat.shown(everything=typing is not None), typing, session.level,
+                  suggestions(typing.base, session.level) if typing is not None else ())
         overlay = None
         if menu.open or buy.open:
             overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)

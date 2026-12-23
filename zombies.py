@@ -963,7 +963,7 @@ class ZombieRound:
 
     def spawn(self, dt):
         """Bring in the round's next enemies, one every spawn_interval, while fewer than max_alive are in the map."""
-        settings, level = self.game.level.settings, self.game.level
+        settings = self.game.level.settings
         self.spawn_wait -= dt
         places = self.spawners()
         most = max(1, round(curve_at(settings.max_alive, self.number) * self.player_scale()))
@@ -971,20 +971,32 @@ class ZombieRound:
             spot = places[self.spawn_turn % len(places)]
             self.spawn_turn += 1
             kind_index = self.pick_kind()
-            kind = enemy_kinds(level)[kind_index]
             self.spawned[kind_index] = self.spawned.get(kind_index, 0) + 1
-            start = spawn_at(self.game.world, spot.x, spot.y, spot.span, spot.angle)
-            body = EnemyBody(start.x, start.y, start.z, angle=start.angle, span=start.span, tall=kind.height,
-                             radius=kind.radius)
-            health = kind.health * max(0.01, curve_at(settings.zombie_health, self.number))
-            enemy = EnemyState(self.next_ident, kind_index, body, health,
-                               rethink=self.game.rng.uniform(0.0, RETHINK))
-            self.enemies[enemy.ident] = enemy
-            self.next_ident += 1
+            self.add_enemy(kind_index, spot.x, spot.y, spot.span, spot.angle)
             self.to_spawn -= 1
             self.spawn_wait += curve_at(settings.spawn_interval, self.number)
         if self.spawn_wait < 0:
             self.spawn_wait = 0.0
+
+    def add_enemy(self, kind_index, x, y, span, angle):
+        """Put an enemy of kind `kind_index` in the map, standing at (x, y) on floor `span`, with the health of its kind
+        in this round."""
+        kind = enemy_kinds(self.game.level)[kind_index]
+        start = spawn_at(self.game.world, x, y, span, angle)
+        body = EnemyBody(start.x, start.y, start.z, angle=start.angle, span=start.span, tall=kind.height,
+                         radius=kind.radius)
+        health = kind.health * max(0.01, curve_at(self.game.level.settings.zombie_health, max(1, self.number)))
+        enemy = EnemyState(self.next_ident, kind_index, body, health, rethink=self.game.rng.uniform(0.0, RETHINK))
+        self.enemies[enemy.ident] = enemy
+        self.next_ident += 1
+        return enemy
+
+    def go_to_round(self, number):
+        """Start round `number` at once (the /round command): the enemies of the one under way, and those still to
+        come, are gone; the round starts as a round does (its enemies, the round_start triggers)."""
+        self.enemies, self.to_spawn, self.sent = {}, 0, []
+        self.number = max(0, number - 1)
+        self.start_round()
 
     def pathing(self, height):
         paths = self.paths.get(height)
