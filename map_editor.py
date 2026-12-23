@@ -289,6 +289,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
 from buymenu import entry_tile, price_text
 import details
 import hud
+from menu import GameSettings
 from mopowa import TINT, picture_color, then
 from entities import describe
 from details import PANE_WIDTH, Field
@@ -785,6 +786,7 @@ class Editor(LogicEditor):
         self.show_preview = DEFAULT_SHOW_PREVIEW
         self.preview = None                     # the live 3D view; built the first time it is shown
         self.look_drag = False                  # dragging inside the 3D view turns the camera
+        self.look_speed = MOUSE_SENSITIVITY     # ... by this much per pixel (the player's game sensitivity)
         self.camera_drag = False                # Camera tool: placing / aiming from the map
         self.fit_view()
 
@@ -5492,6 +5494,7 @@ class Editor(LogicEditor):
         if self.over_preview() and e.pos[1] >= TOOLBAR_H:
             if e.button == 1 and self.preview_rect().collidepoint(e.pos):
                 self.look_drag = True
+                self.look_speed = MOUSE_SENSITIVITY * GameSettings.load().sensitivity   # (as last set in the game)
             return
         if e.button == 1 and e.pos[1] < TOOLBAR_H:
             for rect, _label, action in self.layout():
@@ -5572,7 +5575,7 @@ class Editor(LogicEditor):
         elif self.curve_drag is not None:
             self.curve_move(e.pos)
         elif self.look_drag and self.preview is not None:
-            self.preview.look(e.rel[0] * MOUSE_SENSITIVITY, -e.rel[1] * MOUSE_SENSITIVITY)
+            self.preview.look(e.rel[0] * self.look_speed, -e.rel[1] * self.look_speed)
         elif self.camera_drag and self.preview is not None:
             self.preview.aim(*self.map_point(e.pos))
         elif self.atlas_pan:

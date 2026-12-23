@@ -135,7 +135,8 @@ The host can also move everyone to another map while playing: Esc opens the menu
 Change map** lists the maps in the current map's folder. Everyone switches over the same way, without
 rejoining, and the host's live reload then follows the new map.
 
-In the game, Esc opens a menu: **Resume**, **Settings** (mouse sensitivity and fullscreen, kept between runs),
+In the game, Esc opens a menu: **Resume**, **Settings** (mouse sensitivity, volume and fullscreen, kept between runs in
+`%LOCALAPPDATA%\raycast-game\game.json`; the map editor's 3D view turns by the same sensitivity),
 **Host settings** (for the host) and **Leave game** (back to the home screen; **Exit game** when the game was
 started straight into a map). Playing alone, the menu pauses the game; in a hosted game
 it carries on for everyone else.
