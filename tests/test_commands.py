@@ -95,13 +95,13 @@ def test_money_stays_between_none_and_the_most_a_player_may_have():
 
 
 @pytest.mark.parametrize("line, answer", [
-    ("/give", "Usage: /give <gun | ammo | money | score | health> [amount]"),
+    ("/give", "Usage: /give <gun | throwable | ammo | money | score | health> [amount]"),
     ("/give ammo 0", "Usage: /give ammo [amount]  (a number of rounds, 1 or more)"),
     ("/give health", "Usage: /give health <amount>"),
     ("/give money", "Usage: /give money <amount>"),
     ("/give money lots", "Usage: /give money <amount>"),
     ("/give score nan", "Usage: /give score <amount>"),
-    ("/give Bazooka", "This map has no gun called Bazooka"),
+    ("/give Bazooka", "This map has no gun or throwable called Bazooka"),
     ("/fly", "No command /fly (/help lists them)"),
     ("/speed fast", "Usage: /speed <times>  (1 is usual)"),
     ("/tp 3", "Usage: /tp <x> <y> [floor]"),

@@ -87,14 +87,15 @@ PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
                  "counter", "box_guns", "box_spin", "box_wait", "punch_levels", "punch_repeat", "glow",
                  "color", "hue", "tint_r", "tint_g", "tint_b")
-ENTITY_EFFECTS = ("none", "score", "health", "money", "item", "gun", "ammo", "counter", "next_round", "box", "punch",
-                  "juggernaut", "quick_revive", "double_tap", "fast_hands")
+ENTITY_EFFECTS = ("none", "score", "health", "money", "item", "gun", "ammo", "throwable", "counter", "next_round",
+                  "box", "punch", "juggernaut", "quick_revive", "double_tap", "fast_hands")
 PERKS = ("juggernaut", "quick_revive", "double_tap", "fast_hands")     # the effects that give a perk (see Entity)
 PERK_TILES = {"juggernaut": 64, "quick_revive": 65, "double_tap": 66, "fast_hands": 67}   # each perk's HUD icon
                                                 # by default: its atlas tile (make_atlas.py). MapSettings.<perk>_tile
 MODE_LABELS = {"once": "Pick up once", "respawn": "Respawns", "persistent": "Stays", "scenery": "Scenery"}
 EFFECT_LABELS = {"none": "None", "score": "Score", "health": "Health", "money": "Money", "item": "Inventory item",
-                 "gun": "Give a gun", "ammo": "Give ammo", "counter": "Add to a counter", "next_round": "Next round",
+                 "gun": "Give a gun", "ammo": "Give ammo", "throwable": "Give throwables",
+                 "counter": "Add to a counter", "next_round": "Next round",
                  "box": "Mystery box",
                  "punch": "Mo-powa-baby o punch", "juggernaut": "Juggernaut",
                  "quick_revive": "Quick revive", "double_tap": "Double tap",
@@ -1035,6 +1036,161 @@ def sound_from(value):
     return value if isinstance(value, str) and SOUND_NAME.fullmatch(value) else ""
 
 
+THROW_GRAVITY = 12.0                            # how fast a throwable of weight 1 falls, cells a second per second
+THROWABLE_HITS = ("bounce", "explode")          # what a throwable does when it hits a player, or a wall or floor
+THROWABLE_HIT_LABELS = {"bounce": "Bounces off", "explode": "Goes off"}
+CLOUD_KINDS = ("none", "smoke", "fire")         # what a throwable leaves where it goes off (Throwable.cloud)
+CLOUD_LABELS = {"none": "None", "smoke": "Smoke (blocks sight)", "fire": "Fire (hurts over time)"}
+MAX_CARRY = 99                                  # the most of one throwable a map lets a player carry
+# A throwable's settings that are numbers: (lowest, highest).
+THROWABLE_NUMBERS = {"size": (0.02, 2.0), "throw_strength": (0.5, 100.0), "throw_lift": (-30.0, 60.0),
+                     "weight": (0.1, 10.0), "bounce": (0.0, 1.0), "fuse": (0.0, 30.0), "throw_delay": (0.0, 10.0),
+                     "damage": (0.0, 10000.0), "blast_radius": (0.1, 20.0), "blast_damage": (0.0, 10000.0),
+                     "knockback": (0.0, 50.0), "air_knockback_mult": (0.0, 10.0), "self_damage_mult": (0.0, 10.0),
+                     "self_knockback_mult": (0.0, 10.0), "cloud_radius": (0.25, 10.0), "cloud_time": (0.5, 120.0),
+                     "cloud_damage": (0.0, 1000.0), "blind_time": (0.0, 30.0), "blind_radius": (0.5, 100.0)}
+
+
+@dataclass
+class Throwable:
+    """Something a player carries a number of and throws (Q): a grenade, a smoke, a flash, a molotov, a snowball.
+    It is no gun and takes no ammunition: how many a player has is how many they can throw. The map defines them
+    (in the editor's Guns section); items, the starting loadout and the buy menu hand them out.
+
+    name         what it is called (also how an item, the loadout or the buy menu refers to it)
+    tile         atlas tile of it flying; icon_tile the one shown on the HUD (-1: the same)
+    size         how big it is, in cells
+    max_carry    the most of it a player can carry (more picked up is left)
+    throw_delay  seconds after a throw before another can be thrown
+    throw_strength, throw_lift, weight
+                 how it is thrown: it leaves along the aim tipped `throw_lift` degrees up, at throw_strength cells a
+                 second for a weight of 1. A heavier one leaves slower and falls faster, a lighter one further and
+                 flatter: its speed is throw_strength / sqrt(weight), its gravity THROW_GRAVITY * sqrt(weight)
+    bounce       share of its speed it keeps off a bounce (0 to 1)
+    fuse         seconds from the throw until it goes off (0: no timer: it goes off once it lies still, unless
+                 hitting something sets it off first)
+    on_player, on_world
+                 what it does hitting a player (or an enemy), and a wall, floor or ceiling: bounce: bounces off;
+                 explode: goes off there and then
+    damage       damage to a player it hits (bouncing off them or going off on them), as a snowball does
+    explodes, blast_radius, blast_damage, knockback, air_knockback_mult, self_damage_mult, self_knockback_mult
+                 going off it explodes, hurting and throwing everyone in reach as an exploding ammo type does (see
+                 AmmoType)
+    cloud        what it leaves where it goes off: none; smoke, a cloud that hides what is in and behind it; fire, a
+                 patch on the floor that hurts whoever stands in it
+    cloud_radius, cloud_time
+                 how far the cloud reaches (and, for smoke, how tall it is), in cells, and seconds it lasts
+    cloud_damage fire: damage a second to everyone standing in it (the thrower too; teammates as friendly fire says)
+    cloud_tile, cloud_r, cloud_g, cloud_b
+                 atlas tile of the puffs the cloud is drawn with (-1: none) and the color they are tinted (0 to 255)
+    cloud_effect name of an Effect played from the cloud for as long as it lasts (a stream, or a burst again every
+                 interval; "" for none)
+    blind_time, blind_radius
+                 a flash: going off, every player who can see it within `blind_radius` cells has their screen whited
+                 out, for up to `blind_time` seconds (0: no flash): all of it looking straight at it up close, less
+                 from further away or looking aside, little with their back to it
+    trail, light name of the Effect that follows it through the air and of the Light it carries ("" for none)
+    explosion_effects, explosion_lights
+                 names of the Effects played and Lights flashed where it goes off (any number, all at once)
+    throw_sound, bounce_sound, hit_sound, explosion_sound
+                 the sounds (assets/sounds/<name>.wav, see sound.py) played as it is thrown, bounces off a wall or
+                 floor, hits a player, and goes off ("" for the stock swing, impact, hit, and explosion when it
+                 explodes or impact when it does not)"""
+    name: str = "Grenade"
+    tile: int = 14
+    icon_tile: int = -1
+    size: float = 0.15
+    max_carry: int = 3
+    throw_delay: float = 0.8
+    throw_strength: float = 9.0
+    throw_lift: float = 10.0
+    weight: float = 1.0
+    bounce: float = 0.4
+    fuse: float = 2.0
+    on_player: str = "bounce"
+    on_world: str = "bounce"
+    damage: float = 0.0
+    explodes: bool = True
+    blast_radius: float = 3.0
+    blast_damage: float = 80.0
+    knockback: float = 5.0
+    air_knockback_mult: float = 1.5
+    self_damage_mult: float = 1.0
+    self_knockback_mult: float = 1.0
+    cloud: str = "none"
+    cloud_radius: float = 2.5
+    cloud_time: float = 15.0
+    cloud_damage: float = 10.0
+    cloud_tile: int = -1
+    cloud_r: int = 200
+    cloud_g: int = 200
+    cloud_b: int = 200
+    cloud_effect: str = ""
+    blind_time: float = 0.0
+    blind_radius: float = 12.0
+    trail: str = ""
+    light: str = ""
+    explosion_effects: tuple = ()
+    explosion_lights: tuple = ()
+    throw_sound: str = ""
+    bounce_sound: str = ""
+    hit_sound: str = ""
+    explosion_sound: str = ""
+
+    @property
+    def icon(self):
+        """The atlas tile shown for it on the HUD and in menus: its icon, else its picture flying."""
+        return self.icon_tile if self.icon_tile >= 0 else self.tile
+
+    @property
+    def speed(self):
+        """How fast it leaves the hand, cells a second."""
+        return self.throw_strength / math.sqrt(self.weight)
+
+    @property
+    def gravity(self):
+        """How fast it falls, cells a second per second."""
+        return THROW_GRAVITY * math.sqrt(self.weight)
+
+    @classmethod
+    def from_dict(cls, data):
+        base = cls()
+
+        def number(key, cast=float):
+            low, high = THROWABLE_NUMBERS[key]
+            try:
+                return cast(max(low, min(high, float(data.get(key, getattr(base, key))))))
+            except (TypeError, ValueError):
+                return getattr(base, key)
+
+        def whole(key, low, high):
+            try:
+                return int(max(low, min(high, float(data.get(key, getattr(base, key))))))
+            except (TypeError, ValueError):
+                return getattr(base, key)
+
+        def names(key):
+            value = data.get(key)
+            if not isinstance(value, (list, tuple)):
+                return ()
+            return tuple(n[:MAX_NAME] for n in value if isinstance(n, str) and n)[:MAX_HIT_NAMES]
+
+        def choice(key, choices):
+            return data.get(key) if data.get(key) in choices else getattr(base, key)
+        name = str(data.get("name", base.name)).strip()[:MAX_NAME] or base.name
+        return cls(name=name, tile=whole("tile", 0, MAX_TILE), icon_tile=whole("icon_tile", -1, MAX_TILE),
+                   max_carry=whole("max_carry", 1, MAX_CARRY), on_player=choice("on_player", THROWABLE_HITS),
+                   on_world=choice("on_world", THROWABLE_HITS), explodes=data.get("explodes", base.explodes) is True,
+                   cloud=choice("cloud", CLOUD_KINDS), cloud_tile=whole("cloud_tile", -1, MAX_TILE),
+                   cloud_r=whole("cloud_r", 0, 255), cloud_g=whole("cloud_g", 0, 255), cloud_b=whole("cloud_b", 0, 255),
+                   cloud_effect=str(data.get("cloud_effect", ""))[:MAX_NAME],
+                   trail=str(data.get("trail", ""))[:MAX_NAME], light=str(data.get("light", ""))[:MAX_NAME],
+                   explosion_effects=names("explosion_effects"), explosion_lights=names("explosion_lights"),
+                   throw_sound=sound_from(data.get("throw_sound")), bounce_sound=sound_from(data.get("bounce_sound")),
+                   hit_sound=sound_from(data.get("hit_sound")), explosion_sound=sound_from(data.get("explosion_sound")),
+                   **{key: number(key) for key in THROWABLE_NUMBERS})
+
+
 @dataclass
 class Gun:
     """A weapon the player can pick up, keep in the inventory and equip. The map defines the guns
@@ -1357,7 +1513,8 @@ class Entity:
     lift     height of the sprite's bottom above the floor
     animations  list of Animation (none by default): float and / or rotate, each with its own speed
     item, gun, ammo   what the "item" effect puts in the inventory (amount of it), which gun the "gun"
-                effect hands out, and which ammo type the "ammo" effect gives (amount of rounds)
+                effect hands out, and which ammo type the "ammo" effect gives (amount of rounds). The
+                "throwable" effect gives `amount` of the Throwable named `item` (up to its max_carry)
     name, prefab  a prefab is an Entity kept in the level's list of prefabs, with a name and its settings
                 (its x, y and span mean nothing). An item placed from it has prefab set to that name and
                 takes every setting except its place from it (Level.apply_prefabs), so editing the prefab
@@ -1506,8 +1663,8 @@ BULLET_MODE_LABELS = {"per_gun": "As each gun says", "raycast": "All raycast (st
                       "fly": "All fly (speed of the ammo)"}
 HEALTH_DISPLAYS = ("number", "bar", "vignette")   # how the HUD shows a player's health (MapSettings.health_display)
 HEALTH_DISPLAY_LABELS = {"number": "Number", "bar": "Health bar", "vignette": "Red around the screen"}
-BUY_KINDS = ("gun", "item", "health")         # (no ammo: guns come with theirs, filled up each bomb defusal round)
-BUY_KIND_LABELS = {"gun": "A gun", "item": "Inventory item", "health": "Health"}
+BUY_KINDS = ("gun", "item", "health", "throwable")   # (no ammo: guns come with theirs, filled each bomb defusal round)
+BUY_KIND_LABELS = {"gun": "A gun", "item": "Inventory item", "health": "Health", "throwable": "Throwables"}
 MAX_BUY_ITEMS = 40                              # entries a buy menu may have
 MAX_MONEY = 1000000.0
 DEFUSE_KIT = "Defuse kit"                       # the inventory item that makes defusing faster (sell it as an item)
@@ -1552,8 +1709,8 @@ class BuyItem:
 
     name     what the button says ("" names it after what it gives)
     kind     gun: hands out the gun named `gun` (as a "Give a gun" item does); item: `amount` of the inventory item
-             `item`; health: +`amount` health (up to the most). Ammo is not sold (an older map's ammo entries are
-             left out when it is read)
+             `item`; health: +`amount` health (up to the most); throwable: `amount` of the Throwable named `item` (up
+             to its max_carry). Ammo is not sold (an older map's ammo entries are left out when it is read)
     price    what it costs, in the menu's currency (MapSettings.buy_cost); nothing when the menu is free
     tile     the atlas tile shown beside it (-1: the gun's own picture, or none)
     team     0: everyone can buy it; T_TEAM / CT_TEAM: in a mode with teams, only that team's players see and can
@@ -1579,6 +1736,8 @@ class BuyItem:
             return self.gun or "(no gun)"
         if self.kind == "item":
             return f"{self.amount:g} x {self.item or 'Item'}"
+        if self.kind == "throwable":
+            return f"{self.amount:g} x {self.item or '(no throwable)'}"
         return f"+{self.amount:g} health"
 
     @classmethod
@@ -1598,8 +1757,8 @@ class BuyItem:
                    team=data.get("team") if data.get("team") in SPAWN_TEAMS else 0)
 
 
-START_KINDS = ("gun", "item", "ammo")
-START_KIND_LABELS = {"gun": "A gun", "item": "Inventory item", "ammo": "Ammo"}
+START_KINDS = ("gun", "item", "ammo", "throwable")
+START_KIND_LABELS = {"gun": "A gun", "item": "Inventory item", "ammo": "Ammo", "throwable": "Throwables"}
 MAX_START_ITEMS = 64                            # entries a map's starting loadout may have
 MAX_GUN_LIST = 64                               # guns on a Gun Game ladder
 
@@ -1609,7 +1768,8 @@ class StartItem:
     """One thing every player starts (and comes back) with (MapSettings.start_items).
 
     kind     gun: the gun named `name` (with its own spare rounds, as picking it up gives); item: `amount` of the
-             inventory item `name`; ammo: `amount` spare rounds of the ammo type `name` ("" is the default bullet)
+             inventory item `name`; ammo: `amount` spare rounds of the ammo type `name` ("" is the default bullet);
+             throwable: `amount` of the Throwable named `name` (up to its max_carry)
     name     which gun, item or ammo type
     amount   how many (items and ammo; a gun is one)"""
     kind: str = "gun"
@@ -1621,6 +1781,8 @@ class StartItem:
             return self.name or "(no gun)"
         if self.kind == "item":
             return f"{self.amount:g} x {self.name or 'Item'}"
+        if self.kind == "throwable":
+            return f"{self.amount:g} x {self.name or '(no throwable)'}"
         return f"{self.amount:g} {self.name or 'default'} rounds"
 
     @classmethod
@@ -1959,8 +2121,9 @@ class Level:
     def __init__(self, grids, start_x=1.5, start_y=1.5, start_angle=0.0, start_span=0, names=None,
                  entities=None, guns=None, ammo_types=None, prefabs=None, effects=None, lights=None, ambient=1.0,
                  spawners=None, settings=None, enemies=None, barricades=None, barricade_kinds=None, doors=None,
-                 door_kinds=None, interacts=None, counters=None, triggers=None, glows=None):
+                 door_kinds=None, interacts=None, counters=None, triggers=None, glows=None, throwables=None):
         self.grids = grids
+        self.throwables = list(throwables or [])    # what players throw: grenades and the like (see Throwable)
         self.glows = list(glows or [])              # glow effects defined for this map (see Glow)
         self.interacts = list(interacts or [])      # places players use with E (see Interact; zombies mode)
         self.counters = list(counters or [])        # numbers kept through a game (see Counter)
@@ -2011,7 +2174,7 @@ class Level:
                      [k.clone() for k in self.barricade_kinds], [replace(d) for d in self.doors],
                      [k.clone() for k in self.door_kinds], [replace(i) for i in self.interacts],
                      [replace(c) for c in self.counters], [t.clone() for t in self.triggers],
-                     [replace(g) for g in self.glows])
+                     [replace(g) for g in self.glows], [replace(t) for t in self.throwables])
 
     def door_named(self, name):
         return next((d for d in self.doors if d.name == name), None)
@@ -2220,6 +2383,10 @@ class Level:
             if effect.name == name:
                 return effect
         return None
+
+    def throwable(self, name):
+        """The map's Throwable called `name`, or None."""
+        return next((t for t in self.throwables if t.name == name), None)
 
     def ammo_for(self, gun):
         """The AmmoType a gun fires. A gun that names none (or one that no longer exists) fires a plain
@@ -2753,6 +2920,9 @@ def parse_level(data, label="level"):
     for item in data.get("ammo_types", []):
         if isinstance(item, dict):
             level.ammo_types.append(AmmoType.from_dict(item))
+    for item in data.get("throwables", []):
+        if isinstance(item, dict):
+            level.throwables.append(Throwable.from_dict(item))
     for item in data.get("guns", []):
         if not isinstance(item, dict):
             continue
@@ -2877,6 +3047,8 @@ def level_text(level):
            if level.ammo_types else "")
         + ('  "guns": [\n' + ",\n".join("    " + json.dumps(asdict(g)) for g in level.guns) + "\n  ],\n"
            if level.guns else "")
+        + ('  "throwables": [\n' + ",\n".join("    " + json.dumps(asdict(t)) for t in level.throwables)
+           + "\n  ],\n" if level.throwables else "")
         + (f'  "ambient": {level.ambient:g},\n' if level.ambient < 1.0 else "")
         + ('  "lights": [\n' + ",\n".join("    " + json.dumps(asdict(light)) for light in level.lights) + "\n  ],\n"
            if level.lights else "")
@@ -3035,9 +3207,10 @@ def paste_area(level, area, x, y, floor):
 IMPORT_KINDS = {"prefabs": "Prefabs", "lights": "Lights", "effects": "Effects", "glows": "Glow effects",
                 "guns": "Guns",
                 "ammo_types": "Ammo types",
+                "throwables": "Throwables",
                 "barricade_kinds": "Barricade types",
                 "door_kinds": "Door types"}                 # what can be brought in from another map, and its label
-IMPORT_ORDER = ("lights", "effects", "glows", "ammo_types", "guns", "prefabs",
+IMPORT_ORDER = ("lights", "effects", "glows", "ammo_types", "guns", "throwables", "prefabs",
                 "barricade_kinds", "door_kinds")            # each kind only names kinds before it
 REFERENCES = {                                              # the fields of each kind that name another thing
     "lights": (),
@@ -3048,6 +3221,8 @@ REFERENCES = {                                              # the fields of each
                    ("explosion_effects", "effects"), ("explosion_lights", "lights")),
     "guns": (("ammo", "ammo_types"), ("muzzle", "effects"), ("flash", "lights"), ("powa_glow", "glows"),
              ("glow", "glows")),
+    "throwables": (("trail", "effects"), ("light", "lights"), ("explosion_effects", "effects"),
+                   ("explosion_lights", "lights"), ("cloud_effect", "effects")),
     "prefabs": (("light", "lights"), ("emits", "effects"), ("gun", "guns"), ("ammo", "ammo_types"),
                 ("box_guns", "guns"), ("glow", "glows")),
     "barricade_kinds": (),

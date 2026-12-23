@@ -50,6 +50,9 @@ class Inventory:
     guns: list = field(default_factory=list)         # GunState, in the order they were picked up
     equipped: int = None                             # index in `guns` of the gun in the player's hands
     ammo: dict = field(default_factory=dict)         # spare rounds per ammo type name (shared by guns)
+    throwables: dict = field(default_factory=dict)   # throwable name -> how many carried (in the order picked up)
+    throwable: str = ""                              # the one the throw key throws ("": the first carried)
+    throw_wait: float = 0.0                          # seconds until another can be thrown
 
     # ------------------------------------------------------------------ what is carried
 
@@ -130,6 +133,43 @@ class Inventory:
         self.ammo[ammo_name] = self.ammo.get(ammo_name, 0) + max(0, int(rounds))
         return any(state.gun.ammo == ammo_name for state in self.guns)
 
+    # ------------------------------------------------------------------ throwables
+
+    def add_throwable(self, throwable, count=1):
+        """Pick up `count` of a Throwable (a mapfile.Throwable), up to the most of it that can be carried. Returns how
+        many were taken."""
+        have = self.throwables.get(throwable.name, 0)
+        take = max(0, min(int(count), throwable.max_carry - have))
+        if take:
+            self.throwables[throwable.name] = have + take
+        return take
+
+    def selected_throwable(self):
+        """The name of the throwable the throw key throws: the one chosen, else the first carried ("" for none)."""
+        if self.throwables.get(self.throwable, 0) > 0:
+            return self.throwable
+        return next((name for name, count in self.throwables.items() if count > 0), "")
+
+    def next_throwable(self):
+        """Choose the next throwable carried (round and round) for the throw key."""
+        names = [name for name, count in self.throwables.items() if count > 0]
+        if names:
+            here = self.selected_throwable()
+            self.throwable = names[(names.index(here) + 1) % len(names)]
+
+    def take_throwable(self, delay):
+        """Throw one of the chosen throwable, if there is one and the last throw was long enough ago: one fewer is
+        carried and the next waits `delay` seconds. Returns its name, or "" when nothing is thrown."""
+        name = self.selected_throwable()
+        if not name or self.throw_wait > 0.0:
+            return ""
+        self.throwables[name] -= 1
+        if self.throwables[name] <= 0:
+            del self.throwables[name]
+        self.throwable = name if name in self.throwables else self.selected_throwable()
+        self.throw_wait = delay
+        return name
+
     # ------------------------------------------------------------------ the gun in hand
 
     def current(self):
@@ -176,6 +216,7 @@ class Inventory:
         fire rate and never runs out. `rate` multiplies every gun's fire rate (the double tap perk), `reload_rate`
         how fast it reloads (the fast hands perk)."""
         fired = []
+        self.throw_wait = max(0.0, self.throw_wait - dt)
         for state in self.guns:                      # guns in the bag still count down their timers
             state.cooldown = max(0.0, state.cooldown - dt)
         state = self.current()

@@ -95,6 +95,7 @@ milliseconds to a frame. Like particles, lights are only for looks and are worke
 The game plays a sound when a gun fires (`shot`) or a melee weapon swings (`swing`), a bullet or swing strikes a wall
 (`impact`) or a player or enemy (`hit`), ammo explodes (`explosion`), a gun starts reloading (`reload`), an item is
 picked up or bought (`pickup`), something is bought from the buy menu (`buy`) and a player is hurt (`hurt`).
+Throwables have their own sounds (see Throwables).
 Footsteps (`step`, every 1.5 cells walked; further when sprinting, not at all crouched) and landing from a jump or a
 fall (`land`) are off for now: set `FOOTSTEPS = True` in `sound.py` to hear them.
 
@@ -351,10 +352,11 @@ view. The effects **Give a gun** and **Give ammo** hand out the guns defined in 
 section (below); picking a gun up loads it with its starting spare ammunition and equips it.
 
 Playing: left mouse button fires (hold for full auto), `R` reloads, `1`-`9` take out that gun
-(press it again to put it away), and the mouse wheel steps through your guns.
+(press it again to put it away), and the mouse wheel steps through your guns. `Q` throws a throwable and `T` picks
+which one (see Throwables).
 
-The editor's **Guns** section (`G`, or the Guns button) lists the map's guns. Select one to edit it in
-the Details pane:
+The editor's **Guns** section (`G`, or the Guns button) lists the map's guns, then its ammo types and throwables (see
+Throwables). Select one to edit it in the Details pane:
 
 | Setting | |
 |---|---|
@@ -420,6 +422,48 @@ Bullets fly where you look (up and down included) and stop at walls, floors, cei
 Nothing takes damage yet, so damage is stored on the bullet for when something can. `maps/tests/guns.json`
 has three example guns and pickups.
 
+## Throwables
+
+Grenades, smokes, flashes, molotovs, snowballs: things players carry a number of and throw. They are not guns and
+take no ammunition: how many you have is how many you can throw. The editor's **Guns** section (`G`) lists the map's
+throwables under the guns and ammo types; select one to edit it in the Details pane. Beside the lists is a side
+view of the selected one thrown level over flat ground, with the game's own flight: its arc, its bounces, where it goes
+off and how far its blast or cloud reaches.
+
+Playing: `Q` throws one of the chosen throwable from your eye, along your aim; `T` chooses the next one you carry. The
+bottom of the screen shows what you carry and how many, the chosen one bright and marked Q.
+
+Hand them out with an item whose effect is **Give throwables** (which one, and how many), the starting loadout or
+the buy menu (Map settings), or `/give <name> [how many]`. Nobody carries more than its **Most carried**; what is
+picked up past that is left.
+
+| Setting | |
+|---|---|
+| Sprite (flying), Icon, Size | its picture flying through the air and the one on the HUD and in the buy menu (click the row, then an atlas tile), and how big it is |
+| Most carried | the most of it a player can carry |
+| Throw strength, Throw angle, Weight | how it is thrown: along the aim, tipped up by the angle, at the strength (cells a second) for a weight of 1. A heavier one leaves slower and falls faster, a lighter one goes further and flatter: it leaves at strength / √weight and falls at 12 × √weight. The pane shows both |
+| Next throw after | seconds before another can be thrown |
+| Hits a player, Hits a wall / floor | what it does hitting a player (or an enemy), and a wall, floor or ceiling: **Bounces off** or **Goes off** there and then. A snowball or molotov goes off on both, a grenade bounces off both |
+| Bounciness | (when it bounces) share of its speed it keeps off a bounce; landing also slows it along the floor, and it rolls to a stop |
+| Hit damage | damage to a player it hits, whether it bounces off them or goes off on them (each player once a throw); the thrower is never hit, teammates only with friendly fire on |
+| Goes off after | seconds from the throw until it goes off wherever it is. *No timer* (0): it goes off once it lies still, unless hitting something sets it off first |
+| Explosion, Blast radius, Blast damage, Knockback... | **Explodes**: going off it hurts and throws everyone in reach, as exploding ammo does (see Inventory and guns): the damage and knockback fade to nothing at the radius, walls shield, and the thrower takes Self damage x and Self knockback x of it |
+| Cloud | **Smoke**: a cloud as tall as it is wide that hides what is in and behind it: you see a wall of smoke from outside and only smoke from inside, and the names of players behind it are not shown. It grows to its full size over a second and thins out over its last two. **Fire**: a low patch on the floor (under where it went off) that hurts everyone standing in it, players and enemies, twice a second; the thrower too, teammates only with friendly fire on, and a knock-out counts as the thrower's |
+| Cloud radius, Cloud lasts, Fire damage | how far the cloud reaches (cells), how many seconds it lasts, and (fire) damage a second |
+| Cloud puffs, Cloud red / green / blue | the atlas tile the cloud is drawn with (a soft round puff with see-through edges; smoke uses big, slowly turning ones, fire small flickering ones that light themselves) and the color they are tinted. *none* draws no puffs |
+| Cloud effect | a particle effect played from the cloud for as long as it lasts (a stream, or a burst again every interval) |
+| Flash (blinds), Flash reach | a flash: every player with nothing solid and no smoke between their eye and it, within its reach, has their screen whited out for up to that many seconds: all of it close up and looking straight at it, less further away and looking aside, little with their back to it. The white fades out over the last 1.5 seconds. The thrower is not spared |
+| Trail effect, Light it carries | a particle effect that follows it through the air, and a light it carries |
+| Going off effect, Going off light | effects played and lights flashed where it goes off (any number) |
+| Throw, Bounce, Player hit and Going off sounds | the sounds as it is thrown (stock `swing`), bounces off a wall or floor (stock `impact`, quieter), hits a player (stock `hit`) and goes off (stock `explosion` when it explodes, else `impact`) |
+
+Some starting points: a **frag** bounces off everything, goes off after 2 seconds and explodes; a **smoke** the
+same with Explosion none and Cloud smoke (Cloud puffs a soft grey puff); a **flash** with Flash 4 seconds; a
+**molotov** goes off on hitting anything, with Cloud fire; a **snowball** weighs 0.3, goes off on hitting anything,
+does Hit damage and has a white Going off effect. Clouds and blindness come from the host like everything else:
+joiners see the same smoke and fire, and are told what they carry and how long they are blinded. The **Import**
+button brings throwables in from another map, with the effects and lights they use.
+
 ## Map settings and the buy menu
 
 The editor's **Map settings** section (`J`) says how a map is played; the settings are saved in the map.
@@ -434,13 +478,13 @@ The editor's **Map settings** section (`J`) says how a map is played; the settin
 | Max health | the health every player starts and comes back with |
 | Start money | money a player has when they join |
 | Score / kill, Money / kill | what knocking out an opponent earns |
-| Players start with | what every player comes in (and back) with: any number of guns, inventory items (with a count) and ammo (spare rounds of an ammo type). Add entries with **+ Add to what players start with**, change each one's kind, name and amount, and remove it with its header's button. Guns come with their own spare rounds as a pickup gives them, and the first gun in the list is the one in their hands. Maps saved with the older single *Starting gun* get it as their one entry |
+| Players start with | what every player comes in (and back) with: any number of guns, throwables and inventory items (with a count) and ammo (spare rounds of an ammo type). Add entries with **+ Add to what players start with**, change each one's kind, name and amount, and remove it with its header's button. Guns come with their own spare rounds as a pickup gives them, and the first gun in the list is the one in their hands. Maps saved with the older single *Starting gun* get it as their one entry |
 
 Score and money are kept when a player is knocked out. The HUD shows money on maps where it means something.
 
 **Buy menu**: turn it on and players open it with `B` in the game. **Costs** is **Free** (everything is free),
 **Money** or **Score**: an entry is only given to a player who has its price, which is then taken off. Add entries
-with "+ Add to buy menu" (or the buy menu row's "+ Add" list of the map's guns). An entry gives **a gun**, an
+with "+ Add to buy menu" (or the buy menu row's "+ Add" list of the map's guns). An entry gives **a gun**, some **throwables**, an
 **inventory item** or **health** (ammo is not sold: guns come with their own, filled up again each bomb defusal
 round), and has a price, an optional
 button text and an icon (a gun shows its own picture when it has none); "Move up / down" orders the menu. Beside the

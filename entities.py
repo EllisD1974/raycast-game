@@ -63,6 +63,8 @@ def describe(entity):
         return f"Picked up {entity.gun or 'a gun'}"
     if entity.effect == "ammo":
         return f"+{amount} {entity.ammo or 'Bullet'} ammo"
+    if entity.effect == "throwable":
+        return f"+{amount} {entity.item or 'throwable'}"
     if entity.effect == "counter":
         return f"{entity.counter or 'Counter'} {entity.amount:+g}"
     if entity.effect == "next_round":
@@ -75,6 +77,7 @@ def offer_text(entity):
     amount = f"{entity.amount:g}"
     return {"score": f"{amount} score", "health": f"{amount} health", "money": f"${amount}", "item": f"{amount} {entity.item or 'Item'}",
             "gun": entity.gun or "a gun", "ammo": f"{amount} {entity.ammo or 'Bullet'} ammo",
+            "throwable": f"{amount} {entity.item or 'throwable'}",
             "next_round": "the next round"}.get(entity.effect, "it")
 
 
@@ -148,6 +151,7 @@ class Entities:
         self.items = []
         self.picked = []                                    # (who, Entity) picked up or bought, until taken
         self.guns = {g.name: g for g in level.guns}          # what a "gun" or "ammo" pickup refers to
+        self.throwables = {t.name: t for t in level.throwables}     # ... and a "throwable" one
         self.random = random.Random()                        # what a mystery box chooses
         self.glow_for = lambda gun: level.glow_of(gun, True)  # the glow a gun has once punched
         self.own_glow = level.own_glow                         # ... and the one a punch level names
@@ -286,7 +290,7 @@ class Entities:
         if stats.money < e.price:
             return f"Not enough money for {offer_text(e)} (${e.price:g})"
         stats.money -= e.price
-        self._apply(e, stats, inventory, self.guns)
+        self._apply(e, stats, inventory, self.guns, self.throwables)
         self.picked.append((who, e))
         if e.mode == "once":
             item.present = False
@@ -399,7 +403,7 @@ class Entities:
             e = item.entity
             touching = self._touched(item, player)
             if touching and who not in item.touching:
-                self._apply(e, stats, inventory, self.guns)
+                self._apply(e, stats, inventory, self.guns, self.throwables)
                 messages.append(describe(e))
                 self.picked.append((who, e))
                 if e.mode == "once":
@@ -418,7 +422,7 @@ class Entities:
         return self.touch(player, stats, inventory)
 
     @staticmethod
-    def _apply(entity, stats, inventory=None, guns=None):
+    def _apply(entity, stats, inventory=None, guns=None, throwables=None):
         if entity.effect == "score":
             stats.score += entity.amount
         elif entity.effect == "health":
@@ -433,3 +437,5 @@ class Entities:
             inventory.give_gun(guns[entity.gun])
         elif entity.effect == "ammo":
             inventory.add_ammo(entity.ammo, entity.amount)
+        elif entity.effect == "throwable" and throwables and entity.item in throwables:
+            inventory.add_throwable(throwables[entity.item], int(entity.amount))

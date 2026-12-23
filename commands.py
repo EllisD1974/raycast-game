@@ -31,7 +31,8 @@ from zombies import ZombieRound, enemy_kinds
 
 COMMANDS = {                            # name -> (how it is typed, what it does)
     "help": ("/help [command]", "names the commands, or says what one does"),
-    "give": ("/give <gun | ammo | money | score | health> [amount]", "gives you a gun, or that much of the rest"),
+    "give": ("/give <gun | throwable | ammo | money | score | health> [amount]",
+             "gives you a gun, as many of a throwable as you can carry, or that much of the rest"),
     "heal": ("/heal", "full health"),
     "god": ("/god", "nothing hurts you (again: it does)"),
     "speed": ("/speed <times>", "walk that many times as fast (1 is usual)"),
@@ -97,8 +98,10 @@ def power_up_named(name):
 # ------------------------------------------------------------------ what can be typed next
 
 def give_options(level):
-    """What /give can hand out on `level`: ammo, money, score, health and each of its guns by name."""
-    return ["ammo", *AMOUNTS, *(gun.name for gun in level.guns)] if level is not None else ["ammo", *AMOUNTS]
+    """What /give can hand out on `level`: ammo, money, score, health and each of its guns and throwables by name."""
+    if level is None:
+        return ["ammo", *AMOUNTS]
+    return ["ammo", *AMOUNTS, *(gun.name for gun in level.guns), *(t.name for t in level.throwables)]
 
 
 def suggestions(text, level):
@@ -194,10 +197,16 @@ def command_give(game, pid, state, rest):
         state.stats.score += amount
         return f"You have {state.stats.score:g} pts"
     gun = find_gun(game.level, rest)
-    if gun is None:
-        return f"This map has no gun called {rest}"
-    state.inventory.give_gun(gun)
-    return f"Gave you the {gun.name}"
+    if gun is not None:
+        state.inventory.give_gun(gun)
+        return f"Gave you the {gun.name}"
+    count = number(words[-1]) if len(words) > 1 else None
+    thrown = by_name(game.level.throwables, " ".join(words[:-1]) if count is not None else rest)
+    if thrown is None:
+        return f"This map has no gun or throwable called {rest}"
+    given = state.inventory.add_throwable(thrown, thrown.max_carry if count is None else max(0, int(count)))
+    return f"You have {state.inventory.throwables.get(thrown.name, 0)} {thrown.name}" + (
+        "" if given or count == 0 else " (the most you can carry)")
 
 
 def give_ammo(state, word):

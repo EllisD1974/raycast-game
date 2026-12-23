@@ -319,8 +319,8 @@ class HillRound:
         state = self.game.players[pid]
         if not state.alive:
             return Inputs(turn=wish.turn, tilt=wish.tilt)
-        if self.phase == "over" and state.team != self.winner and wish.fire:
-            return replace(wish, fire=False)
+        if self.phase == "over" and state.team != self.winner and (wish.fire or wish.throw):
+            return replace(wish, fire=False, throw=False)
         return wish
 
     def killed(self, pid):

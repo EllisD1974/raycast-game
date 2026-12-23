@@ -207,8 +207,8 @@ class GunGameRound:
         from game import Inputs                         # (game imports this module)
         if not self.game.players[pid].alive:
             return Inputs(turn=wish.turn, tilt=wish.tilt)
-        if self.phase == "over" and pid != self.winner and wish.fire:
-            return replace(wish, fire=False)
+        if self.phase == "over" and pid != self.winner and (wish.fire or wish.throw):
+            return replace(wish, fire=False, throw=False)
         return wish
 
     def killed(self, pid):

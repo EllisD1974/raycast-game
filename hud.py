@@ -13,6 +13,7 @@ from gungame import GunGameView
 from koth import HillView, on_hill
 from lobby import LobbyView
 from respawn import RespawnView
+from throwables import blind_strength
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
                      nearest_interact)
 from mopowa import TINT, held_glow, picture_color, powa_tint, then, tint_pixels
@@ -32,6 +33,7 @@ KICK_GROW = 0.07                       # how much bigger the gun is drawn kicked
 NAME_TEAMMATE, NAME_OPPONENT = (235, 235, 240), (255, 70, 70)   # a name over a teammate's head, and anyone else's
 NAME_DISTANCE = 24.0                   # names further away than this are not shown
 NAME_LIFT = 0.12                       # how far above the head a name floats, in cells
+THROWABLE_ICON = 22                     # pixels a throwable's icon is fitted in, on the HUD
 HURT_COLOR = (220, 20, 20)
 HURT_ALPHA = 64                        # how strong the red over the picture is just after a hit (of 255)
 HURT_FADE = 3.0                        # the flash fades out in 1 / HURT_FADE seconds
@@ -109,6 +111,26 @@ def draw_hurt(picture, flash):
         return
     veil = pygame.Surface(picture.get_size(), pygame.SRCALPHA)
     veil.fill((*HURT_COLOR, round(HURT_ALPHA * flash)))
+    picture.blit(veil, (0, 0))
+
+
+def draw_smoke(picture, smoke):
+    """Fill the picture with smoke the eye is inside: `smoke` is (r, g, b, strength 0 to 1) (see throwables.veil),
+    or None for none."""
+    if smoke is None or smoke[3] <= 0.0:
+        return
+    veil = pygame.Surface(picture.get_size(), pygame.SRCALPHA)
+    veil.fill((*smoke[:3], round(255 * min(1.0, smoke[3]))))
+    picture.blit(veil, (0, 0))
+
+
+def draw_blind(picture, left):
+    """White out the picture of a player blinded by a flash for `left` more seconds (see throwables.blind_strength)."""
+    strength = blind_strength(left)
+    if strength <= 0.0:
+        return
+    veil = pygame.Surface(picture.get_size(), pygame.SRCALPHA)
+    veil.fill((255, 255, 255, round(255 * strength)))
     picture.blit(veil, (0, 0))
 
 
@@ -525,6 +547,42 @@ def draw_hud(picture, font, stats, message, inventory=None, tiles=None, kick=0.0
         draw_weapon(picture, tiles, current, kick, glow)
     draw_weapon_list(picture, tiles, inventory, height - 70)
     draw_ammo(picture, current)
+    draw_throwables(picture, tiles, inventory, level)
+
+
+def draw_throwables(picture, tiles, inventory, level):
+    """The throwables carried, in a row at the bottom middle: each one's icon (or name) and how many, the one the throw
+    key throws bright and marked Q, the others dim."""
+    if not inventory.throwables:
+        return
+    small = hud_font(14)
+    chosen = inventory.selected_throwable()
+    parts = []
+    for name, count in inventory.throwables.items():
+        thrown = level.throwable(name) if level is not None else None
+        art = None
+        if tiles and thrown is not None:
+            tile = tiles[max(0, min(thrown.icon, len(tiles) - 1))]
+            box = tile.get_bounding_rect()
+            if box.w and box.h:
+                scale = min(THROWABLE_ICON / box.w, THROWABLE_ICON / box.h)
+                art = pygame.transform.scale(tile.subsurface(box), (max(1, round(box.w * scale)),
+                                                                    max(1, round(box.h * scale))))
+        if art is None:
+            art = small.render(name, True, HIGHLIGHT)
+        if name != chosen:
+            art = art.copy()
+            art.set_alpha(110)
+        parts.append((art, f"x{count}", name == chosen))
+    width = sum(art.get_width() + small.size(text)[0] + 14 for art, text, _ in parts)
+    x, bottom = (picture.get_width() - width) // 2, picture.get_height() - 8
+    for art, text, picked in parts:
+        picture.blit(art, art.get_rect(bottomleft=(x, bottom)))
+        x += art.get_width() + 2
+        shadowed(picture, small, text, (x, bottom - 12), HIGHLIGHT if picked else DIM)
+        if picked:
+            shadowed(picture, small, "Q", (x, bottom - 24), DIM)
+        x += small.size(text)[0] + 12
 
 
 def draw_bar(picture, font, text, share):
