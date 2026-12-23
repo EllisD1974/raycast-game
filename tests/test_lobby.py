@@ -16,7 +16,7 @@ import net
 from game import Game, Inputs
 from lobby import READY_TIME, LobbyRound, LobbyView
 from mapfile import Level, MapSettings, load_level, save_level
-from session import ClientSession
+from session import ClientSession, HostSession
 from test_session import FIRST_CHARACTER, make_world, run
 from world import World
 
@@ -231,3 +231,23 @@ def test_the_hud_shows_who_is_ready_and_the_countdown():
         picture = pygame.Surface((WIDTH, HEIGHT))
         hud.draw_round(picture, font, big, view, 0, None, level)
         assert picture.get_bounding_rect().height > 0      # (something was drawn)
+
+
+def test_the_host_changing_to_a_map_with_a_lobby_moves_everyone_to_the_lobby_first(tmp_path, graphics):
+    real = maps_with_lobby(tmp_path)
+    save_level(str(tmp_path / "plain.json"), Level.blank(14, 8))
+    level = main.load_or_default(str(tmp_path / "plain.json"))
+    host = HostSession(Game(level, graphics.make_world(level), random.Random(1), character_tile=graphics.character_tile),
+                       net.Host("pw", port=0))
+    client = ClientSession(net.Client("127.0.0.1", host.host.port, "pw"), make_world, FIRST_CHARACTER)
+    try:
+        run([host, client], until=lambda: client.ready or client.ended)
+        assert main.change_map(host, graphics, real) == (str(tmp_path / "lobby.json"), real)
+        assert host.game.lobby and host.game.level.width == 10
+        run([host, client], until=lambda: client.loads == 2 and isinstance(client.round_view(), LobbyView))
+        assert client.level.width == 10
+        assert main.change_map(host, graphics, str(tmp_path / "plain.json")) == (str(tmp_path / "plain.json"), None)
+        assert not host.game.lobby and host.game.level.width == 14
+    finally:
+        host.close()
+        client.close()

@@ -136,10 +136,11 @@ Change map** lists the maps in the current map's folder. Everyone switches over 
 rejoining, and the host's live reload then follows the new map.
 
 **Lobby**: a map's **Lobby map** setting (Map settings, any other map in the same folder) makes a hosted game start
-everyone in that map instead. Each player presses `F` when they are ready (and again to unready); the top of the screen
-shows how many are ready. Once everyone has been ready for 10 seconds in a row the game starts: everyone moves to the
-hosted map the same way as a Change map. Someone joining, or unreadying, stops the countdown until all are ready again.
-Players knocked out in the lobby come straight back. Playing alone, and the editor's Play, go straight to the map.
+everyone in that map instead, and so does the host changing to the map with Change map. Each player presses `F` when
+they are ready (and again to unready); the top of the screen shows how many are ready. Once everyone has been ready for
+10 seconds in a row the game starts: everyone moves to the map the same way as a Change map. Someone joining, or
+unreadying, stops the countdown until all are ready again. Players knocked out in the lobby come straight back. Playing
+alone, and the editor's Play, go straight to the map.
 
 In the game, Esc opens a menu: **Resume**, **Settings** (mouse sensitivity, volume and fullscreen, kept between runs in
 `%LOCALAPPDATA%\raycast-game\game.json`; the map editor's 3D view turns by the same sensitivity),
