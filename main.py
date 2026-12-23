@@ -43,7 +43,7 @@ from character import character_tiles, sheet_tiles
 from constants import FPS_CAP, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
 from game import NO_TEAM, Events, Game, Inputs, next_watch
 from hud import (KICK_DECAY, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact, draw_names, draw_offer,
-                 draw_rebuild, draw_round, hurt_flash)
+                 draw_rebuild, draw_round, draw_scope, hurt_flash, scope_zoom)
 from home import Home
 from mapfile import KOTH_NAMES, MAP_PATH, TEAM_TITLES, load_or_default
 from menu import DIM, GameSettings, Menu
@@ -207,10 +207,12 @@ class MouseLook:
         elif event.type == pygame.WINDOWFOCUSLOST and self.captured:
             self.set_captured(False)                # let go when the window is switched away from
 
-    def take(self):
+    def take(self, zoom=1.0):
         """(turn, tilt) in radians for the movement since the last call: mouse right turns right,
-        mouse up tilts the view up."""
-        turn, tilt = self.dx * self.sensitivity, -self.dy * self.sensitivity
+        mouse up tilts the view up. Looking down a scope that magnifies `zoom` times turns that much slower, so the
+        view moves across the screen as far as it would unzoomed."""
+        speed = self.sensitivity / zoom
+        turn, tilt = self.dx * speed, -self.dy * speed
         self.dx = self.dy = 0
         return turn, tilt
 
@@ -467,6 +469,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
     equips, cycle, buys = [], 0, []
     watching_id, watch_step = None, 0            # out of a round (or respawning): who we watch, and clicks to move on
     loads = getattr(session, "loads", 0)
+    zoom = 1.0                                   # how many times the view is magnified (looking down a gun's scope)
     running, quit_all, why = True, False, None
     while running:
         elapsed = clock.tick(FPS_CAP) / 1000
@@ -534,7 +537,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                 mouse.handle_event(event)
 
         forward, strafe, key_turn, sprint = read_movement(pygame.key.get_pressed())
-        mouse_turn, tilt = mouse.take()
+        mouse_turn, tilt = mouse.take(zoom)
         wish = Inputs(forward, strafe, key_turn * TURN_SPEED * dt + mouse_turn, tilt, jump_pressed, sprint,
                       mouse.captured and pygame.mouse.get_pressed()[0], reload_pressed, tuple(equips), cycle,
                       tuple(buys), use=bool(pygame.key.get_pressed()[pygame.K_e]), drop=drop_pressed,
@@ -585,6 +588,10 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             watching_id = None
         watch_step = 0
         session.watch(watching_id)
+        aiming = (mouse.captured and not menu.open and not buy.open and hidden is None and pygame.mouse.get_pressed()[2]
+                  and (view is None or session.id in view.alive))
+        zoom = scope_zoom(me.inventory.current(), aiming)     # the right mouse button looks down a gun's scope
+        graphics.renderer.set_zoom(zoom)
         sounds, files = session.take_sounds(), session.take_sound_files()
         if audio is not None:
             audio.add_files(files)                          # (a joiner: the map's own sounds, from the host)
@@ -592,6 +599,8 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
         picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden), session.lighting(),
                                          session.lines())
         draw_names(picture, name_font, graphics.renderer, camera, session.labels(hidden), me.team)
+        if zoom != 1.0:
+            draw_scope(picture)
         draw_hurt(picture, hurt)                            # (under the HUD, which stays easy to read)
         rules = session.level.settings
         team = None
@@ -604,7 +613,8 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             draw_hud(picture, font, me.stats, message if message_left > 0 else "", me.inventory if hidden is None and
                      (view is None or session.id in view.alive) else None, graphics.tiles, kick,
                      money=session.level.uses_money(), score=session.level.uses_score(), team=team,
-                     buy_key=rules.buy_menu and not buy.open and (view is None or view.can_buy), level=session.level)
+                     buy_key=rules.buy_menu and not buy.open and (view is None or view.can_buy), level=session.level,
+                     scoped=zoom != 1.0)
         draw_round(picture, font, big_font, view, session.id, me, session.level, watching, graphics.tiles)
         if hidden is None:
             draw_downed(picture, font, big_font, graphics.renderer, camera, view, session.id, me, session.level)
@@ -619,6 +629,8 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
         screen.show(picture, overlay)
         screen.title = f"{GAME_NAME} {version_label()} - {clock.get_fps():.0f} fps{session.status()}"
     mouse.set_captured(False)
+    if graphics.renderer is not None:
+        graphics.renderer.set_zoom(1.0)
     session.close()
     return quit_all, why
 
