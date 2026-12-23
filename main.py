@@ -11,8 +11,8 @@ Run:  python make_atlas.py   (once: creates assets/textures.png, the 32x32 textu
                         move everyone to another map) and exit
           B   the buy menu, on maps whose settings have one: click an entry to buy it
           E   (hold) plant the bomb in a bomb site, or defuse it; G throws the bomb (bomb defusal)
-          F   ready / not ready, in a lobby map (hosting a map whose settings name one: the game starts on the
-              hosted map once everyone has been ready for 10 seconds)
+          F   ready / not ready, in a lobby map (hosting, or changing to, a map whose settings name one: the game
+              starts on that map once everyone has been ready for 10 seconds)
       The game opens maximized and can be resized; the picture keeps its aspect ratio.
       python main.py --map other.json   (play that map straight away, as the map editor's Play does)
 Multiplayer (one player hosts, the others join with the password):
@@ -353,6 +353,15 @@ def reload_game(session, graphics, map_path, lobby=False):
     session.reload(level, graphics.make_world(level), graphics.character_tile, png, lobby)
 
 
+def change_map(session, graphics, map_path):
+    """Move everyone to the map at `map_path` (the host's Change map): to its lobby map first when it names one (see
+    lobby.py). Returns (the path of the map now played, the map to start once everyone in its lobby is ready, or
+    None). Raises as reload_game does, leaving the game as it was."""
+    lobby = lobby_path(map_path)
+    reload_game(session, graphics, lobby or map_path, lobby=lobby is not None)
+    return (lobby, map_path) if lobby else (map_path, None)
+
+
 def apply_settings(settings, screen, mouse=None, audio=None):
     """Use the player's settings (changed in a menu) and keep them for next time."""
     if mouse is not None:
@@ -513,14 +522,17 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                     apply_settings(settings, screen, mouse, audio)
                 elif action and action.startswith("map:"):
                     try:
-                        reload_game(session, graphics, action[4:])      # everyone moves to the new map
+                        played, starts = change_map(session, graphics, action[4:])     # everyone moves (to its lobby)
                     except (OSError, ValueError, KeyError, TypeError, pygame.error) as e:
                         menu.say(f"Could not load it: {e}"[:60], warn=True)
                     else:
-                        map_path = menu.map_path = action[4:]
-                        lobby_for = None                                # (out of the lobby, if in it)
+                        map_path = menu.map_path = played
+                        lobby_for = starts
                         watcher = map_watcher(map_path)                 # live reload follows the new map
-                        message, message_left = f"Map changed to {os.path.basename(map_path)}", 3.0
+                        message = f"Map changed to {os.path.basename(action[4:])}"
+                        message_left = 3.0
+                        if starts:
+                            message += " - in the lobby until everyone is ready"
                         menu.hide()
                         mouse.set_captured(True)
             elif buy.open:                                      # the buy menu takes every other key and click
