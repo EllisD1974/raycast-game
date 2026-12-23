@@ -158,6 +158,11 @@ button starts the game next to it). The flags work as on the command line, e.g. 
 The version comes from the git tag: built from a tag such as `v0.8b`, the programs are version `0.8b`; built from
 anything else, they are the next dev version (`0.9b-dev`). It shows on the home screen and in the window titles.
 
+From the command line (with the GitHub CLI, `gh auth login` once), the files are saved in `dist/ci/`:
+
+    uv run ci-build                                         # runs the workflow on main, waits, downloads both
+    uv run ci-download                                      # downloads both from the latest successful run
+
 To build on your own machine (for testing: always the dev version, the latest tag one minor version on):
 
     uv run build                                            # makes dist/BOP/
