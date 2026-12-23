@@ -12,6 +12,8 @@ No pygame. The three sessions look the same to main.py:
     session.watched(pid)                # their PlayerState for the HUD (stats, inventory), or None if not known yet
     session.take_sounds()               # the sounds to play since the last call, (name, x, y, z, reach) (see sound.py)
     session.take_sound_files()          # sound files the host sent since the last call ({name: bytes}, see sound.py)
+    session.say(text, team_only)        # say a line in the chat (to everyone, or to our team), see chat.py
+    session.chat                        # the ChatLog of the lines we have been shown
 
 The host runs the real Game. Joiners send their steps and get back snapshots of it, which they draw;
 a joiner predicts its own movement and smooths everyone else's (see ClientSession).
@@ -28,6 +30,7 @@ import time
 from collections import deque
 
 import net
+from chat import CHAT_BURST, CHAT_RATE, ChatLine, ChatLog, clean_chat, hearers
 from bomb import BOMB_TILE, RoundView, bomb_sprite
 from entities import Entities, PlayerStats
 from gungame import GunGameView
@@ -74,6 +77,7 @@ class LocalSession:
         self.lights = LightSystem(game.level, game.world)                   # likewise
         self.tracers = Tracers()                                            # likewise
         self.heard = []                                                     # sounds to play, until take_sounds()
+        self.chat = ChatLog()
 
     @property
     def level(self):
@@ -99,6 +103,26 @@ class LocalSession:
 
     def take_sound_files(self):
         return {}                               # (the sounds are all here already)
+
+    def say(self, text, team_only=False):
+        self.speak(LOCAL_ID, text, team_only)
+
+    def speak(self, sender, text, team_only):
+        """Tell everyone who hears it (see chat.hearers) a line `sender` said. A team line on a map without teams, or
+        from a player on none, goes to everyone."""
+        state, text = self.game.players.get(sender), clean_chat(text)
+        if state is None or not text:
+            return
+        teams = {pid: s.team for pid, s in self.game.players.items()}
+        team_only = team_only and self.level.settings.has_teams() and state.team != NO_TEAM
+        line = ChatLine(sender, shown_name(state.name, sender), text, state.team, team_only)
+        for pid in sorted(hearers(teams, sender, team_only, True)):
+            self.tell(pid, line)
+
+    def tell(self, pid, line):
+        """Show one player a chat line (playing alone, there is only us)."""
+        if pid == LOCAL_ID:
+            self.chat.add(line)
 
     def reload(self, level, world, character_tile=None, atlas_png=None, lobby=False):
         """Carry on in a new map (see Game.load_level; with `lobby`, a lobby map). `atlas_png` is the textures it is
@@ -202,6 +226,7 @@ class HostSession(LocalSession):
         self.sounds_out = []                    # sounds to tell joiners to play, until the next snapshot
         self.watching = {}                      # joiner -> the player they say they watch while out of the round
         self.map_number = 0                     # one more for each reload, stamped on what is sent about the map
+        self.chat_credit = {}                   # joiner -> chat lines they may still send (see chat.CHAT_RATE)
 
     def step(self, wish, dt, elapsed=None):
         elapsed = dt if elapsed is None else elapsed
@@ -210,11 +235,12 @@ class HostSession(LocalSession):
                 self.game.add_player(peer)
                 self.queue[peer], self.credit[peer] = deque(maxlen=MAX_QUEUE), MAX_STEP_DT
                 self.acked[peer], self.owed[peer] = 0, Events()
+                self.chat_credit[peer] = float(CHAT_BURST)
                 self.host.send(peer, {"type": "welcome", "id": peer, "level": self.level_text, "atlas": self.atlas,
                                       "sounds": self.sound_files, "map": self.map_number})
             elif kind == "disconnect":
                 self.game.remove_player(peer)
-                for table in (self.queue, self.credit, self.acked, self.owed, self.watching):
+                for table in (self.queue, self.credit, self.acked, self.owed, self.watching, self.chat_credit):
                     table.pop(peer, None)
             elif kind == "message" and payload.get("type") == "input" and peer in self.queue:
                 self.accept(peer, payload)
@@ -228,6 +254,12 @@ class HostSession(LocalSession):
             elif kind == "message" and payload.get("type") == "watch" and peer in self.queue:
                 pid = payload.get("id")
                 self.watching[peer] = pid if isinstance(pid, int) and not isinstance(pid, bool) else None
+            elif kind == "message" and payload.get("type") == "chat" and peer in self.queue:
+                if self.chat_credit[peer] >= 1.0:       # (more than that is dropped: no flooding the others)
+                    self.chat_credit[peer] -= 1.0
+                    self.speak(peer, payload.get("text"), payload.get("team_only") is True)
+        for peer in self.chat_credit:
+            self.chat_credit[peer] = min(float(CHAT_BURST), self.chat_credit[peer] + elapsed * CHAT_RATE)
         events = Events(fired=self.game.move_player(LOCAL_ID, wish, dt))
         for peer, queue in self.queue.items():
             self.credit[peer] = min(self.credit[peer] + elapsed, MAX_CREDIT)     # real time, not the capped dt
@@ -268,6 +300,12 @@ class HostSession(LocalSession):
         self.map_number += 1
         self.host.broadcast({"type": "reload", "level": self.level_text, "atlas": self.atlas,
                              "sounds": self.sound_files, "map": self.map_number})
+
+    def tell(self, pid, line):
+        if pid == LOCAL_ID:
+            self.chat.add(line)
+        elif pid in self.queue:
+            self.host.send(pid, line.to_dict())
 
     def backlog(self):
         """Seconds of joiner steps waiting their turn, for the worst joiner (0 when keeping up)."""
@@ -397,6 +435,7 @@ class ClientSession:
         self.round = None                       # the last RoundView / HillView the host sent (None in other modes)
         self.watching = None                    # who we last told the host we watch
         self.watched_state = None               # (id, PlayerState) of who we watch, from the last snapshot
+        self.chat = ChatLog()                   # the chat lines the host has sent us
 
     def step(self, wish, dt, elapsed=None):
         elapsed = dt if elapsed is None else elapsed
@@ -460,6 +499,12 @@ class ClientSession:
         out, self.sound_files = self.sound_files, {}
         return out
 
+    def say(self, text, team_only=False):
+        """Send a chat line to the host, which tells it to whoever hears it (us too: it shows when it comes back)."""
+        text = clean_chat(text)
+        if text and self.id is not None and not self.ended:
+            self.client.send(net.HOST_ID, {"type": "chat", "text": text, "team_only": bool(team_only)})
+
     def predicted(self, wish):
         """The step as the host will run it: in bomb defusal, without moving while frozen, out of the round, planting
         or defusing; in King of the Hill, not while waiting to respawn (looking around is always ours)."""
@@ -521,6 +566,10 @@ class ClientSession:
             self.apply_snapshot(message)
         elif kind == "events" and self.level is not None and message.get("map", 0) == self.map_number:
             self.apply_events(message)
+        elif kind == "chat":
+            line = ChatLine.from_dict(message)
+            if line is not None:
+                self.chat.add(line)
 
     def current(self, message):
         """Whether a snapshot is of the map we are on and newer than the last one (they can come late or out of

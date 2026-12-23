@@ -63,6 +63,9 @@ SCOPE_RADIUS = 0.47                    # the scope's clear circle, of the pictur
 SCOPE_RING = (12, 12, 14)              # the black round the scope's circle, and its cross
 SCOPE_GAP = 0.08                       # the scope's cross leaves this much of its circle clear in the middle
 STRIP_EASE = 14.0                      # how fast the list scrolls to the gun taken out (higher: faster)
+CHAT_WIDTH = 260                       # the chat's rows are at most this wide, pixels
+CHAT_ROWS = 7                          # rows of chat shown
+CHAT_BOTTOM = HEIGHT - 120             # the chat's newest row ends here (the line being typed goes under it)
 
 
 def draw_names(picture, font, renderer, viewer, labels, team):
@@ -794,6 +797,57 @@ def draw_respawn(picture, font, view, me_id, watching=None):
     if watching:
         text += f" - watching {watching} (left / right click: next / previous)"
     shadowed(picture, font, text, (WIDTH // 2, HEIGHT - 70), DIM, center=True)
+
+
+def chat_color(level, team):
+    """The color of a chat line's sender's name: their team's, on a map with teams, else the highlight."""
+    if level is None or not level.settings.has_teams() or team not in TEAM_COLORS:
+        return HIGHLIGHT
+    return (KOTH_TEXT if level.settings.mode == "koth" else TEAM_COLORS)[team]
+
+
+def wrap_text(font, text, width):
+    """`text` broken into rows no wider than `width` pixels, at spaces where it can be (a long word is cut)."""
+    rows, row = [], ""
+    for word in text.split(" "):
+        tried = f"{row} {word}" if row else word
+        if font.size(tried)[0] <= width:
+            row = tried
+            continue
+        if row:
+            rows.append(row)
+        while font.size(word)[0] > width and len(word) > 1:      # (a word wider than a row on its own)
+            cut = next(n for n in range(len(word), 0, -1) if font.size(word[:n])[0] <= width or n == 1)
+            rows.append(word[:cut])
+            word = word[cut:]
+        row = word
+    return rows + [row] if row else rows
+
+
+def draw_chat(picture, lines, typing=None, level=None):
+    """The chat at the left, over the health: the newest lines (chat.ChatLine), the sender's name in their team's
+    color, "(Team)" before a line only their team heard. `typing` (a chat.ChatInput) is the line being typed, shown
+    under them on a dark band, with every line kept above it."""
+    small = hud_font(16)
+    width, row_h, left = CHAT_WIDTH, small.get_linesize(), 8
+    y = CHAT_BOTTOM
+    if typing is not None:
+        rows = wrap_text(small, f"Say{' (team)' if typing.team_only else ''}: {typing.text}_", width)
+        band = pygame.Surface((width + 8, row_h * (len(rows) + CHAT_ROWS) + 6), pygame.SRCALPHA)
+        band.fill((0, 0, 0, 120))
+        picture.blit(band, (left - 4, y + row_h * len(rows) - band.get_height() + 2))
+        for i, row in enumerate(rows):
+            shadowed(picture, small, row, (left, y + i * row_h), TEXT)
+    shown = []                                  # (row, its leading name or "", the name's color), newest last
+    for line in lines:
+        name = f"{'(Team) ' if line.team_only else ''}{line.name}:"
+        rows = wrap_text(small, f"{name} {line.text}", width)
+        named = rows[0].startswith(name)        # (else a name too long for a row was cut: no color then)
+        shown += [(row, name if i == 0 and named else "", chat_color(level, line.team)) for i, row in enumerate(rows)]
+    for i, (row, name, color) in enumerate(reversed(shown[-CHAT_ROWS:])):
+        top = y - (i + 1) * row_h
+        x = left + shadowed(picture, small, name, (left, top), color) if name else left
+        shadowed(picture, small, row[len(name):], (x, top), TEXT)
 
 
 def draw_lobby(picture, font, big, view, me_id):

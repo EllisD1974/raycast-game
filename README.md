@@ -142,6 +142,11 @@ they are ready (and again to unready); the top of the screen shows how many are 
 unreadying, stops the countdown until all are ready again. Players knocked out in the lobby come straight back. Playing
 alone, and the editor's Play, go straight to the map.
 
+**Chat**: `Y` opens a line to everyone and `U` one to your team only (on maps whose mode has no teams it goes to everyone
+too). Type, then Enter sends it and Esc forgets it; you stand still while typing. Lines show at the left for 10 seconds,
+the name in its team's color and `(Team)` before a team line; all the recent ones show again while typing. Lines go
+through the host, which decides who hears them.
+
 In the game, Esc opens a menu: **Resume**, **Settings** (mouse sensitivity, volume and fullscreen, kept between runs in
 `%LOCALAPPDATA%\raycast-game\game.json`; the map editor's 3D view turns by the same sensitivity),
 **Host settings** (for the host) and **Leave game** (back to the home screen; **Exit game** when the game was
