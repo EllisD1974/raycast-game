@@ -1498,6 +1498,7 @@ GAME_MODE_LABELS = {"ffa": "Free for all", "teams": "Two teams", "coop": "Co-op"
                     "koth": "King of the Hill", "zombies": "Zombies", "gungame": "Gun Game"}
 BUY_COSTS = ("free", "money", "score")
 BUY_COST_LABELS = {"free": "Free", "money": "Money", "score": "Score"}
+MAX_LOBBY_NAME = 128                            # characters in a lobby map's file name (MapSettings.lobby_map)
 DEATH_CAM_WHO = ("team", "all")                 # who a knocked-out player may watch (MapSettings.death_cam_who)
 DEATH_CAM_WHO_LABELS = {"team": "Teammates only", "all": "All teams"}
 BULLET_MODES = ("per_gun", "raycast", "fly")    # whether bullets fly or strike at once (MapSettings.bullets)
@@ -1662,6 +1663,9 @@ class MapSettings:
                    through their eyes; off, they only see where they were knocked out
     death_cam_who  team: only their teammates can be watched; all: their teammates first, then the other team (free
                    for all has no teammates: everyone can be watched)
+    lobby_map      the file name of another map in this map's folder ("" for none): hosting this map starts everyone
+                   there, until they have all been ready for lobby.READY_TIME seconds, then moves them all here (see
+                   lobby.py; that map's own lobby_map is not used)
 
     Bomb defusal (mode "bomb", see bomb.py): team 1 (T) plants the bomb in a bomb site (the site layer), team 2 (CT)
     stops them or defuses it. Times are in seconds, distances in cells, and the defaults are Counter-Strike's.
@@ -1751,6 +1755,7 @@ class MapSettings:
     respawn_delay: float = 0.0
     death_cam: bool = True
     death_cam_who: str = "team"
+    lobby_map: str = ""
     freeze_time: float = 15.0
     round_time: float = 115.0
     buy_time: float = 20.0
@@ -1875,6 +1880,7 @@ class MapSettings:
                    death_cam=bool(data.get("death_cam", base.death_cam)),
                    death_cam_who=data.get("death_cam_who") if data.get("death_cam_who") in DEATH_CAM_WHO
                    else base.death_cam_who,
+                   lobby_map=lobby_file(data.get("lobby_map")),
                    bomb_effect=str(data.get("bomb_effect", ""))[:MAX_NAME],
                    bomb_light=str(data.get("bomb_light", ""))[:MAX_NAME],
                    **{key: number(key, low, high) for key, (low, high) in BOMB_NUMBERS.items()},
@@ -1887,6 +1893,13 @@ class MapSettings:
                       for name, default in ZOMBIE_CURVES.items()},
                    **{key: number(key, low, high) for key, (low, high) in ZOMBIE_NUMBERS.items()},
                    **{f"{name}_tile": number(f"{name}_tile", -1, MAX_TILE, int) for name in POWER_UPS + PERKS})
+
+
+def lobby_file(name):
+    """A lobby map's file name as it may be used: a .json file name with no folder in it ("" for anything else)."""
+    if not isinstance(name, str) or not name.lower().endswith(".json") or len(name) > MAX_LOBBY_NAME:
+        return ""
+    return name if os.path.basename(name.replace("\\", "/")) == name else ""
 
 
 def mounted_position(cx, cy, wall):

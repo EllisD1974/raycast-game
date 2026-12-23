@@ -11,6 +11,8 @@ Run:  python make_atlas.py   (once: creates assets/textures.png, the 32x32 textu
                         move everyone to another map) and exit
           B   the buy menu, on maps whose settings have one: click an entry to buy it
           E   (hold) plant the bomb in a bomb site, or defuse it; G throws the bomb (bomb defusal)
+          F   ready / not ready, in a lobby map (hosting a map whose settings name one: the game starts on the
+              hosted map once everyone has been ready for 10 seconds)
       The game opens maximized and can be resized; the picture keeps its aspect ratio.
       python main.py --map other.json   (play that map straight away, as the map editor's Play does)
 Multiplayer (one player hosts, the others join with the password):
@@ -309,13 +311,29 @@ def join(address, password, port, graphics, name="", steam=False):
     return session
 
 
+def lobby_path(map_path):
+    """The path of the lobby map the map at `map_path` names (MapSettings.lobby_map, in the same folder), or None
+    when it names none, or one that is missing or is that map itself."""
+    try:
+        name = load_or_default(map_path).settings.lobby_map
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not name:
+        return None
+    here = os.path.abspath(map_path)
+    path = os.path.join(os.path.dirname(here), name)
+    return path if os.path.isfile(path) and os.path.normcase(path) != os.path.normcase(here) else None
+
+
 def start_host(graphics, map_path, password, port=net.DEFAULT_PORT, bind="0.0.0.0", max_players=8, name="", steam=False):
     """A HostSession playing the map at `map_path`, letting in up to max_players - 1 others who know `password`
-    (over Steam with `steam`: they join with our SteamID). Raises if the map or the textures cannot be read, or
-    nothing can listen on the port (or Steam cannot be used)."""
-    png = graphics.load_map(map_path)                   # (back to our own textures after having joined someone)
-    level = load_or_default(map_path)
-    game = Game(level, graphics.make_world(level), character_tile=graphics.character_tile)
+    (over Steam with `steam`: they join with our SteamID). When the map names a lobby map, everyone starts there
+    instead (see lobby.py; play() moves them to `map_path` once they are all ready). Raises if the map or the
+    textures cannot be read, or nothing can listen on the port (or Steam cannot be used)."""
+    lobby = lobby_path(map_path)
+    png = graphics.load_map(lobby or map_path)          # (back to our own textures after having joined someone)
+    level = load_or_default(lobby or map_path)
+    game = Game(level, graphics.make_world(level), character_tile=graphics.character_tile, lobby=lobby is not None)
     max_clients = max(1, max_players - 1)
     host = steamnet.SteamHost(password, max_clients) if steam else net.Host(password, port, bind, max_clients)
     return HostSession(game, host, png, name)           # joiners draw with the host's textures
@@ -326,13 +344,13 @@ def map_watcher(map_path):
     return FileWatcher([map_path] + watched_files(map_path))
 
 
-def reload_game(session, graphics, map_path):
+def reload_game(session, graphics, map_path, lobby=False):
     """Read the map and textures again and carry on in them (a host tells its joiners). With another map's path,
-    that changes the map for everyone (the host's Change map). Raises if either cannot be read, leaving the game
-    as it was."""
+    that changes the map for everyone (the host's Change map, or the game starting after the lobby). With `lobby`
+    it is played as a lobby map (see lobby.py). Raises if either cannot be read, leaving the game as it was."""
     level = load_or_default(map_path)
     png = graphics.load_map(map_path)
-    session.reload(level, graphics.make_world(level), graphics.character_tile, png)
+    session.reload(level, graphics.make_world(level), graphics.character_tile, png, lobby)
 
 
 def apply_settings(settings, screen, mouse=None, audio=None):
@@ -450,6 +468,9 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
     game's sounds; without it the game is silent."""
     if audio is not None:
         audio.set_volume(settings.volume, settings.effects_volume)
+    lobby_for = None                             # while a lobby map is played: the map to start once all are ready
+    if getattr(getattr(session, "game", None), "lobby", False):
+        lobby_for, map_path = map_path, lobby_path(map_path) or map_path
     watcher = map_watcher(map_path) if map_path else None                  # a joiner is sent new maps instead
     kick = 0.0                                   # 1 right after a shot, fading to 0 (the gun's recoil)
     hurt = 0.0                                   # the red flash after being hurt, 1 fading to 0
@@ -465,7 +486,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                   lambda: session.me.team)
     mouse.set_captured(True)
     print("Compiling the renderer (first run only; later runs use the cache)...")
-    jump_pressed = reload_pressed = drop_pressed = False
+    jump_pressed = reload_pressed = drop_pressed = ready_pressed = False
     equips, cycle, buys = [], 0, []
     watching_id, watch_step = None, 0            # out of a round (or respawning): who we watch, and clicks to move on
     loads = getattr(session, "loads", 0)
@@ -497,6 +518,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                         menu.say(f"Could not load it: {e}"[:60], warn=True)
                     else:
                         map_path = menu.map_path = action[4:]
+                        lobby_for = None                                # (out of the lobby, if in it)
                         watcher = map_watcher(map_path)                 # live reload follows the new map
                         message, message_left = f"Map changed to {os.path.basename(map_path)}", 3.0
                         menu.hide()
@@ -520,6 +542,8 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                     mouse.set_captured(False)
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_g:
                 drop_pressed = True                             # drop the bomb
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_f:
+                ready_pressed = True                            # ready / not ready (in a lobby)
             elif (event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3) and mouse.captured
                   and session.round_view() is not None and session.id not in session.round_view().alive):
                 watch_step += 1 if event.button == 1 else -1    # out of the round: watch the next / previous player
@@ -541,14 +565,14 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
         wish = Inputs(forward, strafe, key_turn * TURN_SPEED * dt + mouse_turn, tilt, jump_pressed, sprint,
                       mouse.captured and pygame.mouse.get_pressed()[0], reload_pressed, tuple(equips), cycle,
                       tuple(buys), use=bool(pygame.key.get_pressed()[pygame.K_e]), drop=drop_pressed,
-                      crouch=read_crouch(pygame.key.get_pressed()))
+                      crouch=read_crouch(pygame.key.get_pressed()), ready=ready_pressed)
         if menu.open:
             wish = Inputs()                                     # (the player stands still while in the menu)
-        jump_pressed = reload_pressed = drop_pressed = False
+        jump_pressed = reload_pressed = drop_pressed = ready_pressed = False
         equips, cycle, buys = [], 0, []
         if watcher and watcher.changed():
             try:
-                reload_game(session, graphics, map_path)
+                reload_game(session, graphics, map_path, lobby=lobby_for is not None)
                 watcher = map_watcher(map_path)                 # (a sheet may have been added)
                 message, message_left = "Map reloaded", 2.0
             except (OSError, ValueError, KeyError, TypeError, pygame.error) as e:   # keep playing the old map
@@ -556,6 +580,16 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                 message, message_left = f"Reload failed: {e}"[:80], 4.0
         # Playing alone, the menu pauses the game; a host or joiner plays on (the others are still playing).
         happened = Events() if menu.open and type(session) is LocalSession else session.step(wish, dt, elapsed)
+        if lobby_for and session.lobby_over():              # everyone stayed ready: on to the real map
+            try:
+                reload_game(session, graphics, lobby_for)
+            except (OSError, ValueError, KeyError, TypeError, pygame.error) as e:
+                message, message_left = f"Could not start the game: {e}"[:80], 4.0
+            else:
+                map_path = menu.map_path = lobby_for
+                watcher = map_watcher(map_path)
+                message, message_left = "The game has started", 2.0
+            lobby_for = None
         if getattr(session, "loads", 0) > loads:            # (a joiner) the host switched to a new map
             loads, message, message_left = session.loads, "The host loaded a new map", 2.0
         if session.ended:

@@ -11,6 +11,7 @@ from bomb import can_defuse, can_plant, clock_text, site_under
 from constants import HEIGHT, WIDTH
 from gungame import GunGameView
 from koth import HillView, on_hill
+from lobby import LobbyView
 from respawn import RespawnView
 from zombies import (REVIVE_REACH, REVIVE_UP, ZombieView, door_price, interact_needs, nearest_door, nearest_group,
                      nearest_interact)
@@ -550,6 +551,9 @@ def draw_round(picture, font, big, view, me_id, me, level, watching=None, tiles=
     if isinstance(view, GunGameView):
         draw_gungame(picture, font, big, view, me_id, watching)
         return
+    if isinstance(view, LobbyView):
+        draw_lobby(picture, font, big, view, me_id)
+        return
     settings = level.settings
     middle = WIDTH // 2
     # the score either side of the timer
@@ -790,6 +794,23 @@ def draw_respawn(picture, font, view, me_id, watching=None):
     if watching:
         text += f" - watching {watching} (left / right click: next / previous)"
     shadowed(picture, font, text, (WIDTH // 2, HEIGHT - 70), DIM, center=True)
+
+
+def draw_lobby(picture, font, big, view, me_id):
+    """The lobby: how many players are ready at the top, the countdown to the game under it once everyone is, and
+    whether this player is ready (and how to change that) at the bottom."""
+    middle = WIDTH // 2
+    ready, total = len(view.ready & view.alive), len(view.alive)
+    if view.countdown >= 0:
+        shadowed(picture, big, f"Starting in {max(1, math.ceil(view.countdown))}", (middle, 6), HIGHLIGHT, center=True)
+    else:
+        shadowed(picture, big, "Lobby", (middle, 6), TEXT, center=True)
+    shadowed(picture, font, f"{ready} of {total} ready", (middle, 32), DIM, center=True)
+    if me_id in view.ready:
+        text, color = "You are ready - press F to unready", HIGHLIGHT
+    else:
+        text, color = "Press F when you are ready", TEXT
+    shadowed(picture, font, text, (middle, HEIGHT - 70), color, center=True)
 
 
 def draw_gungame(picture, font, big, view, me_id, watching=None):

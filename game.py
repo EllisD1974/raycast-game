@@ -16,6 +16,7 @@ from explosions import blast_results
 from inventory import Inventory
 from gungame import GunGameRound
 from koth import HillRound
+from lobby import LobbyRound
 from mopowa import glow_sprites, held_glow, picture_color, powa_sprites
 from respawn import RESPAWN_MODES, Respawns
 from sound import REACH, fire_sound, hit_sound, steps_taken
@@ -58,12 +59,13 @@ class Inputs:
     use: bool = False               # the use key (E) is held: plants or defuses the bomb, buys an item
     drop: bool = False              # throw the bomb (G), the way the player looks
     crouch: bool = False            # Ctrl is held: crouch (see physics.set_crouch)
+    ready: bool = False             # the ready key (F) was pressed: ready, or not ready again, in the lobby
 
     def to_dict(self):
         return {"forward": self.forward, "strafe": self.strafe, "turn": self.turn, "tilt": self.tilt,
                 "jump": self.jump, "sprint": self.sprint, "fire": self.fire, "reload": self.reload,
                 "equip": list(self.equip), "cycle": self.cycle, "buy": list(self.buy), "use": self.use,
-                "drop": self.drop, "crouch": self.crouch}
+                "drop": self.drop, "crouch": self.crouch, "ready": self.ready}
 
     @classmethod
     def from_dict(cls, data):
@@ -81,7 +83,7 @@ class Inputs:
                    number("cycle", int, -9, 9),
                    tuple(i for i in buy if isinstance(i, int) and not isinstance(i, bool)
                          and 0 <= i < MAX_BUY_ITEMS)[:8] if isinstance(buy, (list, tuple)) else (),
-                   bool(data.get("use")), bool(data.get("drop")), bool(data.get("crouch")))
+                   bool(data.get("use")), bool(data.get("drop")), bool(data.get("crouch")), bool(data.get("ready")))
 
 
 def move_body(world, body, wish, dt, speed=MOVE_SPEED):
@@ -303,9 +305,12 @@ class Events:
 
 
 def make_round(game):
-    """The rounds of the game's map mode: bomb defusal's Round, King of the Hill's HillRound, the zombies' rounds of
+    """The lobby's LobbyRound while the game is waiting in a lobby map (game.lobby), else the rounds of the game's map
+    mode: bomb defusal's Round, King of the Hill's HillRound, the zombies' rounds of
     enemies (ZombieRound), Gun Game's GunGameRound, Respawns for the other modes on a map with a respawn delay, or None (players come straight
     back)."""
+    if game.lobby:
+        return LobbyRound(game)
     mode = game.level.settings.mode
     if mode == "bomb":
         return Round(game)
@@ -321,9 +326,10 @@ def make_round(game):
 
 
 class Game:
-    def __init__(self, level, world, rng=None, character_tile=None):
+    def __init__(self, level, world, rng=None, character_tile=None, lobby=False):
         """`character_tile` is the first of the character pictures in the renderer's textures (see
-        character.py); without it other players are not drawn."""
+        character.py); without it other players are not drawn. With `lobby`, `level` is a lobby map where everyone
+        waits until they are all ready (see lobby.py), whatever its mode."""
         self.character_tile = character_tile
         self.level = level
         self.world = world
@@ -341,14 +347,15 @@ class Game:
         self.notes = {}             # player id -> messages for them (what they bought), until advance_world()
         self.using = set()          # the players holding the use key last step (an item is bought on the press)
         self.clock = 0.0            # seconds the world has run (the planted bomb blinks by it)
+        self.lobby = lobby          # waiting in a lobby map (round is then a LobbyRound)
         self.round = make_round(self)       # bomb defusal's or King of the Hill's rounds (None in the other modes)
 
-    def load_level(self, level, world, character_tile=None):
+    def load_level(self, level, world, character_tile=None, lobby=False):
         """Swap in a new map while the game runs. Everything in flight is dropped and every player is back at
         the new start with full health and only what a new player carries (their score and money stay): the old
         inventories name guns and ammo the new map may no longer have. Teams are dealt out again, as the new map
-        may be played in another mode."""
-        self.level, self.world = level, world
+        may be played in another mode. With `lobby` it is a lobby map (see Game())."""
+        self.level, self.world, self.lobby = level, world, lobby
         if character_tile is not None:
             self.character_tile = character_tile
         self.items = Entities(level, world)

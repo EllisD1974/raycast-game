@@ -2624,6 +2624,12 @@ class Editor(LogicEditor):
                          (lambda v, n=name: self.set_rule(n, v)), **options)
 
         fields = [field("mode", "Game mode", "enum", choices=GAME_MODES, labels=GAME_MODE_LABELS)]
+        lobbies = [n for n in map_files(self.map_folder()) if n != os.path.basename(self.path)]
+        labels = {"": "(none)", **{n: n for n in lobbies}}
+        if rules.lobby_map and rules.lobby_map not in lobbies:     # (named, but not in the folder)
+            lobbies.append(rules.lobby_map)
+            labels[rules.lobby_map] = f"{rules.lobby_map} (missing)"
+        fields.append(field("lobby_map", "Lobby map", "enum", choices=("",) + tuple(lobbies), labels=labels))
         if rules.mode not in ("ffa", "gungame"):
             fields.append(field("friendly_fire", "Friendly fire", "enum", choices=(False, True),
                                 labels={False: "Off", True: "On"}))
@@ -7334,6 +7340,8 @@ class Editor(LogicEditor):
         if rules.has_waiting():
             who = "everyone" if rules.mode in ("ffa", "gungame") else DEATH_CAM_WHO_LABELS[rules.death_cam_who].lower()
             text += f"   death cam: {who}" if rules.death_cam else "   no death cam"
+        if rules.lobby_map:
+            text += f"   lobby: {rules.lobby_map}"
         return text
 
     def buy_summary(self):
