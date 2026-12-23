@@ -156,10 +156,12 @@ is listed under the line; `Tab` completes it, and pressing it again steps throug
 |---|---|
 | `/help [command]` | the commands' names; with one (`/help tp`), how it is typed and what it does |
 | `/give <gun>` | one of the map's guns or melee weapons, as if picked up (any case; the start of a name that only one gun has is enough) |
+| `/give <throwable> [how many]` | that many more of one of the map's throwables, even past its **Most carried** (up to 99); with no number, as many as its Most carried lets you hold |
 | `/give money <amount>` | that much more money (a minus takes it away; never below 0 or over the most a player may have) |
 | `/give score <amount>` | that much more score |
 | `/give health <amount>` | that much more health, up to your most (taking it away leaves at least 1; not while out of the round) |
 | `/give ammo [amount]` | that many more spare rounds for the gun in your hands; with no amount, every gun you carry full (magazines and spares) |
+| `/give ... [players]` | any `/give` may end with players' names (as shown over their heads, any case; the start of a name only one player's has is enough), to give it to each of them instead of you: `/give money 500 Ann Big Bob` |
 | `/heal` | full health (in zombies, a downed player gets up) |
 | `/god` | nothing hurts you; again turns it off |
 | `/speed <times>` | walk that many times as fast as usual, 0.1 to 5 (`/speed 1` is back to usual; `/speed` alone says what it is) |

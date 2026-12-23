@@ -562,7 +562,8 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                 elif event.key == pygame.K_BACKSPACE:
                     typing.erase()
                 elif event.key == pygame.K_TAB:                 # complete a command (again: the next option)
-                    typing.complete([c for c, _ in suggestions(typing.base, session.level) if c is not None])
+                    shown = suggestions(typing.base, session.level, session.player_names())
+                    typing.complete([c for c, _ in shown if c is not None])
                 elif ((event.key == pygame.K_v and event.mod & pygame.KMOD_CTRL)
                       or (event.key == pygame.K_INSERT and event.mod & pygame.KMOD_SHIFT)):
                     try:
@@ -715,7 +716,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
         if typing is not None and not (session.level.settings.has_teams() and me.team != NO_TEAM):
             typing.team_only = False                        # (no teams to keep it to: it goes to everyone)
         draw_chat(picture, session.chat.shown(everything=typing is not None), typing, session.level,
-                  suggestions(typing.base, session.level) if typing is not None else ())
+                  suggestions(typing.base, session.level, session.player_names()) if typing is not None else ())
         overlay = None
         if menu.open or buy.open:
             overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)
