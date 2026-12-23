@@ -14,7 +14,9 @@ Run:  python make_atlas.py   (once: creates assets/textures.png, the 32x32 textu
           F   ready / not ready, in a lobby map (hosting, or changing to, a map whose settings name one: the game
               starts on that map once everyone has been ready for 10 seconds)
           Y   chat to everyone, U chat to your team (to everyone on maps without teams): type, Enter sends, Esc
-              forgets it
+              forgets it. A line starting with / is a command (the host's, or playing alone): /help, /give,
+              /heal, /god, /speed, /pos, /tp, and in zombies /round, /spawn, /powerup (see commands.py); the
+              options show under it and Tab completes them. / on its own opens the chat with a command started
       The game opens maximized and can be resized; the picture keeps its aspect ratio.
       python main.py --map other.json   (play that map straight away, as the map editor's Play does)
 Multiplayer (one player hosts, the others join with the password):
@@ -44,6 +46,7 @@ import steamnet
 from atlas import ATLAS_PATH, atlas_array, transparent_tiles, unpack_atlas
 from buymenu import BuyMenu
 from chat import ChatInput
+from commands import suggestions
 from character import character_tiles, sheet_tiles
 from constants import FPS_CAP, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
 from game import NO_TEAM, Events, Game, Inputs, next_watch
@@ -556,7 +559,10 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                     typing = None
                 elif event.key == pygame.K_BACKSPACE:
                     typing.erase()
-                elif (event.key == pygame.K_v and event.mod & pygame.KMOD_CTRL) or                         (event.key == pygame.K_INSERT and event.mod & pygame.KMOD_SHIFT):
+                elif event.key == pygame.K_TAB:                 # complete a command (again: the next option)
+                    typing.complete([c for c, _ in suggestions(typing.base, session.level) if c is not None])
+                elif ((event.key == pygame.K_v and event.mod & pygame.KMOD_CTRL)
+                      or (event.key == pygame.K_INSERT and event.mod & pygame.KMOD_SHIFT)):
                     try:
                         typing.type(pygame.scrap.get_text() or "")
                     except pygame.error:
@@ -565,6 +571,10 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                     typing.type(event.unicode)
             elif event.type == pygame.KEYDOWN and event.key in (pygame.K_y, pygame.K_u):
                 typing = ChatInput(team_only=event.key == pygame.K_u)     # Y says it to everyone, U to the team
+            elif event.type == pygame.KEYDOWN and (getattr(event, "unicode", "") == "/"
+                                                   or event.key == pygame.K_KP_DIVIDE):
+                typing = ChatInput()                            # / starts a command straight away
+                typing.type("/")
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 menu.show()                                     # Esc opens the menu and lets go of the mouse
                 mouse.set_captured(False)
@@ -694,7 +704,8 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             draw_offer(picture, font, session.items, view, session.id, me)
         if typing is not None and not (session.level.settings.has_teams() and me.team != NO_TEAM):
             typing.team_only = False                        # (no teams to keep it to: it goes to everyone)
-        draw_chat(picture, session.chat.shown(everything=typing is not None), typing, session.level)
+        draw_chat(picture, session.chat.shown(everything=typing is not None), typing, session.level,
+                  suggestions(typing.base, session.level) if typing is not None else ())
         overlay = None
         if menu.open or buy.open:
             overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)

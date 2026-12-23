@@ -147,6 +147,29 @@ too). Type, then Enter sends it and Esc forgets it; you stand still while typing
 the name in its team's color and `(Team)` before a team line; all the recent ones show again while typing. Lines go
 through the host, which decides who hears them.
 
+A line starting with `/` is a **command** (pressing `/` opens the chat with one started, no need for `Y` first): it is
+never said to anyone, and the game answers you alone (dimmer, with no name). While typing one, what it can go on to be
+is listed under the line; `Tab` completes it, and pressing it again steps through the options.
+
+| Command | |
+|---|---|
+| `/help [command]` | the commands' names; with one (`/help tp`), how it is typed and what it does |
+| `/give <gun>` | one of the map's guns or melee weapons, as if picked up (any case; the start of a name that only one gun has is enough) |
+| `/give money <amount>` | that much more money (a minus takes it away; never below 0 or over the most a player may have) |
+| `/give score <amount>` | that much more score |
+| `/give health <amount>` | that much more health, up to your most (taking it away leaves at least 1; not while out of the round) |
+| `/give ammo [amount]` | that many more spare rounds for the gun in your hands; with no amount, every gun you carry full (magazines and spares) |
+| `/heal` | full health (in zombies, a downed player gets up) |
+| `/god` | nothing hurts you; again turns it off |
+| `/speed <times>` | walk that many times as fast as usual, 0.1 to 5 (`/speed 1` is back to usual; `/speed` alone says what it is) |
+| `/pos` | where you are: x, y, floor (counting from 0) and which way you face |
+| `/tp <x> <y> [floor]` | move to that spot, as `/pos` writes it (without a floor, the one you are on); not into a wall or off the map |
+| `/round <number>` | zombies: start that round at once (the enemies of the one under way are gone); `/round` alone says which it is |
+| `/spawn [count] <enemy>` | zombies: that many of the map's enemies of that kind (1 without a count, at most 50), a little in front of you (at an enemy spawn point if there is no room); between rounds they wait for the round to start |
+| `/powerup <power-up>` | zombies: as if that power-up was picked up: `max_ammo`, `insta_kill`, `double_points`, `nuke` or `carpenter` |
+
+Commands are for the host and playing alone: the host turns down a joiner's.
+
 In the game, Esc opens a menu: **Resume**, **Settings** (mouse sensitivity, volume and fullscreen, kept between runs in
 `%LOCALAPPDATA%\raycast-game\game.json`; the map editor's 3D view turns by the same sensitivity),
 **Host settings** (for the host) and **Leave game** (back to the home screen; **Exit game** when the game was

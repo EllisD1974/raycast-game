@@ -66,6 +66,7 @@ STRIP_EASE = 14.0                      # how fast the list scrolls to the gun ta
 CHAT_WIDTH = 260                       # the chat's rows are at most this wide, pixels
 CHAT_ROWS = 7                          # rows of chat shown
 CHAT_BOTTOM = HEIGHT - 120             # the chat's newest row ends here (the line being typed goes under it)
+CHAT_SUGGESTIONS = 5                   # a command's suggestions shown under the line being typed at once
 
 
 def draw_names(picture, font, renderer, viewer, labels, team):
@@ -824,30 +825,74 @@ def wrap_text(font, text, width):
     return rows + [row] if row else rows
 
 
-def draw_chat(picture, lines, typing=None, level=None):
+def draw_chat(picture, lines, typing=None, level=None, suggestions=()):
     """The chat at the left, over the health: the newest lines (chat.ChatLine), the sender's name in their team's
-    color, "(Team)" before a line only their team heard. `typing` (a chat.ChatInput) is the line being typed, shown
-    under them on a dark band, with every line kept above it."""
+    color, "(Team)" before a line only their team heard, and the game's answers to commands dimmer, with no name.
+    `typing` (a chat.ChatInput) is the line being typed, shown under them on a dark band, with every line kept above
+    it; under it, the `suggestions` for a command being typed ([(completion, label)], see commands.suggestions), the
+    one Tab put in the line brighter (Tab steps through them)."""
     small = hud_font(16)
     width, row_h, left = CHAT_WIDTH, small.get_linesize(), 8
     y = CHAT_BOTTOM
     if typing is not None:
-        rows = wrap_text(small, f"Say{' (team)' if typing.team_only else ''}: {typing.text}_", width)
+        if typing.text.lstrip().startswith("/"):
+            prompt = "Command: "
+        else:
+            prompt = f"Say{' (team)' if typing.team_only else ''}: "
+        rows = wrap_text(small, f"{prompt}{typing.text}_", width)
         band = pygame.Surface((width + 8, row_h * (len(rows) + CHAT_ROWS) + 6), pygame.SRCALPHA)
         band.fill((0, 0, 0, 120))
         picture.blit(band, (left - 4, y + row_h * len(rows) - band.get_height() + 2))
         for i, row in enumerate(rows):
             shadowed(picture, small, row, (left, y + i * row_h), TEXT)
-    shown = []                                  # (row, its leading name or "", the name's color), newest last
+        draw_suggestions(picture, small, suggestions, typing.picked, (left, y + len(rows) * row_h + 3))
+    shown = []                                  # (row, its leading name or "", the name's color, the text's), newest last
     for line in lines:
+        if line.system:
+            shown += [(row, "", DIM, DIM) for row in wrap_text(small, line.text, width)]
+            continue
         name = f"{'(Team) ' if line.team_only else ''}{line.name}:"
         rows = wrap_text(small, f"{name} {line.text}", width)
         named = rows[0].startswith(name)        # (else a name too long for a row was cut: no color then)
-        shown += [(row, name if i == 0 and named else "", chat_color(level, line.team)) for i, row in enumerate(rows)]
-    for i, (row, name, color) in enumerate(reversed(shown[-CHAT_ROWS:])):
+        shown += [(row, name if i == 0 and named else "", chat_color(level, line.team), TEXT)
+                  for i, row in enumerate(rows)]
+    for i, (row, name, color, text_color) in enumerate(reversed(shown[-CHAT_ROWS:])):
         top = y - (i + 1) * row_h
         x = left + shadowed(picture, small, name, (left, top), color) if name else left
-        shadowed(picture, small, row[len(name):], (x, top), TEXT)
+        shadowed(picture, small, row[len(name):], (x, top), text_color)
+
+
+def draw_suggestions(picture, font, suggestions, picked, pos):
+    """What a command being typed may go on to be, one a row from `pos` down on a dark band: at most
+    CHAT_SUGGESTIONS of them, scrolled to keep the one Tab picked (index `picked` of those with a completion) in
+    view, and how many more there are."""
+    if not suggestions:
+        return
+    completable = [i for i, (completion, _) in enumerate(suggestions) if completion is not None]
+    chosen = completable[picked] if picked is not None and picked < len(completable) else None
+    first = 0 if chosen is None else max(0, chosen - CHAT_SUGGESTIONS + 1)
+    rows = [(label, i == chosen, completion is None)
+            for i, (completion, label) in enumerate(suggestions[first:first + CHAT_SUGGESTIONS], first)]
+    more = len(suggestions) - first - len(rows)
+    if more > 0:
+        rows.append((f"... {more} more", False, True))
+    row_h = font.get_linesize()
+    band = pygame.Surface((CHAT_WIDTH + 8, row_h * len(rows) + 4), pygame.SRCALPHA)
+    band.fill((0, 0, 0, 160))
+    picture.blit(band, (pos[0] - 4, pos[1] - 2))
+    for i, (label, bright, hint) in enumerate(rows):
+        color = HIGHLIGHT if bright else (DIM if hint else TEXT)
+        indent = 0 if hint else 6
+        shadowed(picture, font, fit_text(font, label, CHAT_WIDTH - indent), (pos[0] + indent, pos[1] + i * row_h), color)
+
+
+def fit_text(font, text, width):
+    """`text`, cut short with "..." if it is wider than `width` pixels."""
+    if font.size(text)[0] <= width:
+        return text
+    while text and font.size(text + "...")[0] > width:
+        text = text[:-1]
+    return text + "..."
 
 
 def draw_lobby(picture, font, big, view, me_id):

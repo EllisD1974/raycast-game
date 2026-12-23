@@ -12,7 +12,8 @@ No pygame. The three sessions look the same to main.py:
     session.watched(pid)                # their PlayerState for the HUD (stats, inventory), or None if not known yet
     session.take_sounds()               # the sounds to play since the last call, (name, x, y, z, reach) (see sound.py)
     session.take_sound_files()          # sound files the host sent since the last call ({name: bytes}, see sound.py)
-    session.say(text, team_only)        # say a line in the chat (to everyone, or to our team), see chat.py
+    session.say(text, team_only)        # say a line in the chat (to everyone, or to our team), see chat.py; a line
+                                        # starting with / is run as a command instead (see commands.py)
     session.chat                        # the ChatLog of the lines we have been shown
 
 The host runs the real Game. Joiners send their steps and get back snapshots of it, which they draw;
@@ -30,6 +31,7 @@ import time
 from collections import deque
 
 import net
+from commands import is_command, run_command
 from chat import CHAT_BURST, CHAT_RATE, ChatLine, ChatLog, clean_chat, hearers
 from bomb import BOMB_TILE, RoundView, bomb_sprite
 from entities import Entities, PlayerStats
@@ -105,7 +107,26 @@ class LocalSession:
         return {}                               # (the sounds are all here already)
 
     def say(self, text, team_only=False):
-        self.speak(LOCAL_ID, text, team_only)
+        if is_command(text):
+            self.command(LOCAL_ID, text)
+        else:
+            self.speak(LOCAL_ID, text, team_only)
+
+    def command(self, sender, text):
+        """Run a command line for `sender` and tell them (alone) what came of it."""
+        text = clean_chat(text)
+        if sender not in self.game.players or not text:
+            return
+        if not self.may_command(sender):
+            self.tell(sender, ChatLine.answer("Only the host can use commands"))
+            return
+        said = run_command(self.game, sender, text)
+        for line in [said] if isinstance(said, str) else said:
+            self.tell(sender, ChatLine.answer(line))
+
+    def may_command(self, pid):
+        """Whether a player may run commands: only whoever sits at this keyboard (they change the game)."""
+        return pid == LOCAL_ID
 
     def speak(self, sender, text, team_only):
         """Tell everyone who hears it (see chat.hearers) a line `sender` said. A team line on a map without teams, or
@@ -258,6 +279,10 @@ class HostSession(LocalSession):
                 if self.chat_credit[peer] >= 1.0:       # (more than that is dropped: no flooding the others)
                     self.chat_credit[peer] -= 1.0
                     self.speak(peer, payload.get("text"), payload.get("team_only") is True)
+            elif kind == "message" and payload.get("type") == "command" and peer in self.queue:
+                if self.chat_credit[peer] >= 1.0:
+                    self.chat_credit[peer] -= 1.0
+                    self.command(peer, payload.get("text"))
         for peer in self.chat_credit:
             self.chat_credit[peer] = min(float(CHAT_BURST), self.chat_credit[peer] + elapsed * CHAT_RATE)
         events = Events(fired=self.game.move_player(LOCAL_ID, wish, dt))
@@ -500,10 +525,14 @@ class ClientSession:
         return out
 
     def say(self, text, team_only=False):
-        """Send a chat line to the host, which tells it to whoever hears it (us too: it shows when it comes back)."""
+        """Send a chat line to the host, which tells it to whoever hears it (us too: it shows when it comes back). A
+        command goes to the host to run, not to be said; the host answers us alone."""
         text = clean_chat(text)
         if text and self.id is not None and not self.ended:
-            self.client.send(net.HOST_ID, {"type": "chat", "text": text, "team_only": bool(team_only)})
+            if is_command(text):
+                self.client.send(net.HOST_ID, {"type": "command", "text": text})
+            else:
+                self.client.send(net.HOST_ID, {"type": "chat", "text": text, "team_only": bool(team_only)})
 
     def predicted(self, wish):
         """The step as the host will run it: in bomb defusal, without moving while frozen, out of the round, planting
