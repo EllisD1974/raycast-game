@@ -20,6 +20,8 @@ from lobby import LobbyRound
 from mopowa import glow_sprites, held_glow, picture_color, powa_sprites
 from respawn import RESPAWN_MODES, Respawns
 from sound import REACH, fire_sound, hit_sound, steps_taken
+from throwables import BURN_TICK, age as age_clouds, blinding, burning, cloud_from, in_fire, smoke_between
+from throwables import sprites as cloud_sprites
 from zombies import ZombieRound
 from mapfile import ENEMY_SPAWN, MAX_BUY_ITEMS, MAX_MONEY
 from physics import look, spawn, spawn_at, step
@@ -60,12 +62,15 @@ class Inputs:
     drop: bool = False              # throw the bomb (G), the way the player looks
     crouch: bool = False            # Ctrl is held: crouch (see physics.set_crouch)
     ready: bool = False             # the ready key (F) was pressed: ready, or not ready again, in the lobby
+    throw: bool = False             # the throw key (Q) was pressed: throw one of the chosen throwable
+    next_throwable: bool = False    # T was pressed: choose the next throwable carried
 
     def to_dict(self):
         return {"forward": self.forward, "strafe": self.strafe, "turn": self.turn, "tilt": self.tilt,
                 "jump": self.jump, "sprint": self.sprint, "fire": self.fire, "reload": self.reload,
                 "equip": list(self.equip), "cycle": self.cycle, "buy": list(self.buy), "use": self.use,
-                "drop": self.drop, "crouch": self.crouch, "ready": self.ready}
+                "drop": self.drop, "crouch": self.crouch, "ready": self.ready, "throw": self.throw,
+                "next_throwable": self.next_throwable}
 
     @classmethod
     def from_dict(cls, data):
@@ -83,7 +88,8 @@ class Inputs:
                    number("cycle", int, -9, 9),
                    tuple(i for i in buy if isinstance(i, int) and not isinstance(i, bool)
                          and 0 <= i < MAX_BUY_ITEMS)[:8] if isinstance(buy, (list, tuple)) else (),
-                   bool(data.get("use")), bool(data.get("drop")), bool(data.get("crouch")), bool(data.get("ready")))
+                   bool(data.get("use")), bool(data.get("drop")), bool(data.get("crouch")), bool(data.get("ready")),
+                   bool(data.get("throw")), bool(data.get("next_throwable")))
 
 
 def move_body(world, body, wish, dt, speed=MOVE_SPEED):
@@ -296,6 +302,7 @@ class PlayerState:
     alive: bool = True
     god: bool = False               # nothing hurts them (the /god command)
     speed: float = 1.0              # times as fast as the round lets them walk (the /speed command)
+    blind: float = 0.0              # seconds they are still blinded by a flash (see throwables.py)
 
 
 @dataclass
@@ -349,6 +356,8 @@ class Game:
         self.notes = {}             # player id -> messages for them (what they bought), until advance_world()
         self.using = set()          # the players holding the use key last step (an item is bought on the press)
         self.clock = 0.0            # seconds the world has run (the planted bomb blinks by it)
+        self.clouds = []            # smoke and fire left where thrown things went off (throwables.Cloud)
+        self.next_cloud = 1
         self.lobby = lobby          # waiting in a lobby map (round is then a LobbyRound)
         self.round = make_round(self)       # bomb defusal's or King of the Hill's rounds (None in the other modes)
 
@@ -361,7 +370,7 @@ class Game:
         if character_tile is not None:
             self.character_tile = character_tile
         self.items = Entities(level, world)
-        self.projectiles.bullets = []
+        self.projectiles.bullets, self.projectiles.bounces, self.clouds = [], [], []
         self.fx, self.flashes, self.tracers, self.sounds = [], [], [], []
         self.spawns = SpawnOrder(level, self.rng)       # a new round of the new map's spawners
         self.notes = {}
@@ -408,6 +417,7 @@ class Game:
         state.stats = PlayerStats(score=state.stats.score, health=settings.max_health, max_health=settings.max_health,
                                   money=state.stats.money)
         state.inventory = Inventory()
+        state.blind = 0.0
         self.give_start_items(state.inventory)
 
     def give_start_items(self, inventory):
@@ -421,6 +431,8 @@ class Game:
                 inventory.add_item(entry.name, int(entry.amount))
             elif entry.kind == "ammo":
                 inventory.add_ammo(entry.name, int(entry.amount))
+            elif entry.kind == "throwable" and self.level.throwable(entry.name) is not None:
+                inventory.add_throwable(self.level.throwable(entry.name), int(entry.amount))
 
     def can_hurt(self, attacker, target):
         """Whether `attacker`'s bullets and blasts hurt `target`: always themselves and opponents, teammates only
@@ -452,6 +464,12 @@ class Game:
             state.inventory.give_gun(gun)
         elif entry.kind == "item":
             state.inventory.add_item(entry.item, entry.amount)
+        elif entry.kind == "throwable":
+            thrown = self.level.throwable(entry.item)
+            if thrown is None:
+                return f"{entry.label()} is not for sale"
+            if not state.inventory.add_throwable(thrown, int(entry.amount)):
+                return f"You cannot carry more {thrown.name}"
         elif entry.kind == "health":
             if state.stats.health >= state.stats.max_health:
                 return "Health is already full"
@@ -527,6 +545,10 @@ class Game:
                                             if gun.muzzle_override else None, shift))
             if gun.flash:
                 self.flashes.append(muzzle_event(gun.flash, body, None, shift)[:4])
+        if wish.next_throwable:
+            inventory.next_throwable()
+        if wish.throw and state.alive:
+            self.throw(player_id)
         if inventory.current() is held and held is not None and held.reloading and not was_reloading:
             self.sound(held.gun.reload_sound or "reload", eye(body), REACH["reload"], player_id)
         return len(fired)
@@ -570,14 +592,59 @@ class Game:
             else:
                 self.respawn(state)                     # in place: sessions hold on to this PlayerState
 
+    def throw(self, player_id):
+        """A player throws one of their chosen throwable (see Inventory.take_throwable), if they have one ready."""
+        state = self.players[player_id]
+        inventory = state.inventory
+        thrown = self.level.throwable(inventory.selected_throwable())
+        if thrown is None:                              # (one the map no longer has: nothing to throw it as)
+            inventory.throwables.pop(inventory.selected_throwable(), None)
+            return
+        if inventory.take_throwable(thrown.throw_delay):
+            self.projectiles.throw(state.body, thrown, player_id, state.team)
+            self.sound(thrown.throw_sound or "swing", eye(state.body), REACH["swing"], player_id)
+
+    def go_off(self, hit):
+        """A thrown thing went off at `hit`: it explodes, leaves its cloud (smoke or fire) and blinds whoever sees it,
+        as its Throwable says, with its effects, lights and sound (the stock explosion for one that explodes, else the
+        stock impact)."""
+        thrown = hit.thrown
+        if hit.blast is not None:
+            self.explode(hit)
+        else:
+            self.burst(thrown, hit, "impact")
+        if thrown.cloud != "none":
+            floor = self.world.floor_z(hit.x, hit.y, hit.z + 0.05, grounded=False)
+            self.clouds.append(cloud_from(thrown, self.next_cloud, hit.x, hit.y, hit.z, hit.owner,
+                                          floor if floor <= hit.z + 0.05 else None))
+            self.next_cloud += 1
+        if thrown.blind_time > 0.0:
+            self.blind(thrown, hit.x, hit.y, hit.z + 0.05)
+
+    def burst(self, blast, hit, stock="explosion"):
+        """Play the explosion effects, lights and sound of `blast` (an AmmoType or a Throwable) where `hit` went off."""
+        for effect in blast.explosion_effects:
+            self.fx.append((effect, hit.x, hit.y, hit.z, -hit.dx, -hit.dy, -hit.dz))
+        for light in blast.explosion_lights:
+            self.flashes.append((light, hit.x, hit.y, hit.z))
+        self.sound(blast.explosion_sound or stock, (hit.x, hit.y, hit.z), REACH[stock])
+
+    def blind(self, thrown, x, y, z):
+        """A flash of `thrown` at (x, y, z): every player in the round who sees it (no wall, floor or smoke between it
+        and their eye) is blinded for as long as throwables.blinding says, unless already blinded for longer."""
+        for state in self.players.values():
+            body = state.body
+            if not state.alive:
+                continue
+            at = eye(body)
+            seconds = blinding(thrown.blind_time, thrown.blind_radius, x, y, z, at, body.angle, body.pitch)
+            if (seconds > state.blind and self.world.line_clear(at, (x, y, z))
+                    and not smoke_between(self.clouds, at, (x, y, z))):
+                state.blind = seconds
     def explode(self, hit):
         """A bullet that explodes struck at `hit`: play its explosion, then hurt and throw every player it reaches.
         A player thrown into the air loses the ground under them, so their own momentum takes over."""
-        for effect in hit.blast.explosion_effects:
-            self.fx.append((effect, hit.x, hit.y, hit.z, -hit.dx, -hit.dy, -hit.dz))
-        for light in hit.blast.explosion_lights:
-            self.flashes.append((light, hit.x, hit.y, hit.z))
-        self.sound(hit.blast.explosion_sound or "explosion", (hit.x, hit.y, hit.z), REACH["explosion"])
+        self.burst(hit.blast, hit)
         bodies = [(pid, state.body) for pid, state in self.players.items() if state.alive] + self.other_targets()
         for pid, damage, (vx, vy, vz) in blast_results(self.world, hit.blast, hit.x, hit.y, hit.z, hit.owner, bodies):
             if pid not in self.players:
@@ -610,7 +677,21 @@ class Game:
         return targets + [(tid, body.x, body.y, body.z, body.height, body.radius) for tid, body in self.other_targets()]
 
     def strike(self, hit):
-        """A bullet or a melee swing struck something: play its effects and lights, and hurt whoever it struck."""
+        """A bullet or a melee swing struck something: play its effects and lights, and hurt whoever it struck. A thrown
+        thing hurts a player it hits by its damage (and plays its hit sound), or goes off (see go_off)."""
+        if hit.thrown is not None:
+            if hit.went_off:
+                self.go_off(hit)
+                return
+            self.sound(hit.thrown.hit_sound or "hit", (hit.x, hit.y, hit.z), REACH["hit"])
+            if hit.damage <= 0:
+                return
+            if hit.target in self.players:
+                if self.can_hurt(hit.owner, hit.target):
+                    self.hurt(hit.target, hit.damage, hit.owner)
+            else:
+                self.round.hurt_target(hit.target, hit.damage, hit.owner, None)
+            return
         for effect in hit.effects:                      # sprays back the way the bullet came
             self.fx.append((effect, hit.x, hit.y, hit.z, -hit.dx, -hit.dy, -hit.dz))
         for light in hit.lights:
@@ -657,9 +738,16 @@ class Game:
         for state in self.players.values():
             state.hit = max(0.0, state.hit - dt)
             state.kick = max(0.0, state.kick - dt)
+            state.blind = max(0.0, state.blind - dt)
             self.regenerate(state, dt)
         for hit in self.projectiles.update(self.world, dt, self.targets()):
             self.strike(hit)
+        for x, y, z, thrown in self.projectiles.bounces:
+            self.sound(thrown.bounce_sound or "impact", (x, y, z), REACH["impact"] / 2)
+        self.projectiles.bounces = []
+        self.clouds = age_clouds(self.clouds, dt)
+        for cloud in burning(self.clouds, dt):
+            self.burn(cloud)
         self.items.advance(dt)
         if self.round is not None:
             self.round.update(dt)
@@ -675,6 +763,17 @@ class Game:
         for who, entity in picked if hook is not None else ():
             hook(who, entity)
         return said
+
+    def burn(self, cloud):
+        """A fire hurts everyone standing in it (players and the round's enemies) by BURN_TICK seconds of its damage,
+        as hurt by whoever threw it."""
+        damage = cloud.damage * BURN_TICK
+        for pid, state in list(self.players.items()):
+            if state.alive and in_fire(cloud, state.body) and self.can_hurt(cloud.owner, pid):
+                self.hurt(pid, damage, cloud.owner)
+        for tid, body in self.other_targets():
+            if in_fire(cloud, body):
+                self.round.hurt_target(tid, damage, cloud.owner, None)
 
     def regenerate(self, state, dt):
         """Give a player the map's regen_rate of health back for dt seconds, once regen_delay has passed since they
@@ -702,15 +801,18 @@ class Game:
         being watched, whose eyes the picture is seen from) as the renderer wants them."""
         looking = self.players[viewer].body.angle if viewer in self.players else None
         enemies = getattr(self.round, "enemy_sprites", None)
-        return (self.items.sprites(looking) + self.projectiles.sprites() + self.player_sprites(viewer, hide)
+        return (self.items.sprites(looking) + self.projectiles.sprites() + cloud_sprites(self.clouds, self.clock)
+                + self.player_sprites(viewer, hide)
                 + self.held_sprites(viewer, hide)
                 + (self.round.sprites(self.clock) if self.round is not None else [])
                 + (enemies(self.character_tile, looking) if enemies is not None else []))
 
-    def labels(self, viewer=None, hide=None):
-        """(x, y, z of the top of the head, name, team) of each player other than `viewer`, for their names."""
+    def labels(self, viewer=None, hide=None, looking_from=None):
+        """(x, y, z of the top of the head, name, team) of each player other than `viewer`, for their names; with
+        `looking_from` (an eye's x, y, z), not of those hidden from it by smoke."""
         return [(s.body.x, s.body.y, s.body.z + s.body.height, shown_name(s.name, pid), s.team)
-                for pid, s in self.players.items() if pid not in (viewer, hide) and s.alive]
+                for pid, s in self.players.items() if pid not in (viewer, hide) and s.alive
+                and (looking_from is None or not smoke_between(self.clouds, looking_from, eye(s.body)))]
 
     def player_sprites(self, viewer=None, hide=None):
         if self.character_tile is None:

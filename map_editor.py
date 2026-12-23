@@ -299,6 +299,7 @@ from projectiles import MUZZLE
 from sound import Audio, sound_names
 from particles import UP, ParticleSystem, placement
 from preview import Preview
+from throwable_editor import THROW_CARD_H, ThrowablesEditor
 from trigger_editor import LogicEditor
 from version import label as version_label
 import warmup
@@ -462,8 +463,9 @@ GIZMO_NAMES = {"bullet": "Bullets", "effect": "Effect"}
 AMBIENT_ROW = -1                                # light_selected value for the map's ambient light, listed first
 RULES_ROW, BUY_ROW = -1, -2                     # settings_selected values for the game rules and the buy menu's own
 ENEMY_ROW = -100                                # settings_selected for enemy kind i (zombies) is ENEMY_ROW - i
-BUY_AMOUNTS = {"gun": 1.0, "item": 1.0, "health": 50.0}   # what an entry gives when its kind is chosen
-START_AMOUNTS = {"gun": 1.0, "item": 1.0, "ammo": 30.0}   # what a starting loadout entry gives when its kind is chosen
+BUY_AMOUNTS = {"gun": 1.0, "item": 1.0, "health": 50.0, "throwable": 1.0}  # what an entry gives when its kind is chosen
+START_AMOUNTS = {"gun": 1.0, "item": 1.0, "ammo": 30.0, "throwable": 1.0}    # what a starting loadout entry gives
+                                                                            # when its kind is chosen
 
 
 def recolored(picture, matrix):
@@ -655,7 +657,7 @@ def save_setting(key, value, settings=SETTINGS_PATH):
         pass
 
 
-class Editor(LogicEditor):
+class Editor(LogicEditor, ThrowablesEditor):
     def __init__(self, path, settings=None):
         """Edit the map at `path` (a blank one if the file is not there yet). `settings` is the file to remember
         the map being edited in (see last_map), or None not to remember it."""
@@ -724,6 +726,7 @@ class Editor(LogicEditor):
         self.guns_scroll = 0                    # how far the Guns section is scrolled up, in pixels (the wheel)
         self.hud_font = pygame.font.Font(None, 22)      # the game's own HUD font, for the text in the picture
         self.lights_mode = False                # the Lights section is showing instead of the map
+        self.throwable_selected = None          # index in level.throwables of the throwable being edited
         self.light_selected = None              # index in level.lights of the light being edited, or AMBIENT_ROW
         self.light_clock = 0.0                  # time for the flicker in a light's preview
         self.effects_mode = False               # the Effects section is showing instead of the map
@@ -1366,6 +1369,7 @@ class Editor(LogicEditor):
 
     def details_width(self):
         chosen = (self.selected_entity() or self.selected_gun() or self.selected_ammo() or self.selected_prefab()
+                  or self.selected_throwable()
                   or self.selected_effect() or self.selected_glow() or self.selected_light()
                   or (self.ambient_chosen() or None)
                   or self.selected_buy_item() or self.selected_enemy() or self.selected_barricade()
@@ -1427,6 +1431,9 @@ class Editor(LogicEditor):
         ammo = self.selected_ammo()
         if ammo is not None:
             return self.ammo_fields(ammo)
+        thrown = self.selected_throwable()
+        if thrown is not None:
+            return self.throwable_fields(thrown)
         prefab = self.selected_prefab()
         if prefab is not None:
             return self.entity_fields(prefab, is_prefab=True)
@@ -1526,6 +1533,7 @@ class Editor(LogicEditor):
         label = EFFECT_LABELS[e.effect]
         detail = {"score": f"+{e.amount:g}", "health": f"+{e.amount:g}", "money": f"+${e.amount:g}", "item": f"{e.amount:g} x {e.item or 'Item'}",
                   "gun": e.gun or "(no gun)", "ammo": f"{e.amount:g} {e.ammo or 'default'} rounds",
+                  "throwable": f"{e.amount:g} x {e.item or '(no throwable)'}",
                   "counter": f"{e.counter or '(none)'} {e.amount:+g}",
                   "box": ", ".join(e.box_guns) or "every gun", "juggernaut": f"+{e.amount:g} max health",
                   "quick_revive": f"revives {e.amount:g}x as fast",
@@ -1572,6 +1580,12 @@ class Editor(LogicEditor):
             names = ("",) + tuple(a.name for a in self.level.ammo_types)
             fields.append(field("ammo", "Ammo type", "enum", choices=names,
                                 labels={"": "(default bullet)", **{n: n for n in names}}))
+        if e.effect == "throwable":
+            names = tuple(dict.fromkeys(tuple(t.name for t in self.level.throwables) + ((e.item,) if e.item else ())))
+            fields += [field("item", "Throwable", "enum", choices=names or ("",),
+                             labels={"": "(none yet: add one in Guns, G)",
+                                     **{n: n if self.level.throwable(n) else f"{n} (gone)" for n in names}}),
+                       field("amount", "How many", "num", step=1.0, low=0.0, high=99.0)]
         if e.effect == "counter":
             counters = ("",) + tuple(c.name for c in self.level.counters)
             if e.counter not in counters:
@@ -1865,7 +1879,7 @@ class Editor(LogicEditor):
             return []
         showing = (self.details_text()[0], self.selected, self.gun_selected, self.ammo_selected, self.prefab_selected,
                    self.effect_selected, self.glow_selected, self.light_selected, self.settings_selected,
-                   self.section_name())
+                   self.throwable_selected, self.section_name())
         if showing != self.details_for:                 # something else is shown: back to the top of it
             self.details_for, self.details_scroll = showing, 0
         return details.rows_for(rect, self.details_fields(), (self.font, self.small), self.details_scroll)
@@ -1969,6 +1983,7 @@ class Editor(LogicEditor):
             setattr(t, name, value)
             if name == "effect" and not (old in ("score", "health") and value in ("score", "health")):
                 t.amount = {"score": 10.0, "health": 25.0, "money": 100.0, "item": 1.0, "gun": 1.0, "ammo": 24.0,
+                            "throwable": 1.0,
                             "counter": 1.0, "juggernaut": 150.0, "quick_revive": 2.0,
                             "double_tap": 1.5, "fast_hands": 2.0}.get(value, t.amount)
                 if value == "counter" and not t.counter and self.level.counters:
@@ -2290,6 +2305,9 @@ class Editor(LogicEditor):
             for e in self.level.entities + self.level.prefabs:
                 if e.emits == f.name:
                     e.emits = value
+            for t in self.level.throwables:
+                t.trail, t.cloud_effect = (value if n == f.name else n for n in (t.trail, t.cloud_effect))
+                t.explosion_effects = tuple(value if n == f.name else n for n in t.explosion_effects)
         setattr(f, name, value)
 
     def delete_effect(self):
@@ -2309,6 +2327,9 @@ class Editor(LogicEditor):
         for e in self.level.entities + self.level.prefabs:
             if e.emits == f.name:
                 e.emits = ""
+        for t in self.level.throwables:
+            t.trail, t.cloud_effect = ("" if n == f.name else n for n in (t.trail, t.cloud_effect))
+            t.explosion_effects = tuple(n for n in t.explosion_effects if n != f.name)
         self.level.effects.remove(f)
         self.effect_selected = None
 
@@ -2549,6 +2570,9 @@ class Editor(LogicEditor):
             for f in self.level.effects:
                 if f.light == light.name:
                     f.light = value
+            for t in self.level.throwables:
+                t.light = value if t.light == light.name else t.light
+                t.explosion_lights = tuple(value if n == light.name else n for n in t.explosion_lights)
             for e in self.level.entities + self.level.prefabs:
                 if e.light == light.name:
                     e.light = value
@@ -2571,6 +2595,9 @@ class Editor(LogicEditor):
         for f in self.level.effects:
             if f.light == light.name:
                 f.light = ""
+        for t in self.level.throwables:
+            t.light = "" if t.light == light.name else t.light
+            t.explosion_lights = tuple(n for n in t.explosion_lights if n != light.name)
         for e in self.level.entities + self.level.prefabs:
             if e.light == light.name:
                 e.light = ""
@@ -2746,6 +2773,7 @@ class Editor(LogicEditor):
                         None, None)]
         guns = tuple(g.name for g in self.level.guns)
         ammo = ("",) + tuple(a.name for a in self.level.ammo_types)
+        thrown = tuple(t.name for t in self.level.throwables)
         for i, entry in enumerate(rules.start_items):
             def sfield(name, label, kind, i=i, entry=entry, **options):
                 return Field(f"s{i}_{name}", label, kind, (lambda n=name: getattr(entry, n)),
@@ -2761,28 +2789,34 @@ class Editor(LogicEditor):
             elif entry.kind == "item":
                 fields += [sfield("name", "Item name", "text"),
                            sfield("amount", "How many", "num", step=1.0, low=0.0, high=1000.0)]
+            elif entry.kind == "throwable":
+                names = tuple(dict.fromkeys(thrown + ((entry.name,) if entry.name else ()))) or ("",)
+                fields += [sfield("name", "Throwable", "enum", choices=names,
+                                  labels={"": "(no throwables yet)",
+                                          **{n: n if n in thrown else f"{n} (gone)" for n in names if n}}),
+                           sfield("amount", "How many", "num", step=1.0, low=0.0, high=99.0)]
             else:
                 names = tuple(dict.fromkeys(ammo + (entry.name,)))
                 fields += [sfield("name", "Ammo type", "enum", choices=names,
                                   labels={"": "(default bullet)", **{n: n for n in names if n}}),
                            sfield("amount", "Rounds", "num", step=10.0, low=0.0, high=100000.0)]
         if len(rules.start_items) < MAX_START_ITEMS:
-            choices = tuple(f"gun:{n}" for n in guns) + ("item:", "ammo:")
-            labels = {c: {"gun": "Gun: ", "item": "Inventory item", "ammo": "Ammo"}[c.split(":")[0]] + c.split(":", 1)[1]
-                      for c in choices}
+            choices = tuple(f"gun:{n}" for n in guns) + tuple(f"throwable:{n}" for n in thrown) + ("item:", "ammo:")
+            labels = {c: {"gun": "Gun: ", "throwable": "Throwable: ", "item": "Inventory item", "ammo": "Ammo"}[
+                c.split(":")[0]] + c.split(":", 1)[1] for c in choices}
             fields.append(Field("add_start", "Add", "menu", None, self.add_start_item, choices=choices, labels=labels,
                                 text_override="+ Add to what players start with"))
         return fields
 
     def add_start_item(self, choice):
-        """Add to the starting loadout: "gun:<name>", "item:" or "ammo:" (the default bullet)."""
+        """Add to the starting loadout: "gun:<name>", "throwable:<name>", "item:" or "ammo:" (the default bullet)."""
         rules = self.level.settings
         kind, _, name = str(choice).partition(":")
         if kind not in START_KINDS or len(rules.start_items) >= MAX_START_ITEMS:
             return
         self.begin_edit()
-        rules.start_items.append(StartItem(kind, name if kind == "gun" else ("Item" if kind == "item" else ""),
-                                           START_AMOUNTS[kind]))
+        named = name if kind in ("gun", "throwable") else ("Item" if kind == "item" else "")
+        rules.start_items.append(StartItem(kind, named, START_AMOUNTS[kind]))
 
     def remove_start_item(self, i):
         rules = self.level.settings
@@ -2803,7 +2837,8 @@ class Editor(LogicEditor):
         setattr(entry, name, value)
         if name == "kind":
             entry.amount = START_AMOUNTS[value]
-            entry.name = {"gun": self.level.guns[0].name if self.level.guns else "", "item": "Item", "ammo": ""}[value]
+            entry.name = {"gun": self.level.guns[0].name if self.level.guns else "", "item": "Item", "ammo": "",
+                          "throwable": self.level.throwables[0].name if self.level.throwables else ""}[value]
 
     def buy_menu_fields(self):
         """Whether the map has a buy menu and what it costs, for the Details pane in the Map settings section, and a
@@ -2814,9 +2849,10 @@ class Editor(LogicEditor):
             return Field(name, label, kind, (lambda n=name: getattr(rules, n)),
                          (lambda v, n=name: self.set_rule(n, v)), **options)
 
-        choices = tuple(f"gun:{g.name}" for g in self.level.guns) + ("health:", "item:")
-        labels = {c: {"gun": "Gun: ", "health": "Health", "item": "Inventory item"}[c.split(":")[0]]
-                  + c.split(":", 1)[1] for c in choices}
+        choices = (tuple(f"gun:{g.name}" for g in self.level.guns)
+                   + tuple(f"throwable:{t.name}" for t in self.level.throwables) + ("health:", "item:"))
+        labels = {c: {"gun": "Gun: ", "throwable": "Throwable: ", "health": "Health", "item": "Inventory item"}[
+            c.split(":")[0]] + c.split(":", 1)[1] for c in choices}
         fields = [field("buy_menu", "Buy menu", "enum", choices=(False, True),
                         labels={False: "Off", True: "On (B in the game)"}),
                   field("buy_cost", "Costs", "enum", choices=BUY_COSTS, labels=BUY_COST_LABELS)]
@@ -2838,6 +2874,13 @@ class Editor(LogicEditor):
             fields.append(field("gun", "Gun", "enum", choices=names, labels={"": "(no guns yet)", **{n: n for n in names}}))
         elif entry.kind == "item":
             fields += [field("item", "Item name", "text"), field("amount", "How many", "num", step=1.0, low=0.0, high=1000.0)]
+        elif entry.kind == "throwable":
+            names = tuple(dict.fromkeys(tuple(t.name for t in self.level.throwables)
+                                        + ((entry.item,) if entry.item else ()))) or ("",)
+            fields += [field("item", "Throwable", "enum", choices=names,
+                             labels={"": "(no throwables yet)",
+                                     **{n: n if self.level.throwable(n) else f"{n} (gone)" for n in names if n}}),
+                       field("amount", "How many", "num", step=1.0, low=0.0, high=99.0)]
         else:
             fields.append(field("amount", "Health", "num", step=5.0, low=0.0, high=10000.0))
         fields += [field("price", "Price", "num", step=50.0 if self.level.settings.buy_cost == "money" else 5.0,
@@ -3021,6 +3064,8 @@ class Editor(LogicEditor):
             entry.amount = BUY_AMOUNTS[value]
             if value == "gun" and not entry.gun and self.level.guns:
                 entry.gun = self.level.guns[0].name
+            if value == "throwable" and self.level.throwable(entry.item) is None:
+                entry.item = self.level.throwables[0].name if self.level.throwables else ""
 
     def add_buy_item(self, entry=None):
         """Add an entry to the buy menu (by default the first of the map's guns not in it yet, or health) and select
@@ -3043,11 +3088,13 @@ class Editor(LogicEditor):
         self.say(f"Added {entry.label()} to the buy menu: set its price in the Details pane")
 
     def add_buy_choice(self, choice):
-        """An entry picked from the pane's "+ Add" list: "gun:<name>", "health:" or "item:"."""
+        """An entry picked from the pane's "+ Add" list: "gun:<name>", "throwable:<name>", "health:" or "item:"."""
         kind, name = choice.split(":", 1)
         entry = BuyItem(kind=kind, amount=BUY_AMOUNTS[kind])
         if kind == "gun":
             entry.gun = name
+        if kind == "throwable":
+            entry.item = name
         self.add_buy_item(entry)
 
     def move_buy_item(self, step):
@@ -3081,6 +3128,7 @@ class Editor(LogicEditor):
         self.gun_selected = self.ammo_selected = self.prefab_selected = self.effect_selected = None
         self.glow_selected = None
         self.light_selected = self.settings_selected = None
+        self.throwable_selected = None
 
     def delete_selected(self):
         if self.selected_buy_item() is not None:
@@ -3113,6 +3161,9 @@ class Editor(LogicEditor):
             return
         if self.selected_ammo() is not None:
             self.delete_ammo_type()
+            return
+        if self.selected_throwable() is not None:
+            self.delete_throwable()
             return
         if self.selected_prefab() is not None:
             self.delete_prefab()
@@ -3198,6 +3249,8 @@ class Editor(LogicEditor):
             return "Delete glow effect"
         if self.selected_gun() is not None:
             return "Delete gun"
+        if self.selected_throwable() is not None:
+            return "Delete throwable"
         if self.selected_ammo() is not None:
             return "Delete ammo"
         if self.selected_prefab() is not None:
@@ -4719,8 +4772,10 @@ class Editor(LogicEditor):
             elif self.selected_ammo() is not None:
                 self.set_ammo("tile", min(picked))
                 self.say(f"Bullet sprite: tile {min(picked) + 1}")
+            elif self.selected_throwable() is not None:
+                self.pick_throwable_tile(min(picked))
             else:
-                self.say("Select a gun or an ammo type first (or add one), then click a tile")
+                self.say("Select a gun, an ammo type or a throwable first (or add one), then click a tile")
             return
         if self.selected_interact() is not None:       # the selected interact point's picture
             self.set_interact("tile", min(picked))
@@ -4819,6 +4874,8 @@ class Editor(LogicEditor):
             self.glow_selected = None
         if self.light_selected not in (None, AMBIENT_ROW) and not 0 <= self.light_selected < len(self.level.lights):
             self.light_selected = None
+        if self.throwable_selected is not None and not 0 <= self.throwable_selected < len(self.level.throwables):
+            self.throwable_selected = None
         if self.place_prefab and self.level.prefab_named(self.place_prefab) is None:
             self.place_prefab = ""
         self.dropdown_open = False
@@ -4828,9 +4885,10 @@ class Editor(LogicEditor):
             self.confirm = None
         if action != "dropdown":
             self.dropdown_open = False
-        if action in ("lights", "effects", "guns", "prefabs", "mapsettings") or action.startswith("tool:"):
+        sections = ("lights", "effects", "guns", "prefabs")
+        if action in sections + ("mapsettings",) or action.startswith("tool:"):
             self.triggers_mode = False
-        if action in ("lights", "effects", "guns", "prefabs"):
+        if action in sections:
             self.settings_mode = False
         if action == "triggers":
             self.toggle_triggers()
@@ -4857,7 +4915,8 @@ class Editor(LogicEditor):
             self.guns_mode, self.prefabs_mode, self.effects_mode = not self.guns_mode, False, False
             self.lights_mode = False
             self.deselect()
-            self.say("Guns: add a gun, then edit it in the Details pane" if self.guns_mode else "Back to the map")
+            self.say("Guns: add a gun, an ammo type or a throwable, then edit it in the Details pane"
+                     if self.guns_mode else "Back to the map")
         elif action == "prefabs":
             self.prefabs_mode, self.guns_mode, self.effects_mode = not self.prefabs_mode, False, False
             self.lights_mode = False
@@ -5949,36 +6008,41 @@ class Editor(LogicEditor):
         ammo_rows, add_ammo = self.ammo_rows()
         if add.collidepoint(pos):
             self.add_gun()
+            self.throwable_selected = None
             return
         if add_ammo.collidepoint(pos):
             self.add_ammo_type()
+            self.throwable_selected = None
             return
         for rect, i in rows:
             if rect.collidepoint(pos):
-                self.gun_selected, self.ammo_selected = i, None
+                self.gun_selected, self.ammo_selected, self.throwable_selected = i, None, None
                 self.tile_target = "tile"
                 self.field_edit = self.menu_open = None
                 return
         for rect, i in ammo_rows:
             if rect.collidepoint(pos):
-                self.ammo_selected, self.gun_selected = i, None
+                self.ammo_selected, self.gun_selected, self.throwable_selected = i, None, None
                 self.tile_target = "tile"
                 self.field_edit = self.menu_open = None
                 return
+        self.throwables_click(pos)
 
     def guns_card_rect(self):
-        """The rect of the preview card (gun or ammo) in the Guns section, where draw_guns puts it."""
+        """The rect of the preview card (gun, ammo or throwable) in the Guns section, where draw_guns puts it."""
         area = self.map_area()
-        _rows, add_ammo = self.ammo_rows()
+        _rows, add_last = self.throwable_rows()
         right = area.x + 20 + self._list_width() + 24
         widest = GUN_CARD_WIDTH if self.selected_gun() is not None else 400     # (a gun's views want the room)
         card_w = min(widest, area.right - right - 20)
         if card_w < 200:                                   # no room beside the lists: below them
-            right, card_w, top = area.x + 20, max(160, min(widest, area.w - 40)), add_ammo.bottom + 20
+            right, card_w, top = area.x + 20, max(160, min(widest, area.w - 40)), add_last.bottom + 20
         else:
             top = area.y + 74 - self.guns_scroll
         if self.selected_ammo() is not None:
             return pygame.Rect(right, top, card_w, 190)
+        if self.selected_throwable() is not None:
+            return pygame.Rect(right, top, card_w, THROW_CARD_H)
         return pygame.Rect(right, top, card_w, card_w * 9 // 16)
 
     def gun_controls(self, card):
@@ -6267,14 +6331,15 @@ class Editor(LogicEditor):
         return False
 
     def draw_guns(self, screen):
-        """The Guns section: the map's guns and ammo types as lists, and a preview of the selected one."""
+        """The Guns section: the map's guns, ammo types and throwables as lists, and a preview of the selected one."""
         area = self.map_area()
         screen.set_clip(area)
         pygame.draw.rect(screen, BG, area)
         self.clamp_guns_scroll()
         screen.blit(self.font.render("Guns in this map", True, ACCENT), (area.x + 20, area.y + 14 - self.guns_scroll))
-        self.blit_fitted(screen, self.small, "Click a gun or an ammo type to edit it in the Details pane. Pick pictures "
-                         "from the atlas.", DIM, (area.x + 20, area.y + 40 - self.guns_scroll), area.right - 14)
+        self.blit_fitted(screen, self.small, "Click a gun, an ammo type or a throwable to edit it in the Details pane. "
+                         "Pick pictures from the atlas.", DIM, (area.x + 20, area.y + 40 - self.guns_scroll),
+                         area.right - 14)
         rows, add = self.gun_rows()
         for rect, i in rows:
             g = self.level.guns[i]
@@ -6311,14 +6376,20 @@ class Editor(LogicEditor):
             self.blit_fitted(screen, self.small, summary, TEXT if on else DIM, (rect.x + 48, rect.y + 24), rect.right - 8)
             screen.set_clip(area)
         self._draw_add_button(screen, add_ammo, "+ Add ammo type")
+        screen.blit(self.font.render("Throwables", True, ACCENT), (add_ammo.x, add_ammo.bottom + self.SECTION_GAP - 4))
+        self.draw_throwable_rows(screen, area, (TEXT, DIM, BUTTON, BUTTON_HOT, BUTTON_ON))
         card = self.guns_card_rect()
-        gun, ammo = self.selected_gun(), self.selected_ammo()
+        gun, ammo, thrown = self.selected_gun(), self.selected_ammo(), self.selected_throwable()
         if gun is not None:
             self.draw_gun_preview(screen, card, gun)
         elif ammo is not None:
             self.draw_ammo_preview(screen, card, ammo)
+        elif thrown is not None:
+            self.draw_throw_preview(screen, card, thrown)
+            self._draw_wrapped(screen, self.throw_lines(thrown), card.x, card.bottom + 12, card.w)
         else:
-            note = "No guns yet: add one." if not self.level.guns else "Select a gun or an ammo type to edit it."
+            note = ("No guns yet: add one." if not self.level.guns
+                    else "Select a gun, an ammo type or a throwable to edit it.")
             screen.blit(self.small.render(note, True, DIM), (card.x, card.y))
         self.draw_scrollbar(screen, "guns")
         screen.set_clip(None)
@@ -6328,12 +6399,12 @@ class Editor(LogicEditor):
         area = self.map_area()
         scrolled, self.guns_scroll = self.guns_scroll, 0
         try:
-            _rows, add_ammo = self.ammo_rows()
-            bottom = add_ammo.bottom + 40
+            _rows, add_last = self.throwable_rows()
+            bottom = add_last.bottom + 40
             card = self.guns_card_rect()
             if self.selected_gun() is not None:
                 bottom = max(bottom, self.gizmo_layout(card)["bottom"] + 8 + 56 + 14 + 4 * 17 + 20)
-            elif self.selected_ammo() is not None:
+            elif self.selected_ammo() is not None or self.selected_throwable() is not None:
                 bottom = max(bottom, card.bottom + 120)
         finally:
             self.guns_scroll = scrolled
@@ -6705,6 +6776,8 @@ class Editor(LogicEditor):
         """Short names of what uses an effect: guns (muzzle), ammo types (trail) and how many items emit it."""
         users = [f"{g.name} muzzle" for g in self.level.guns if g.muzzle == effect.name]
         users += [f"{a.name} trail" for a in self.level.ammo_types if a.trail == effect.name]
+        users += [t.name for t in self.level.throwables
+                  if effect.name in (t.trail, t.cloud_effect) + t.explosion_effects]
         users += [f"{a.name} hit" for a in self.level.ammo_types
                   if effect.name in a.player_hit_effects + a.world_hit_effects]
         emitting = sum(1 for e in self.level.entities if e.emits == effect.name)
@@ -6869,6 +6942,7 @@ class Editor(LogicEditor):
         users += [f"{a.name} hit" for a in self.level.ammo_types
                   if light.name in a.player_hit_lights + a.world_hit_lights + a.explosion_lights]
         users += [f"{f.name} particles" for f in self.level.effects if f.light == light.name]
+        users += [t.name for t in self.level.throwables if light.name in (t.light,) + t.explosion_lights]
         carried = sum(1 for e in self.level.entities if e.light == light.name)
         if carried:
             users.append(f"{carried} item{'s' if carried != 1 else ''}")
@@ -7004,7 +7078,7 @@ class Editor(LogicEditor):
         y = buy.bottom + 4 + 30
         rows = []
         for i, entry in enumerate(self.level.settings.buy_items):
-            icon = 0 <= entry_tile(entry, self.level.guns) < len(self.tiles)
+            icon = 0 <= entry_tile(entry, self.level.guns, self.level.throwables) < len(self.tiles)
             rows.append((pygame.Rect(x, y, width, self.settings_row_height(self.buy_entry_summary(i), width, icon)), i))
             y = rows[-1][0].bottom + 4
         add = pygame.Rect(x, y, 220, 34)
@@ -7397,7 +7471,7 @@ class Editor(LogicEditor):
             entry = rules.buy_items[i]
             self.draw_settings_row(screen, rect, f"{entry.label()}   {price_text(rules.buy_cost, entry.price)}",
                                    self.buy_entry_summary(i), i == self.settings_selected,
-                                   entry_tile(entry, self.level.guns))
+                                   entry_tile(entry, self.level.guns, self.level.throwables))
         self._draw_add_button(screen, add, "+ Add to buy menu")
         waves = self.waves_card_rect()
         if waves is not None:
@@ -7434,7 +7508,7 @@ class Editor(LogicEditor):
             button = pygame.Rect(card.x + 14, y, card.w - 28, 30)
             can = have is None or entry.price <= 0 or have >= entry.price
             pygame.draw.rect(screen, BUTTON if can else (46, 48, 56), button, border_radius=5)
-            tile = entry_tile(entry, self.level.guns)
+            tile = entry_tile(entry, self.level.guns, self.level.throwables)
             if 0 <= tile < len(self.tiles):
                 picture = pygame.transform.scale(self.tiles[tile], (24, 24))
                 if not can:
@@ -7526,6 +7600,8 @@ class Editor(LogicEditor):
                        if self.level.settings.hitscan(gun) else ()),
                      "Click a Sprite row, then an atlas tile,",
                      "to set that picture.", "Hand the gun out with an item whose", "effect is Give a gun.")
+        elif self.selected_throwable() is not None:
+            notes = self.throwable_notes(self.selected_throwable())
         elif ammo is not None:
             users = [g.name for g in self.level.guns if g.ammo == ammo.name]
             notes = ("Guns that use this share one pool", "of spare rounds.",
@@ -7554,6 +7630,7 @@ class Editor(LogicEditor):
                                           "Import brings types in from other", "maps. Right-click removes one.")
         title = ("Game rules" if rules_row == RULES_ROW else "Buy menu" if rules_row == BUY_ROW
                  else "Buy menu entry" if entry is not None else "Ambient light" if ambient else "Light" if light is not None else "Effect" if effect is not None else "Glow effect" if glow is not None else "Gun" if gun is not None else "Ammo type" if ammo is not None
+                 else "Throwable" if self.selected_throwable() is not None
                  else "Prefab" if prefab is not None else "Prefab to place" if e is None else "Item")
         return title, notes
 

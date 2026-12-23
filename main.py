@@ -11,6 +11,7 @@ Run:  python make_atlas.py   (once: creates assets/textures.png, the 32x32 textu
                         move everyone to another map) and exit
           B   the buy menu, on maps whose settings have one: click an entry to buy it
           E   (hold) plant the bomb in a bomb site, or defuse it; G throws the bomb (bomb defusal)
+          Q   throw one of the chosen throwable (a grenade, a snowball...), T choose the next one carried
           F   ready / not ready, in a lobby map (hosting, or changing to, a map whose settings name one: the game
               starts on that map once everyone has been ready for 10 seconds)
           Y   chat to everyone, U chat to your team (to everyone on maps without teams): type, Enter sends, Esc
@@ -49,9 +50,9 @@ from chat import ChatInput
 from commands import suggestions
 from character import character_tiles, sheet_tiles
 from constants import FPS_CAP, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
-from game import NO_TEAM, Events, Game, Inputs, next_watch
-from hud import (KICK_DECAY, draw_chat, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact, draw_names, draw_offer,
-                 draw_rebuild, draw_round, draw_scope, hurt_flash, scope_zoom)
+from game import NO_TEAM, Events, Game, Inputs, eye, next_watch
+from hud import (KICK_DECAY, draw_blind, draw_chat, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact,
+                 draw_names, draw_offer, draw_rebuild, draw_round, draw_scope, draw_smoke, hurt_flash, scope_zoom)
 from home import Home
 from mapfile import KOTH_NAMES, MAP_PATH, TEAM_TITLES, load_or_default
 from menu import DIM, GameSettings, Menu
@@ -59,6 +60,7 @@ from physics import look
 from renderer import BACKGROUND, Renderer, fit_rect  # noqa: F401  (re-exported: main.Renderer etc.)
 from session import ClientSession, HostSession, LocalSession
 from sound import Audio
+from throwables import veil
 from sheets import composed_png, watched_files
 from version import label as version_label
 import warmup
@@ -501,7 +503,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                   lambda: session.me.team)
     mouse.set_captured(True)
     print("Compiling the renderer (first run only; later runs use the cache)...")
-    jump_pressed = reload_pressed = drop_pressed = ready_pressed = False
+    jump_pressed = reload_pressed = drop_pressed = ready_pressed = throw_pressed = next_pressed = False
     equips, cycle, buys = [], 0, []
     watching_id, watch_step = None, 0            # out of a round (or respawning): who we watch, and clicks to move on
     loads = getattr(session, "loads", 0)
@@ -587,6 +589,10 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                     mouse.set_captured(False)
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_g:
                 drop_pressed = True                             # drop the bomb
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_q:
+                throw_pressed = True                            # throw a grenade
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_t:
+                next_pressed = True                             # choose the next throwable
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_f:
                 ready_pressed = True                            # ready / not ready (in a lobby)
             elif (event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3) and mouse.captured
@@ -610,10 +616,11 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
         wish = Inputs(forward, strafe, key_turn * TURN_SPEED * dt + mouse_turn, tilt, jump_pressed, sprint,
                       mouse.captured and pygame.mouse.get_pressed()[0], reload_pressed, tuple(equips), cycle,
                       tuple(buys), use=bool(pygame.key.get_pressed()[pygame.K_e]), drop=drop_pressed,
-                      crouch=read_crouch(pygame.key.get_pressed()), ready=ready_pressed)
+                      crouch=read_crouch(pygame.key.get_pressed()), ready=ready_pressed, throw=throw_pressed,
+                      next_throwable=next_pressed)
         if menu.open or typing is not None:
             wish = Inputs()                                     # (the player stands still in the menu or typing)
-        jump_pressed = reload_pressed = drop_pressed = ready_pressed = False
+        jump_pressed = reload_pressed = drop_pressed = ready_pressed = throw_pressed = next_pressed = False
         equips, cycle, buys = [], 0, []
         if watcher and watcher.changed():
             try:
@@ -678,10 +685,13 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             audio.play(sounds, camera, session.world)       # heard from where we look from (a teammate, when out)
         picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden), session.lighting(),
                                          session.lines())
-        draw_names(picture, name_font, graphics.renderer, camera, session.labels(hidden), me.team)
+        draw_smoke(picture, veil(session.clouds(), eye(camera)))     # (inside smoke: nothing else to see)
+        draw_names(picture, name_font, graphics.renderer, camera, session.labels(hidden, eye(camera)), me.team)
         if zoom != 1.0:
             draw_scope(picture)
         draw_hurt(picture, hurt)                            # (under the HUD, which stays easy to read)
+        if hidden is None:
+            draw_blind(picture, me.blind)                   # a flash whited out our screen
         rules = session.level.settings
         team = None
         if me.team != NO_TEAM and rules.has_teams():

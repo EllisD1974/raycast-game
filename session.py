@@ -5,6 +5,7 @@ No pygame. The three sessions look the same to main.py:
     events = session.step(inputs, dt)   # this player's Inputs for the frame -> what happened to them
     session.me                          # their PlayerState (body, stats, inventory) to draw and show
     session.sprites()                   # what the renderer draws around them (items, bullets, others)
+    session.clouds()                    # the smoke and fire in the world (throwables.Cloud), for the smoke veil
     session.ended                       # None, or why the game is over for them (host left, kicked...)
     session.round_view()                # the round as they are shown it (bomb.RoundView, koth.HillView), else None
     session.watchable()                 # [(id, body, name)] of the players the map's death camera lets us watch when out
@@ -50,6 +51,8 @@ from lighting import LightSystem, follow as follow_lights, item_lights
 from mapfile import MAX_NAME, MAX_REPEAT_LEVEL, PERKS, POWA_BOOST, level_text, parse_level
 from particles import ParticleSystem, emitters_in_view, follow
 from physics import Player
+from throwables import MAX_CLOUDS, Cloud, attach_effects, smoke_between
+from throwables import age as age_clouds, sprites as cloud_sprites
 from tracers import Tracers, valid_event
 
 LOCAL_ID = net.HOST_ID                          # whoever sits at the host's keyboard
@@ -178,6 +181,7 @@ class LocalSession:
                    for b in self.game.projectiles.bullets]
         keys = follow(self.particles, bullets, dt=dt)
         keys += emitters_in_view(self.particles, self.game.items, (self.me.body.x, self.me.body.y), dt)
+        keys += attach_effects(self.particles, self.game.clouds, dt)
         self.particles.keep(keys)
         self.particles.update(dt)
 
@@ -189,9 +193,13 @@ class LocalSession:
         """The tracers of raycast shots the renderer draws (see tracers.py)."""
         return self.tracers.lines()
 
-    def labels(self, hide=None):
-        """The other players' names over their heads: (x, y, z, name, team) each."""
-        return self.game.labels(LOCAL_ID, hide)
+    def labels(self, hide=None, looking_from=None):
+        """The other players' names over their heads: (x, y, z, name, team) each (with `looking_from`, an eye's x, y,
+        z: not of those smoke hides from it)."""
+        return self.game.labels(LOCAL_ID, hide, looking_from)
+
+    def clouds(self):
+        return self.game.clouds
 
     def round_view(self):
         return self.game.round.view() if self.game.round is not None else None
@@ -361,6 +369,7 @@ class HostSession(LocalSession):
             "bullets": [[b.x, b.y, b.z, b.vx, b.vy, b.vz, b.size, b.tile, b.ident, b.trail, b.light,
                          list(b.trail_offset) if b.trail_offset else None]
                         for b in self.game.projectiles.bullets],
+            "clouds": [cloud.to_list() for cloud in self.game.clouds],
             "items": "".join("1" if item.present else "0" for item in self.game.items.items),
             "boxes": self.game.items.box_states(),
             "names": {str(pid): [state.name, state.team] for pid, state in self.game.players.items()},
@@ -443,6 +452,7 @@ class ClientSession:
         self.names = {}                         # player id -> (name, team), from the snapshots
         self.game_time = None                   # our estimate of the host's game time
         self.bullets = []                       # as sent: [x, y, z, vx, vy, vz, size, tile, id, trail, light]
+        self.smoke = []                         # the clouds the host last sent (throwables.Cloud), aged since
         self.lights = None                      # looks only, like the particles
         self.particles = None                   # looks only; worked out here from what the host says happens
         self.tracers = Tracers()                # likewise
@@ -488,11 +498,14 @@ class ClientSession:
         if self.game_time is not None:
             self.game_time += elapsed
         self.bullet_age = min(self.bullet_age + elapsed, MAX_EXTRAPOLATION)
+        self.smoke = age_clouds(self.smoke, elapsed)
+        self.me.blind = max(0.0, self.me.blind - elapsed)
         if self.particles is not None:
             bullets = [(b[8], b[9], *position, b[3], b[4], b[5], self.bullet_offset(b)) for b, position in self.bullets_now()]
             viewer = (self.me.body.x, self.me.body.y)
             keys = follow(self.particles, bullets, dt=dt)
             keys += emitters_in_view(self.particles, self.items, viewer, dt)
+            keys += attach_effects(self.particles, self.smoke, dt)
             self.particles.keep(keys)
             self.particles.update(dt)
             lit = follow_lights(self.lights, [(b[8], b[10], *position) for b, position in self.bullets_now()])
@@ -631,7 +644,7 @@ class ClientSession:
         self.sound_files.update(decoded_sounds(message.get("sounds")))
         self.shots = ShotGuess()
         self.loads += 1
-        self.history, self.bullets, self.game_time = {}, [], None
+        self.history, self.bullets, self.smoke, self.game_time = {}, [], [], None
         self.map_number, self.snapshot_time = message.get("map", 0), None
         self.watching = self.watched_state = None
         self.ready = False                      # until the first snapshot of the new map
@@ -654,6 +667,8 @@ class ClientSession:
         self.me.stats = PlayerStats(mine["score"], mine["health"], mine["max_health"],
                                     float(money) if isinstance(money, (int, float)) else 0.0, perks_from(mine))
         self.me.inventory = inventory_from(mine, self.level)
+        blind = mine.get("blind", 0.0)
+        self.me.blind = float(blind) if type(blind) in (int, float) else 0.0
         now = message["time"]
         self.game_time = now if self.game_time is None else self.game_time + (now - self.game_time) * CLOCK_BLEND
         for pid in list(self.history):
@@ -682,6 +697,9 @@ class ClientSession:
                 self.looks[pid] = look_from(fields[len(BODY_FIELDS) + 4] if len(fields) > len(BODY_FIELDS) + 4
                                             else None)
         self.bullets, self.bullet_age = message["bullets"], 0.0
+        clouds = message.get("clouds")
+        self.smoke = [c for c in (Cloud.from_list(d) for d in (clouds if isinstance(clouds, list) else [])[:MAX_CLOUDS])
+                      if c is not None]
         for item, present in zip(self.items.items, message["items"]):
             item.present = present == "1"
         self.items.set_box_states(message.get("boxes"))
@@ -768,6 +786,7 @@ class ClientSession:
                                             kick - max(0.0, shown_at - since), powered,
                                             self.level.own_glow(glow) if glow else self.level.glow_of(gun, powered),
                                             shown_at, tint)
+        sprites += cloud_sprites(self.smoke, self.game_time or 0.0)
         if self.particles is not None:
             sprites += self.particles.sprites()
         return sprites
@@ -776,8 +795,9 @@ class ClientSession:
         """The tracers of raycast shots the renderer draws (see tracers.py)."""
         return self.tracers.lines()
 
-    def labels(self, hide=None):
-        """The other players' names over their heads: (x, y, z, name, team) each, where they are drawn."""
+    def labels(self, hide=None, looking_from=None):
+        """The other players' names over their heads: (x, y, z, name, team) each, where they are drawn (with
+        `looking_from`, an eye's x, y, z: not of those smoke hides from it)."""
         if self.game_time is None:
             return []
         out = []
@@ -785,9 +805,14 @@ class ClientSession:
             if self.out_of_round(pid) or pid == hide:
                 continue
             body = sample_body(*interpolate(samples, self.game_time - INTERP_DELAY))
+            if looking_from is not None and smoke_between(self.smoke, looking_from, eye(body)):
+                continue
             name, team = self.names.get(pid, ("", NO_TEAM))
             out.append((body.x, body.y, body.z + body.height, shown_name(name, pid), team))
         return out
+
+    def clouds(self):
+        return self.smoke
 
     def lighting(self):
         """The Lighting to draw our view with (None until the map is known, or when it has no lights and is fully lit)."""
@@ -930,6 +955,8 @@ def private_fields(state, ack):
         "money": state.stats.money, "perks": dict(state.stats.perks),
         "items": dict(inventory.items), "ammo": dict(inventory.ammo), "equipped": inventory.equipped,
         "guns": [gun_fields(g) for g in inventory.guns],
+        "throwables": dict(inventory.throwables), "throwable": inventory.selected_throwable(),
+        "blind": round(state.blind, 3),
         "ack": ack,
     }
 
@@ -942,6 +969,7 @@ def watched_fields(state):
         "money": state.stats.money, "perks": dict(state.stats.perks),
         "items": dict(inventory.items), "ammo": dict(inventory.ammo), "equipped": inventory.equipped,
         "guns": [gun_fields(g) for g in inventory.guns],
+        "throwables": dict(inventory.throwables), "throwable": inventory.selected_throwable(),
     }
 
 
@@ -1008,4 +1036,11 @@ def inventory_from(fields, level):
                                            inventory=inventory))
     if inventory.equipped is not None and not 0 <= inventory.equipped < len(inventory.guns):
         inventory.equipped = None
+    carried = fields.get("throwables")
+    inventory.throwables = {}
+    for name, count in carried.items() if isinstance(carried, dict) else ():
+        if isinstance(name, str) and type(count) in (int, float) and count > 0:
+            inventory.throwables[name[:MAX_NAME]] = int(count)
+    chosen = fields.get("throwable")
+    inventory.throwable = chosen[:MAX_NAME] if isinstance(chosen, str) else ""
     return inventory

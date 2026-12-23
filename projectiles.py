@@ -4,6 +4,9 @@ A projectile flies in a straight line, in small steps so it cannot skip through 
 it runs out of range or is no longer in open space (inside a wall, a floor, a ceiling, glass or another
 team's barrier).
 A melee weapon sends no bullet: melee_strike works out at once what its swing strikes.
+A thrown thing (a mapfile.Throwable: a grenade, a snowball) falls instead, and bounces off what it meets or goes off
+there, as its on_player and on_world say; it rolls to a stop on the floor and goes off when its fuse runs out (see
+fly_thrown). What it does going off is for the game to act on.
 A bullet also stops in any player it passes through other than the one who fired it (a player is an
 upright cylinder PLAYER_RADIUS wide and PLAYER_HEIGHT tall). Either way a hit removes the bullet and is
 reported (position, the damage it carries, who fired it and who it struck) for the game to act on.
@@ -13,10 +16,17 @@ import random
 from dataclasses import dataclass, replace
 
 from constants import CROUCH_SPREAD, PLAYER_HEIGHT, PLAYER_RADIUS
-from mapfile import AmmoType
+from mapfile import AmmoType, Throwable
 
 MAX_STEP = 0.1                  # cells a bullet moves between collision checks
 MUZZLE = 0.25                   # how far in front of the eye a bullet starts
+THROW_STEP = 0.05               # cells a thrown thing moves between collision checks
+REST_SPEED = 1.0                # a thrown thing landing slower than this (cells a second) stops bouncing and rolls
+LANDING_GRIP = 0.75             # share of its speed along the floor a thrown thing keeps landing
+ROLL_DRAG = 2.5                 # how fast a rolling thing slows: its speed falls by e^-ROLL_DRAG a second
+STILL = 0.1                     # a rolling thing slower than this (cells a second) lies still
+BOUNCE_SOUND = 2.0              # a thrown thing bouncing faster than this (cells a second) is heard
+MAX_FLIGHT = 20.0               # seconds a thrown thing with no fuse is in the world at most before it goes off
 
 
 def muzzle_shift(gun, angle):
@@ -51,6 +61,10 @@ class Projectile:
     blast: AmmoType = None      # the ammo type it explodes as when it strikes something, None if it does not
     team: int = None            # the team of the player who fired it: that team's barriers let it through (None: none do)
     ammo: AmmoType = None       # the ammo type it is (its hit sounds)
+    thrown: Throwable = None    # what it is when it was thrown (it falls and bounces: see fly_thrown), else None
+    flown: float = 0.0          # thrown: seconds since it was thrown
+    rolling: bool = False       # thrown: on the floor, rolling (it no longer falls)
+    struck: tuple = ()          # thrown: the ids of the players it has hit (each is hurt by it once)
 
 
 def struck_player(targets, owner, x, y, z):
@@ -80,6 +94,8 @@ class Hit:
     dz: float = 0.0
     blast: AmmoType = None      # set when the bullet explodes (see explosions.py)
     ammo: AmmoType = None       # what struck (its hit sound), None for a plain bullet
+    thrown: Throwable = None    # a thrown thing hitting a player or going off (see Game.strike), else None
+    went_off: bool = False      # ... it went off (else it only hit `target` and bounced off them)
 
 
 def _clear_between(space, x0, y0, z0, x1, y1, z1):
@@ -157,6 +173,93 @@ def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
     return None
 
 
+def fly_thrown(space, b, dt, targets=(), bounces=None):
+    """Move a thrown thing `b` (a Projectile with `thrown` set) dt seconds: it falls, and bounces off whatever it meets
+    (keeping its bounce share of the speed into it; landing it also loses some along the floor) or goes off there, as
+    its Throwable says, and rolls once it lands too slowly to bounce again. Its bottom (b.z less half its size) is what
+    meets things. It goes off when its fuse runs out, or with no fuse once it lies still. Returns (went off, [(id, x,
+    y, z)] of the players it hit for the first time). The bounces off walls and floors fast enough to hear are added
+    to `bounces` as (x, y, z, Throwable)."""
+    t = b.thrown
+    b.flown += dt
+    half = b.size / 2
+    gravity, bounce = t.gravity, t.bounce
+    x, y, z = b.x, b.y, b.z - half
+    if b.rolling:
+        if space.point_open(x, y, z - THROW_STEP):
+            b.rolling = False                       # (the floor went: off a ledge, or a door opened under it)
+        else:
+            drag = math.exp(-ROLL_DRAG * dt)
+            b.vx, b.vy, b.vz = b.vx * drag, b.vy * drag, 0.0
+    speed = math.sqrt(b.vx * b.vx + b.vy * b.vy + b.vz * b.vz) + (0.0 if b.rolling else gravity * dt)
+    steps = max(1, math.ceil(speed * dt / THROW_STEP))
+    h = dt / steps
+    hits, went_off = [], False
+    for _ in range(steps):
+        if not b.rolling:
+            b.vz -= gravity * h
+        nx, ny, nz = x + b.vx * h, y + b.vy * h, z + b.vz * h
+        target = struck_player(targets, b.owner, nx, ny, nz + half)
+        if target is not None:
+            if target not in b.struck:
+                b.struck += (target,)
+                hits.append((target, nx, ny, nz + half))
+            if t.on_player == "explode":
+                x, y, z, went_off = nx, ny, nz, True
+                break
+            b.vx, b.vy = -b.vx * bounce, -b.vy * bounce     # (off a player: back the way it came)
+            continue
+        if space.point_open(nx, ny, nz):
+            x, y, z = nx, ny, nz
+            continue
+        if t.on_world == "explode":
+            went_off = True
+            break
+        into = math.sqrt(b.vx * b.vx + b.vy * b.vy + b.vz * b.vz)
+        if not space.point_open(nx, y, z):
+            b.vx, nx = -b.vx * bounce, x
+        if not space.point_open(nx, ny, z):
+            b.vy, ny = -b.vy * bounce, y
+        if not space.point_open(nx, ny, nz):
+            if b.vz < 0.0:                          # landing
+                b.vx, b.vy = b.vx * LANDING_GRIP, b.vy * LANDING_GRIP
+                if -b.vz * bounce < REST_SPEED:
+                    b.vz, b.rolling = 0.0, True
+                    z = settle(space, nx, ny, z)
+                else:
+                    b.vz = -b.vz * bounce
+            else:
+                b.vz = -b.vz * bounce
+            nz = z
+        if space.point_open(nx, ny, nz):
+            x, y, z = nx, ny, nz
+        else:                                       # (a corner: back out the way it came)
+            b.vx, b.vy, b.vz = -b.vx * bounce, -b.vy * bounce, -b.vz * bounce
+        if bounces is not None and into >= BOUNCE_SOUND:
+            bounces.append((x, y, z, t))
+    b.x, b.y, b.z = x, y, z + half
+    if t.fuse > 0.0:
+        went_off = went_off or b.flown >= t.fuse
+    else:
+        still = b.rolling and math.hypot(b.vx, b.vy) < STILL
+        went_off = went_off or still or b.flown >= MAX_FLIGHT
+    return went_off, hits
+
+
+def settle(space, x, y, z):
+    """The lowest open height at (x, y) a little below z (which is open): where a thing resting on the floor is."""
+    low, high = z - THROW_STEP, z
+    if space.point_open(x, y, low):
+        return low
+    for _ in range(8):
+        mid = (low + high) / 2
+        if space.point_open(x, y, mid):
+            high = mid
+        else:
+            low = mid
+    return high
+
+
 def blast_of(gun, ammo):
     """The explosion a shot of `gun` with `ammo` makes (its AmmoType, with the blast damage times the gun's
     blast_mult: a mo-powa gun's is boosted), or None for ammo that does not explode."""
@@ -168,6 +271,7 @@ def blast_of(gun, ammo):
 class Projectiles:
     def __init__(self, rng=None):
         self.bullets = []
+        self.bounces = []           # (x, y, z, Throwable) of thrown things' bounces loud enough to hear, until taken
         self.next_ident = 1
         self.rng = rng or random.Random()
 
@@ -205,6 +309,19 @@ class Projectiles:
             blast_of(gun, ammo), team, ammo))
         self.next_ident += 1
 
+    def throw(self, player, thrown, owner=None, team=None):
+        """Throw one of `thrown` (a mapfile.Throwable) from the player's eye (always in the open), along where they
+        are looking tipped up by its throw_lift, at its speed. `owner` is the id of the thrower (it never hits them),
+        `team` their team (its barriers let it through)."""
+        pitch = max(-math.pi / 2, min(math.pi / 2, player.pitch + math.radians(thrown.throw_lift)))
+        cp, speed = math.cos(pitch), thrown.speed
+        dx, dy, dz = math.cos(player.angle) * cp, math.sin(player.angle) * cp, math.sin(pitch)
+        self.bullets.append(Projectile(
+            player.x, player.y, player.eye_z - 0.03, dx * speed, dy * speed, dz * speed, thrown.tile, thrown.size,
+            thrown.damage, 0.0, self.next_ident, thrown.trail, thrown.light, None, owner,
+            blast=None, team=team, thrown=thrown))
+        self.next_ident += 1
+
     def raycast(self, space, player, gun, ammo=None, targets=(), owner=None):
         """One pull of the trigger of a gun that fires raycast shots: no bullet flies, each one (every pellet of a
         multi shot) strikes at once the first thing on its line within the ammo's range. `space` is the world as the
@@ -227,11 +344,23 @@ class Projectiles:
         return shots
 
     def update(self, world, dt, targets=()):
-        """Move every bullet dt seconds. Returns the Hit of each bullet that struck something. `targets` are
-        what a bullet can strike: (id, x, y, z of the feet[, height[, radius]]), see struck_player."""
+        """Move every bullet and thrown thing dt seconds. Returns the Hit of each bullet that struck something, and of
+        each thrown thing that hit a player or went off (Hit.thrown). `targets` are what a bullet can strike: (id, x,
+        y, z of the feet[, height[, radius]]), see struck_player."""
         hits, alive = [], []
         for b in self.bullets:
             space = world.for_team(b.team)          # (a barrier lets only its own team's bullets through)
+            if b.thrown is not None:
+                t = b.thrown
+                went_off, struck = fly_thrown(space, b, dt, targets, self.bounces)
+                for target, hx, hy, hz in struck:
+                    hits.append(Hit(hx, hy, hz, t.damage, b.owner, target, thrown=t))
+                if went_off:
+                    hits.append(Hit(b.x, b.y, b.z - b.size / 2, 0.0, b.owner, None, (), (), 0.0, 0.0, -1.0,
+                                    t if t.explodes else None, None, t, True))
+                if not went_off:
+                    alive.append(b)
+                continue
             speed = math.sqrt(b.vx * b.vx + b.vy * b.vy + b.vz * b.vz)
             distance = min(speed * dt, b.range_left)
             heading = (b.vx / speed, b.vy / speed, b.vz / speed)

@@ -17,13 +17,16 @@ def price_text(cost, price):
     return "free" if cost == "free" or price <= 0 else PRICE_UNITS[cost].format(price)
 
 
-def entry_tile(entry, guns):
-    """The atlas tile shown beside an entry: its own, or for a gun with none the gun's icon (-1: none)."""
+def entry_tile(entry, guns, throwables=()):
+    """The atlas tile shown beside an entry: its own, or for a gun or a throwable with none its icon (-1: none)."""
     if entry.tile >= 0:
         return entry.tile
     if entry.kind == "gun":
         gun = next((g for g in guns if g.name == entry.gun), None)
         return gun.icon if gun is not None else -1
+    if entry.kind == "throwable":
+        thrown = next((t for t in throwables if t.name == entry.item), None)
+        return thrown.icon if thrown is not None else -1
     return -1
 
 
@@ -96,7 +99,7 @@ class BuyMenu(Pages):
             if not (item.action or "").startswith("buy:"):
                 continue
             entry = level.settings.buy_items[int(item.action[4:])]
-            tile = entry_tile(entry, level.guns)
+            tile = entry_tile(entry, level.guns, level.throwables)
             if 0 <= tile < len(tiles):
                 side = item.rect.h - 8
                 picture = pygame.transform.scale(tiles[tile], (side, side))

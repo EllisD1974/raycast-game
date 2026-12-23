@@ -188,8 +188,8 @@ def downed_inputs(wish, settings):
     from game import Inputs                         # (game imports this module)
     shoot = settings.downed_can_shoot
     return Inputs(forward=wish.forward, strafe=wish.strafe, turn=wish.turn, tilt=wish.tilt, crouch=True,
-                  fire=wish.fire and shoot, reload=wish.reload and shoot, equip=wish.equip if shoot else (),
-                  cycle=wish.cycle if shoot else 0)
+                  fire=wish.fire and shoot, throw=wish.throw and shoot, reload=wish.reload and shoot,
+                  equip=wish.equip if shoot else (), cycle=wish.cycle if shoot else 0)
 
 
 def walking_speed(downed, crawl):
@@ -465,9 +465,9 @@ class ZombieRound:
         (self.holding.add if wish.use else self.holding.discard)(pid)
         if self.revive_step(pid, wish.use, dt):
             self.repairs.pop(pid, None)
-            wish = replace(wish, fire=False)            # (hands busy)
+            wish = replace(wish, fire=False, throw=False)   # (hands busy)
         elif self.repair_step(pid, wish.use, dt):
-            wish = replace(wish, fire=False)
+            wish = replace(wish, fire=False, throw=False)
         elif pressed and not self.try_interact(pid):
             self.try_door(pid)
         return wish
