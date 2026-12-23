@@ -198,6 +198,10 @@ class LocalSession:
         z: not of those smoke hides from it)."""
         return self.game.labels(LOCAL_ID, hide, looking_from)
 
+    def player_names(self):
+        """Every player's name as shown (for the chat commands that take one)."""
+        return [shown_name(state.name, pid) for pid, state in sorted(self.game.players.items())]
+
     def clouds(self):
         return self.game.clouds
 
@@ -810,6 +814,10 @@ class ClientSession:
             name, team = self.names.get(pid, ("", NO_TEAM))
             out.append((body.x, body.y, body.z + body.height, shown_name(name, pid), team))
         return out
+
+    def player_names(self):
+        """Every player's name as shown (for the chat commands that take one)."""
+        return [shown_name(name, pid) for pid, (name, _) in sorted(self.names.items())]
 
     def clouds(self):
         return self.smoke

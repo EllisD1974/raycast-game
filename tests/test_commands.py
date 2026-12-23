@@ -17,9 +17,10 @@ from chat import ChatInput, ChatLine
 from commands import COMMANDS, SPEEDS, find_gun, is_command, run_command, suggestions
 from constants import HEIGHT, WIDTH
 from game import Game, Inputs
-from mapfile import MAX_MONEY, POWER_UPS, Gun, Level, MapSettings
+from mapfile import MAX_CARRY, MAX_MONEY, POWER_UPS, Gun, Level, MapSettings
 from session import LOCAL_ID, ClientSession, HostSession, LocalSession
 from test_session import FIRST_CHARACTER, make_world, run
+from test_throwables import FRAG
 from test_zombies import go_live, zombie_level
 from world import World
 
@@ -86,6 +87,60 @@ def test_give_money_and_score_add_the_amount():
     assert session.me.stats.money == money + 250 and session.me.stats.score == score + 7.5
 
 
+def game_of(*names):
+    """A command_game with a player called each of `names` (ids 0, 1, ...)."""
+    game = command_game()
+    for pid, name in enumerate(names):
+        game.add_player(pid)
+        game.players[pid].name = name
+    return game
+
+
+def test_give_goes_to_the_players_named_at_the_end():
+    game = game_of("Solo", "Ann", "Big Bob")
+    money = game.players[0].stats.money
+    assert run_command(game, 0, "/give money 50 ann big bob") == [f"Ann has ${money + 50:g}",
+                                                                  f"Big Bob has ${money + 50:g}"]
+    assert game.players[0].stats.money == money
+    assert run_command(game, 0, "/give Rocket Launcher Big") == "Gave Big Bob the Rocket Launcher"
+    assert "Rocket Launcher" in guns_of(game.players[2]) and not guns_of(game.players[0])
+    assert run_command(game, 0, "/give Knife Ann Solo Ann") == ["Gave Ann the Knife", "Gave you the Knife"]
+    assert run_command(game, 0, "/give ammo Ann") == "Full ammo for every gun of Ann's"
+    assert run_command(game, 0, "/give ammo 5 Ann") == "Nothing in Ann's hands takes ammo"
+
+
+def test_a_player_without_a_name_is_given_to_as_shown():
+    game = game_of("Solo", "")
+    assert run_command(game, 0, "/give score 2 player 2") == "Player 2 has 2 pts"
+
+
+def test_give_takes_how_many_of_a_throwable_before_the_players():
+    game = game_of("Solo", "Ann")
+    game.level.throwables = [FRAG]
+    assert run_command(game, 0, "/give Frag 2 Ann") == "Ann has 2 Frag"
+    assert run_command(game, 0, "/give frag Ann") == f"Ann has {FRAG.max_carry} Frag"
+    assert run_command(game, 0, "/give frag 1") == "You have 1 Frag"
+
+
+def test_a_number_of_a_throwable_is_given_past_the_most_the_map_lets_a_player_carry():
+    game = game_of("Solo")
+    game.level.throwables = [FRAG]
+    assert run_command(game, 0, "/give frag 5") == "You have 5 Frag" and FRAG.max_carry < 5
+    assert run_command(game, 0, "/give frag 2") == "You have 7 Frag"
+    assert run_command(game, 0, "/give frag") == "You have 7 Frag (the most you can carry)"
+    assert run_command(game, 0, "/give frag 1e30") == (f"You have {MAX_CARRY} Frag "
+                                                       f"({MAX_CARRY} is the most anyone can carry)")
+
+
+def test_give_suggests_the_players_after_what_is_given():
+    level, names = command_game().level, ["Solo", "Ann", "Big Bob"]
+    assert suggestions("/give Pistol ", level, names) == [(None, "/give Pistol [players]"),
+        ("/give Pistol Solo ", "Solo"), ("/give Pistol Ann ", "Ann"), ("/give Pistol Big Bob ", "Big Bob")]
+    assert suggestions("/give money 5 Ann b", level, names) == [(None, "/give money <amount> [players]"),
+                                                                ("/give money 5 Ann Big Bob ", "Big Bob")]
+    assert suggestions("/give money ", level, names) == [(None, "/give money <amount> [players]")]
+
+
 def test_money_stays_between_none_and_the_most_a_player_may_have():
     session = alone()
     session.say("/give money 1e30")
@@ -95,12 +150,13 @@ def test_money_stays_between_none_and_the_most_a_player_may_have():
 
 
 @pytest.mark.parametrize("line, answer", [
-    ("/give", "Usage: /give <gun | throwable | ammo | money | score | health> [amount]"),
-    ("/give ammo 0", "Usage: /give ammo [amount]  (a number of rounds, 1 or more)"),
-    ("/give health", "Usage: /give health <amount>"),
-    ("/give money", "Usage: /give money <amount>"),
-    ("/give money lots", "Usage: /give money <amount>"),
-    ("/give score nan", "Usage: /give score <amount>"),
+    ("/give", "Usage: /give <gun | throwable | ammo | money | score | health> [amount] [players]"),
+    ("/give ammo 0", "Usage: /give ammo [amount] [players]  (a number of rounds, 1 or more)"),
+    ("/give health", "Usage: /give health <amount> [players]"),
+    ("/give money", "Usage: /give money <amount> [players]"),
+    ("/give money lots", "Usage: /give money <amount> [players]"),
+    ("/give Pistol Nobody", "No player called Nobody"),
+    ("/give score nan", "Usage: /give score <amount> [players]"),
     ("/give Bazooka", "This map has no gun or throwable called Bazooka"),
     ("/fly", "No command /fly (/help lists them)"),
     ("/speed fast", "Usage: /speed <times>  (1 is usual)"),
@@ -212,7 +268,7 @@ def test_give_suggests_money_score_and_every_gun():
 
 
 def test_after_money_or_score_only_the_amount_is_hinted():
-    assert suggestions("/give money ", None) == [(None, "/give money <amount>")]
+    assert suggestions("/give money ", None) == [(None, "/give money <amount> [players]")]
 
 
 def test_tab_completes_the_only_option_and_then_what_comes_after_it():
@@ -305,7 +361,7 @@ def test_give_ammo_adds_spare_rounds_for_the_gun_in_hand():
     pistol = session.me.inventory.current()
     before = pistol.reserve
     session.say("/give ammo 40")
-    assert pistol.reserve == before + 40 and answers(session)[-1] == f"{before + 40} spare rounds for the Pistol"
+    assert pistol.reserve == before + 40 and answers(session)[-1] == f"{before + 40} spare rounds for your Pistol"
 
 
 def test_give_ammo_needs_a_gun_that_takes_ammo():

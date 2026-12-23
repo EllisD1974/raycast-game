@@ -2,10 +2,12 @@
 
     /help [command]         the commands' names; with one, how it is typed and what it does
     /give <gun>             one of the map's guns (or melee weapons), as if picked up
+    /give <throwable> [n]   that many more of a throwable, past what the map lets a player carry (with none, up to it)
     /give ammo [amount]     that many spare rounds for the gun in hand; with no amount, every gun's ammo full
     /give money <amount>    that much more money (up to the most a player may have)
     /give score <amount>    that much more score
     /give health <amount>   that much more health (up to the player's most; taking it away leaves at least 1)
+                            any /give may end with players' names: they get it instead of whoever typed it
     /heal                   full health (in zombies, a downed player gets up)
     /god                    nothing hurts the player; again, it does
     /speed <times>          walk that many times as fast as usual (1 is usual)
@@ -25,14 +27,16 @@ and Tab to complete it to (chat.ChatInput.complete).
 import math
 import re
 
-from mapfile import MAX_MONEY, POWER_UP_LABELS, POWER_UPS
+from game import shown_name
+from mapfile import MAX_CARRY, MAX_MONEY,POWER_UP_LABELS, POWER_UPS
 from physics import can_stand, spawn_at
 from zombies import ZombieRound, enemy_kinds
 
 COMMANDS = {                            # name -> (how it is typed, what it does)
     "help": ("/help [command]", "names the commands, or says what one does"),
-    "give": ("/give <gun | throwable | ammo | money | score | health> [amount]",
-             "gives you a gun, as many of a throwable as you can carry, or that much of the rest"),
+    "give": ("/give <gun | throwable | ammo | money | score | health> [amount] [players]",
+             "gives you (or the players named) a gun, that many of a throwable (none: as many as can be carried), "
+             "or that much of the rest"),
     "heal": ("/heal", "full health"),
     "god": ("/god", "nothing hurts you (again: it does)"),
     "speed": ("/speed <times>", "walk that many times as fast (1 is usual)"),
@@ -104,9 +108,10 @@ def give_options(level):
     return ["ammo", *AMOUNTS, *(gun.name for gun in level.guns), *(t.name for t in level.throwables)]
 
 
-def suggestions(text, level):
+def suggestions(text, level, players=()):
     """[(completion, label)] for a command line being typed: `completion` is the whole line Tab makes it (None for a
-    hint that only shows what goes next), `label` what the HUD shows. [] for a line that is not a command."""
+    hint that only shows what goes next), `label` what the HUD shows. [] for a line that is not a command. `players`
+    are the players' names a /give may end with."""
     if not is_command(text):
         return []
     body = text.lstrip()[1:]
@@ -116,7 +121,7 @@ def suggestions(text, level):
     name, rest = body.split(" ", 1)
     name, rest = name.lower(), rest.lstrip()
     if name == "give":
-        return give_suggestions(rest, level)
+        return give_suggestions(rest, level, players)
     if name == "help":
         return [(f"/help {other}", usage) for other, (usage, _) in COMMANDS.items() if other.startswith(rest.lower())]
     if name == "spawn":
@@ -134,16 +139,47 @@ def suggestions(text, level):
     return []
 
 
-def give_suggestions(rest, level):
+def give_suggestions(rest, level, players=()):
     low = rest.lower()
-    if low.startswith("ammo "):
-        return [(None, "/give ammo [amount]  (none: every gun full)")]
-    for kind in AMOUNTS:
-        if low.startswith(kind + " "):
-            return [(None, f"/give {kind} <amount>")]
     labels = {"ammo": "ammo [amount]", **{kind: f"{kind} <amount>" for kind in AMOUNTS}}
-    return [(f"/give {option}" + (" " if option in labels else ""), labels.get(option, option))
-            for option in give_options(level) if option.lower().startswith(low)]
+    named = [option for option in give_options(level) if low.startswith(option.lower() + " ")]
+    if not named:
+        return [(f"/give {option}" + (" " if option in labels else ""), labels.get(option, option))
+                for option in give_options(level) if option.lower().startswith(low)]
+    option = max(named, key=len)            # (what is being given: the longest name the line starts with)
+    head, tail = rest[:len(option)], rest[len(option):].lstrip()
+    gun = level is not None and option in (g.name for g in level.guns)
+    if option in AMOUNTS:
+        hint = f"/give {option} <amount> [players]"
+    elif option == "ammo":
+        hint = "/give ammo [amount] [players]  (no amount: every gun full)"
+    elif gun:
+        hint = f"/give {option} [players]"
+    else:
+        hint = f"/give {option} [how many] [players]  (none: as many as can be carried)"
+    amount = re.match(r"(\S+)\s+", tail)
+    if amount and not gun and number(amount.group(1)) is not None:
+        head, tail = f"{head} {amount.group(1)}", tail[amount.end():]
+    elif option in AMOUNTS:
+        return [(None, hint)]               # (the amount comes before any players)
+    done, partial = names_typed(tail, players)
+    start = f"/give {head} " + "".join(f"{name} " for name in done)
+    return [(None, hint)] + [(f"{start}{name} ", name) for name in players
+                             if name.lower().startswith(partial.lower()) and name not in done]
+
+
+def names_typed(text, players):
+    """([the players' names typed in full, each followed by a space], what is typed after them) of the end of a
+    /give line."""
+    done = []
+    while True:
+        text = text.lstrip()
+        name = next((name for name in sorted(players, key=len, reverse=True)
+                     if text.lower().startswith(name.lower() + " ")), None)
+        if name is None:
+            return done, text
+        done.append(name)
+        text = text[len(name):]
 
 
 # ------------------------------------------------------------------ running them
@@ -174,58 +210,119 @@ def command_help(game, pid, state, rest):
 
 
 def command_give(game, pid, state, rest):
+    """/give <what> [amount] [players]: `what` is ammo, money, score, health or one of the map's guns or throwables
+    (whose names may have spaces: the longest start of the line naming one that the rest makes sense after). The
+    players named get it (as shown, any case, or the start of only one's name), else whoever typed it."""
     words = rest.split()
     if not words:
         return f"Usage: {COMMANDS['give'][0]}"
-    kind = words[0].lower()
-    if kind == "ammo" and len(words) <= 2:
-        return give_ammo(state, words[1] if len(words) == 2 else None)
-    if kind in AMOUNTS and len(words) <= 2:
-        amount = number(words[1]) if len(words) == 2 else None
-        if amount is None:
-            return f"Usage: /give {kind} <amount>"
-        amount = max(-MAX_AMOUNT, min(MAX_AMOUNT, amount))
-        if kind == "money":
-            state.stats.money = max(0.0, min(MAX_MONEY, state.stats.money + amount))
-            return f"You have ${state.stats.money:g}"
-        if kind == "health":
-            if not state.alive:
-                return "You are out of the round"
-            stats = state.stats             # (taking it all away would knock them out without the game knowing)
-            stats.health = max(min(1.0, stats.health), min(stats.max_health, stats.health + amount))
-            return f"You have {stats.health:g} health"
-        state.stats.score += amount
-        return f"You have {state.stats.score:g} pts"
-    gun = find_gun(game.level, rest)
-    if gun is not None:
-        state.inventory.give_gun(gun)
-        return f"Gave you the {gun.name}"
-    count = number(words[-1]) if len(words) > 1 else None
-    thrown = by_name(game.level.throwables, " ".join(words[:-1]) if count is not None else rest)
-    if thrown is None:
+    first = words[0].lower()
+    if first == "ammo" or first in AMOUNTS:
+        found = [(first, None, 1)]
+    else:
+        found = []
+        for end in range(len(words), 0, -1):
+            name = " ".join(words[:end])
+            gun, thrown = find_gun(game.level, name), by_name(game.level.throwables, name)
+            if gun is not None:
+                found.append(("gun", gun, end))
+            elif thrown is not None:
+                found.append(("throwable", thrown, end))
+    if not found:
         return f"This map has no gun or throwable called {rest}"
-    given = state.inventory.add_throwable(thrown, thrown.max_carry if count is None else max(0, int(count)))
-    return f"You have {state.inventory.throwables.get(thrown.name, 0)} {thrown.name}" + (
-        "" if given or count == 0 else " (the most you can carry)")
+    trouble = None                          # (what was wrong with the longest name, if none of them works)
+    for kind, thing, end in found:
+        after, amount = words[end:], None
+        if kind != "gun" and after and number(after[0]) is not None:
+            amount, after = after[0], after[1:]
+        if kind in AMOUNTS and amount is None:
+            trouble = trouble or f"Usage: /give {kind} <amount> [players]"
+            continue
+        targets = players_named(game, after) if after else [pid]
+        if targets is None:
+            trouble = trouble or f"No player called {' '.join(after)}"
+            continue
+        said = [give_one(game.players[target], Who(game, target, pid), kind, thing, amount) for target in targets]
+        return said[0] if len(said) == 1 else said
+    return trouble
 
 
-def give_ammo(state, word):
+def players_named(game, words):
+    """The ids of the players `words` names one after another (names may have spaces), each once; None unless they
+    all name one."""
+    if not words:
+        return []
+    shown = [(pid, shown_name(state.name, pid)) for pid, state in game.players.items()]
+    for end in range(len(words), 0, -1):    # (the longest name first)
+        found = by_name(shown, " ".join(words[:end]), lambda entry: entry[1])
+        after = players_named(game, words[end:]) if found is not None else None
+        if after is not None:
+            return [found[0]] + [pid for pid in after if pid != found[0]]
+    return None
+
+
+class Who:
+    """How a /give's answer speaks of the player given to: as "you" to whoever typed it, else by name."""
+
+    def __init__(self, game, target, typer):
+        mine, name = target == typer, shown_name(game.players[target].name, target)
+        self.name = "you" if mine else name
+        self.has = "You have" if mine else f"{name} has"
+        self.is_ = "You are" if mine else f"{name} is"
+        self.their = "your" if mine else f"{name}'s"
+        self.can = "you can" if mine else "they can"
+
+
+def give_one(state, who, kind, thing, word):
+    """Give a player (`state`, spoken of as `who`) what a /give names: a `kind`, the gun or throwable `thing` for those,
+    `word` its amount (None for none). Returns what to tell whoever typed it."""
+    if kind == "ammo":
+        return give_ammo(state, word, who)
+    if kind == "gun":
+        state.inventory.give_gun(thing)
+        return f"Gave {who.name} the {thing.name}"
+    if kind == "throwable":
+        carried = state.inventory.throwables
+        if word is None:                    # (as many as the map lets a player carry)
+            full = not state.inventory.add_throwable(thing, thing.max_carry)
+            return f"{who.has} {carried.get(thing.name, 0)} {thing.name}" + (
+                f" (the most {who.can} carry)" if full else "")
+        wanted = carried.get(thing.name, 0) + max(0, int(min(number(word), MAX_AMOUNT)))
+        if wanted:                          # (that many, past the map's most carried: up to MAX_CARRY)
+            carried[thing.name] = min(wanted, MAX_CARRY)
+        return f"{who.has} {carried.get(thing.name, 0)} {thing.name}" + (
+            f" ({MAX_CARRY} is the most anyone can carry)" if wanted > MAX_CARRY else "")
+    amount = max(-MAX_AMOUNT, min(MAX_AMOUNT, number(word)))
+    if kind == "money":
+        state.stats.money = max(0.0, min(MAX_MONEY, state.stats.money + amount))
+        return f"{who.has} ${state.stats.money:g}"
+    if kind == "health":
+        if not state.alive:
+            return f"{who.is_} out of the round"
+        stats = state.stats                 # (taking it all away would knock them out without the game knowing)
+        stats.health = max(min(1.0, stats.health), min(stats.max_health, stats.health + amount))
+        return f"{who.has} {stats.health:g} health"
+    state.stats.score += amount
+    return f"{who.has} {state.stats.score:g} pts"
+
+
+def give_ammo(state, word, who):
     """/give ammo: with no amount every gun carried is full (magazines and spare rounds, Inventory.refill); with one,
     that many more spare rounds for the gun in hand."""
     inventory = state.inventory
     if word is None:
         if not inventory.guns:
-            return "You have no guns"
+            return f"{who.has} no guns"
         inventory.refill()
-        return "Full ammo for every gun"
+        return f"Full ammo for every gun of {who.their}" if who.name != "you" else "Full ammo for every gun"
     amount = number(word)
     if amount is None or amount < 1:
-        return "Usage: /give ammo [amount]  (a number of rounds, 1 or more)"
+        return "Usage: /give ammo [amount] [players]  (a number of rounds, 1 or more)"
     held = inventory.current()
     if held is None or held.gun.melee:
-        return "Nothing in your hands takes ammo"
+        return f"Nothing in {who.their} hands takes ammo"
     inventory.add_ammo(held.gun.ammo, int(min(amount, MAX_AMOUNT)))
-    return f"{held.reserve} spare rounds for the {held.gun.name}"
+    return f"{held.reserve} spare rounds for {who.their} {held.gun.name}"
 
 
 def command_heal(game, pid, state, rest):
