@@ -6,9 +6,9 @@ What the game draws and plays, and the scripts that make them.
 | --- | --- | --- |
 | `textures.png` | The main texture sheet (walls, floors, items, particles) | by hand |
 | `sheets/`, `texture_sheets.json` | The global texture sheets every map can use, and the list of them | by hand; `make_held.py` paints the held guns into `sheets/weapons.png` |
-| `character.png` | Other players, drawn by hand ("classic" player sprites) | `make_character.py`, then by hand |
+| `character.png` | Other players, drawn by hand: the colors `character3d` is baked in, and the players' look only if `character3d.png` is missing | `make_character.py`, then by hand |
 | `zombie.png` | The default enemy sprite sheet, drawn by hand | by hand (`make_character.py` fills in missing rows) |
-| `character3d.png` + `.json` | Other players, baked from a 3D model ("3D" player sprites) | `bake_sprites.py` |
+| `character3d.png` + `.json` | Other players, baked from a 3D model: how the game draws them | `bake_sprites.py` |
 | `zombie3d.png` + `.json` | A zombie baked from a 3D model, for any enemy kind | `bake_sprites.py` |
 | `sounds/` | The sound effects (`.wav`) and the sfxr settings they come from (`.json`) | `make_sounds.py` |
 
@@ -119,8 +119,8 @@ draws: the outline, the steps of shading and the mottled skin.
 **To use them in the game:**
 
 - **Enemies**: in the editor's Map settings, set an enemy kind's **Sprite sheet** to `zombie3d`.
-- **Players**: in the game's Settings, switch **Player sprites** to **3D**. Other players are drawn from
-  `character3d` from the next map loaded. This only changes what you see; everyone picks their own.
+- **Players**: other players are always drawn from `character3d`. A rebaked sheet shows the next time the game
+  starts.
 
 **To add another baked enemy**, add a model to `MODELS` in `bake_sprites.py` (its own bones, or the same ones with its own
 poses) and bake it. Its sheet then appears under Sprite sheet with the others.

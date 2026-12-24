@@ -99,7 +99,7 @@ def test_a_step_counts_how_far_the_body_walked_along_the_ground():
     assert not body.walking
 
 
-def test_a_walking_player_is_drawn_stepping():
+def test_a_walking_player_is_drawn_stepping(players_classic):
     world = room()
     body = physics.spawn_at(world, 5.5, 5.5, 0, 0.0)
     poses = set()
@@ -207,7 +207,14 @@ def test_the_arrays_the_renderer_gets_pick_the_same_frames_as_the_sprites():
 def players_3d():
     from character import choose_players
     yield choose_players("3d")
-    choose_players("classic")
+    choose_players("3d")                                                        # (as the game draws them)
+
+
+@pytest.fixture
+def players_classic():
+    from character import choose_players
+    yield choose_players("classic")
+    choose_players("3d")
 
 
 def test_the_players_can_be_drawn_from_the_baked_sheet_their_shirts_recolored(players_3d):
@@ -275,7 +282,24 @@ def test_other_players_are_drawn_looking_up_or_down_as_they_do(players_3d):
     assert (character_sprite(body, FIRST_CHARACTER, 0, 0.0)[4] - FIRST_CHARACTER) // VIEWS == row(math.radians(60))
 
 
-def test_the_classic_players_and_the_enemies_do_not_change_looking_up_or_down():
+def test_the_players_are_drawn_from_the_baked_sheet():
+    from character import player_sheet
+    assert player_sheet() == "character3d"
+
+
+def test_a_walking_player_is_drawn_through_every_picture_of_the_baked_walk(players_3d):
+    from character import player_actions, player_look_row, player_pictures
+    world = room()
+    body = physics.spawn_at(world, 5.5, 5.5, 0, 0.0)
+    rows = set()
+    for _ in range(60):
+        physics.step(world, body, 1, 0, 0.0, False, DT)
+        tile = character_sprite(body, FIRST_CHARACTER, 0, 0.0)[4]
+        rows.add((tile - FIRST_CHARACTER) % player_pictures() // VIEWS - player_look_row(0.0))
+    assert rows == set(player_actions()[WALKING])
+
+
+def test_the_classic_players_and_the_enemies_do_not_change_looking_up_or_down(players_classic):
     from game import character_tile_for
     assert character_tile_for(FIRST_CHARACTER, 2, 0.0, 0.0, STANDING, 1.2) == \
         character_tile_for(FIRST_CHARACTER, 2, 0.0, 0.0, STANDING, 0.0)

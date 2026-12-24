@@ -7,8 +7,9 @@ pictures standing, from the front round to the back, then VIEWS crouching, then 
 walking, winding up an attack and striking (PICTURES per shirt). The one drawn follows which way the player faces
 relative to the viewer and what they are doing (pose).
 
-The players may instead be drawn from a baked sheet (choose_players: "3d" is assets/character3d.png, laid out as its
-.json says, see below); its pictures per shirt are then player_pictures().
+The players are drawn from the sheet baked from their 3D model, assets/character3d.png, laid out as its .json says (see
+below), its pictures per shirt player_pictures(); character.png (the "classic" sheet: choose_players) only when that
+one is missing.
 
 Other pictures in assets/ laid out the same way are sprite sheets for enemies (sheet_names): each adds one copy after
 the players' (sheet_tiles; enemies pick theirs with Enemy.sheet). A sheet may instead come with a .json file of the
@@ -61,14 +62,17 @@ _players = ["character"]                            # the name of the players' s
 
 
 def choose_players(style):
-    """Draw the players from the sheet of PLAYER_SHEETS `style` ("classic" or "3d"; the classic one for anything
-    else, or when that sheet is not there) from the next time the textures are made (character_tiles). Returns the
-    sheet's name."""
+    """Draw the players from the sheet of PLAYER_SHEETS `style` ("3d", as the game does, or "classic"; the classic
+    one for anything else, or when that sheet is not there) from the next time the textures are made
+    (character_tiles). Returns the sheet's name."""
     name = PLAYER_SHEETS.get(style, PLAYER_SHEETS["classic"])
     if not os.path.exists(os.path.join(ASSETS, name + ".png")):
         name = PLAYER_SHEETS["classic"]
     _players[0] = name
     return name
+
+
+choose_players("3d")                                # (the players' sheet the game draws them from)
 
 
 def player_sheet():

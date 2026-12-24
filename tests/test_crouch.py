@@ -12,7 +12,7 @@ import pytest
 
 import physics
 from constants import CROUCH_HEIGHT, CROUCH_MULTIPLIER, EYE_HEIGHT, MOVE_SPEED, PLAYER_HEIGHT
-from character import PICTURES, VIEWS
+from character import CROUCHING, VIEWS, player_actions, player_look_row, player_pictures
 from game import Inputs, character_sprite, move_body
 from main import read_crouch
 from mapfile import AmmoType, Gun, Level
@@ -115,7 +115,8 @@ def test_a_crouching_player_is_a_smaller_target_and_drawn_crouching():
     standing = character_sprite(physics.Player(3.5, 3.5, 0.0), 40, 1)
     crouching = character_sprite(body, 40, 1)
     assert standing[3] == crouching[3] == PLAYER_HEIGHT            # the same size: the crouching figure is shorter
-    assert standing[4] == 40 + PICTURES and crouching[4] == 40 + PICTURES + VIEWS     # shirt 1, the crouching set
+    ahead = 40 + player_pictures() + player_look_row(0.0) * VIEWS     # shirt 1, looking ahead
+    assert standing[4] == ahead and crouching[4] == ahead + player_actions()[CROUCHING][0] * VIEWS   # the crouching set
 
 
 def test_a_crouching_player_shoots_steadier():

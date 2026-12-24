@@ -140,7 +140,7 @@ def sound_names(folder=SOUNDS_PATH):
 
 
 def level_sounds(level):
-    """The names of the sounds a map's guns, ammo types and throwables name (stock ones included)."""
+    """The names of the sounds a map's guns, ammo types, throwables and enemy kinds name (stock ones included)."""
     names = set()
     for gun in level.guns:
         names |= {gun.fire_sound, gun.reload_sound}
@@ -148,6 +148,7 @@ def level_sounds(level):
         names |= {ammo.world_hit_sound, ammo.player_hit_sound, ammo.explosion_sound}
     for thrown in level.throwables:
         names |= {thrown.throw_sound, thrown.bounce_sound, thrown.hit_sound, thrown.explosion_sound}
+    names |= {enemy.death_sound for enemy in getattr(level, "enemies", ())}
     return names - {""}
 
 

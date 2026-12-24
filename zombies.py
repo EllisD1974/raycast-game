@@ -46,7 +46,7 @@ import numpy as np
 from numba import njit
 
 from character import (ACTIONS, ENEMY_SHIRT, SHIRTS, STRIKE, VIEWS, WINDUP, character_view, frame_row, player_actions,
-                       player_pictures, player_sheet, pose, sheet_layouts)
+                       player_look_row, player_pictures, player_sheet, pose, sheet_layouts)
 from constants import CROUCH_MULTIPLIER, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS
 from mapfile import ENEMY_SPAWN, MAX_MONEY, POWER_UP_LABELS, POWER_UPS, Enemy, curve_at
 from entities import lose_perks
@@ -61,6 +61,8 @@ SHIRT = ENEMY_SHIRT             # the character pictures' shirt color enemies ar
 HIT_FLASH = 0.25                # seconds an enemy shows red after being hurt
 PHASES = 240                    # steps of how far through an action a pose is, for picking frames by the array
 STRIKE_SHOWN = 0.25             # seconds an enemy is drawn striking after an attack lands (or misses)
+DEATH_HEIGHT = 0.6              # how far up an enemy's body (of its height) what it plays on dying comes from
+DEATH_REACH = 20.0              # cells its death sound is heard up to
 CROWD = 0.9                     # how hard enemies closer than their two radii push apart (share of the overlap a step)
 NOTE_TIME = 3.0                 # seconds a message stays on screen
 NO_WAY = 1e9                    # the cost of chasing a player there is no way to
@@ -389,7 +391,9 @@ def _sheet_tile(first_tile, sheet, players):
         if name == sheet:
             return first, actions
         first += rows * VIEWS
-    return first_tile + (SHIRT % len(SHIRTS)) * player_pictures(), player_actions()
+    ahead = player_look_row(0.0)                    # (the players' pictures looking ahead: enemies do not look up)
+    return (first_tile + (SHIRT % len(SHIRTS)) * player_pictures(),
+            tuple(tuple(ahead + row for row in rows) for rows in player_actions()))
 
 
 @functools.lru_cache(maxsize=None)
@@ -825,9 +829,30 @@ class ZombieRound:
         killed = enemy.health <= 0
         if killed:
             del self.enemies[enemy.ident]
+            self.died(enemy, kind, attacker)
             if attacker in self.game.players:
                 self.drop(enemy.body)
         self.pay(attacker, self.doubled(kind.kill_reward if killed else kind.hit_reward))
+
+    def died(self, enemy, kind, attacker=None):
+        """Play what `kind` plays when one of it dies (Enemy.death_effects, death_lights, death_sound) where `enemy`
+        was, DEATH_HEIGHT up its body: the effects sprayed away from player `attacker`, or up when no player killed
+        it (a nuke). Like any effect, the players' machines play it and it changes nothing in the game."""
+        game, body = self.game, enemy.body
+        x, y, z = body.x, body.y, body.z + kind.height * DEATH_HEIGHT
+        direction = (0.0, 0.0, 1.0)
+        killer = game.players.get(attacker)
+        if killer is not None:
+            away_x, away_y = x - killer.body.x, y - killer.body.y
+            length = math.hypot(away_x, away_y, 0.35)
+            if math.hypot(away_x, away_y) > 1e-6:
+                direction = (away_x / length, away_y / length, 0.35 / length)   # (away, and a little up)
+        for effect in kind.death_effects:
+            game.fx.append((effect, x, y, z) + direction)
+        for light in kind.death_lights:
+            game.flashes.append((light, x, y, z))
+        if kind.death_sound:
+            game.sound(kind.death_sound, (x, y, z), DEATH_REACH)
 
     # ------------------------------------------------------------------ power-ups
 
@@ -877,6 +902,10 @@ class ZombieRound:
         elif kind in ("insta_kill", "double_points"):
             self.powers[kind] = self.game.level.settings.power_time
         elif kind == "nuke":
+            kinds = enemy_kinds(self.game.level)
+            for enemy in self.enemies.values():
+                if 0 <= enemy.kind < len(kinds):
+                    self.died(enemy, kinds[enemy.kind])
             self.enemies = {}
             for pid in players:
                 self.pay(pid, NUKE_MONEY)

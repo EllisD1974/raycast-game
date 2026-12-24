@@ -1831,14 +1831,15 @@ class Editor(LogicEditor, ThrowablesEditor):
                 *self.name_list_fields(a, "explosion_lights", "Explosion light", self.light_choices(), self.light_labels()),
                 self.sound_field(field, a.explosion_sound, "explosion_sound", "Explosion sound", "explosion")]
 
-    def sound_field(self, field, current, key, label, stock):
+    def sound_field(self, field, current, key, label, stock=None):
         """A row picking one of the sounds in assets/sounds/ (see sound.py) for setting `key`, "" being the stock
-        sound `stock`. Picking one plays it."""
+        sound `stock` (or no sound, when there is no stock one). Picking one plays it."""
         names = tuple(sound_names())
         names += () if not current or current in names else (current,)     # (one whose file is gone: kept)
-        row = field(key, label, "enum", choices=("",) + names, labels={"": f"(stock {stock})", **{n: n for n in names}})
+        row = field(key, label, "enum", choices=("",) + names,
+                    labels={"": f"(stock {stock})" if stock else "(none)", **{n: n for n in names}})
         store = row.set
-        row.set = lambda value: (store(value), self.hear(value or stock))
+        row.set = lambda value: (store(value), self.hear(value or stock) if value or stock else None)
         return row
 
     def hear(self, name):
@@ -1847,13 +1848,15 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.audio = Audio()
         self.audio.preview(name)
 
-    def name_list_fields(self, a, key, label, choices, labels):
+    def name_list_fields(self, a, key, label, choices, labels, set_name=None):
         """One dropdown for each name in an ammo type's list `key` (hit effects or lights), then one more,
-        empty, to add another. Choosing (none) on a row takes that name out of the list."""
+        empty, to add another. Choosing (none) on a row takes that name out of the list. `set_name(key, index,
+        value)` changes one (set_ammo_name, or set_enemy_name for an enemy kind's)."""
         names = getattr(a, key)
+        set_name = set_name or self.set_ammo_name
 
         def setter(i):
-            return lambda v: self.set_ammo_name(key, i, v)
+            return lambda v: set_name(key, i, v)
         return [Field(f"{key}.{i}", f"{label} {i + 1}", "enum", (lambda i=i: names[i] if i < len(names) else ""),
                       setter(i), choices=choices, labels=labels)
                 for i in range(len(names) + 1)]
@@ -2308,6 +2311,8 @@ class Editor(LogicEditor, ThrowablesEditor):
             for t in self.level.throwables:
                 t.trail, t.cloud_effect = (value if n == f.name else n for n in (t.trail, t.cloud_effect))
                 t.explosion_effects = tuple(value if n == f.name else n for n in t.explosion_effects)
+            for k in self.level.enemies:
+                k.death_effects = tuple(value if n == f.name else n for n in k.death_effects)
         setattr(f, name, value)
 
     def delete_effect(self):
@@ -2330,6 +2335,8 @@ class Editor(LogicEditor, ThrowablesEditor):
         for t in self.level.throwables:
             t.trail, t.cloud_effect = ("" if n == f.name else n for n in (t.trail, t.cloud_effect))
             t.explosion_effects = tuple(n for n in t.explosion_effects if n != f.name)
+        for k in self.level.enemies:
+            k.death_effects = tuple(n for n in k.death_effects if n != f.name)
         self.level.effects.remove(f)
         self.effect_selected = None
 
@@ -2573,6 +2580,8 @@ class Editor(LogicEditor, ThrowablesEditor):
             for t in self.level.throwables:
                 t.light = value if t.light == light.name else t.light
                 t.explosion_lights = tuple(value if n == light.name else n for n in t.explosion_lights)
+            for k in self.level.enemies:
+                k.death_lights = tuple(value if n == light.name else n for n in k.death_lights)
             for e in self.level.entities + self.level.prefabs:
                 if e.light == light.name:
                     e.light = value
@@ -2598,6 +2607,8 @@ class Editor(LogicEditor, ThrowablesEditor):
         for t in self.level.throwables:
             t.light = "" if t.light == light.name else t.light
             t.explosion_lights = tuple(n for n in t.explosion_lights if n != light.name)
+        for k in self.level.enemies:
+            k.death_lights = tuple(n for n in k.death_lights if n != light.name)
         for e in self.level.entities + self.level.prefabs:
             if e.light == light.name:
                 e.light = ""
@@ -2929,6 +2940,12 @@ class Editor(LogicEditor, ThrowablesEditor):
         for c, label in enumerate(ENEMY_COLOR_NAMES):
             fields.append(Field(f"color{c}", label, "num", (lambda c=c: enemy.color[c]),
                                 (lambda v, c=c: self.set_enemy_color(c, v)), step=15, low=0, high=255))
+        fields.append(Field("death", "On death", "header", None, None))
+        fields += self.name_list_fields(enemy, "death_effects", "Death effect", self.effect_choices(),
+                                        self.effect_labels(), self.set_enemy_name)
+        fields += self.name_list_fields(enemy, "death_lights", "Death light", self.light_choices(),
+                                        self.light_labels(), self.set_enemy_name)
+        fields.append(self.sound_field(field, enemy.death_sound, "death_sound", "Death sound"))
         for j, attack in enumerate(enemy.attacks):
             def afield(name, label, kind, j=j, attack=attack, **options):
                 return Field(f"a{j}_{name}", label, kind, (lambda n=name: getattr(attack, n)),
@@ -2978,6 +2995,22 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.begin_edit()
         self.level.enemies.remove(enemy)
         self.settings_selected = None
+
+    def set_enemy_name(self, key, index, value):
+        """Set entry `index` of one of the selected enemy kind's name lists (its death effects or lights; one past the
+        end adds one; "" removes it)."""
+        enemy = self.selected_enemy()
+        if enemy is None:
+            return
+        names = list(getattr(enemy, key))
+        if not value:
+            if index < len(names):
+                del names[index]
+        elif index < len(names):
+            names[index] = value
+        elif len(names) < MAX_HIT_NAMES:
+            names.append(value)
+        self.set_enemy(key, tuple(names))
 
     def set_enemy(self, name, value):
         """Change one setting of the selected kind of enemy (one undo step). A name is kept unique."""
@@ -6780,6 +6813,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                   if effect.name in (t.trail, t.cloud_effect) + t.explosion_effects]
         users += [f"{a.name} hit" for a in self.level.ammo_types
                   if effect.name in a.player_hit_effects + a.world_hit_effects]
+        users += [f"{k.name} death" for k in self.level.enemies if effect.name in k.death_effects]
         emitting = sum(1 for e in self.level.entities if e.emits == effect.name)
         if emitting:
             users.append(f"{emitting} item{'s' if emitting != 1 else ''}")
@@ -6943,6 +6977,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                   if light.name in a.player_hit_lights + a.world_hit_lights + a.explosion_lights]
         users += [f"{f.name} particles" for f in self.level.effects if f.light == light.name]
         users += [t.name for t in self.level.throwables if light.name in (t.light,) + t.explosion_lights]
+        users += [f"{k.name} death" for k in self.level.enemies if light.name in k.death_lights]
         carried = sum(1 for e in self.level.entities if e.light == light.name)
         if carried:
             users.append(f"{carried} item{'s' if carried != 1 else ''}")
