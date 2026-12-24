@@ -48,6 +48,7 @@ class GameSettings:
     network: str = "ip"                         # how to host and join: "ip" (address and port) or "steam"
     volume: float = 1.0                         # the master volume, 0 to 1
     effects_volume: float = 1.0                 # the sound effects' volume, 0 to 1 (times the master volume)
+    player_sprites: str = "classic"             # how other players are drawn: "classic" or "3d" (character.PLAYER_SHEETS)
 
     @classmethod
     def load(cls, path=None):
@@ -72,6 +73,8 @@ class GameSettings:
         settings.max_players = max(MIN_PLAYERS, min(MAX_PLAYERS, settings.max_players))
         if settings.network not in ("ip", "steam"):
             settings.network = "ip"
+        if settings.player_sprites not in ("classic", "3d"):
+            settings.player_sprites = "classic"
         return settings
 
     def save(self, path=None):
@@ -197,6 +200,8 @@ class Pages:
                  cell("", "slider:effects_volume")],
                 [cell(f"Fullscreen: {'on' if self.settings.fullscreen else 'off'}", "fullscreen")],
                 [cell(f"VSync: {'on' if self.settings.vsync else 'off'}", "vsync")],
+                [cell(f"Player sprites: {'3D' if self.settings.player_sprites == '3d' else 'classic'} (next map)",
+                      "player_sprites")],
                 [cell("Back", "back")]]
 
     def scroll_rows(self, rows, shown):
@@ -338,6 +343,9 @@ class Pages:
             return "settings"
         if action == "vsync":
             self.settings.vsync = not self.settings.vsync
+            return "settings"
+        if action == "player_sprites":
+            self.settings.player_sprites = "classic" if self.settings.player_sprites == "3d" else "3d"
             return "settings"
         return action
 

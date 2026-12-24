@@ -50,7 +50,7 @@ from atlas import ATLAS_PATH, atlas_array, transparent_tiles, unpack_atlas
 from buymenu import BuyMenu
 from chat import ChatInput
 from commands import suggestions
-from character import character_tiles, sheet_tiles
+from character import character_tiles, choose_players, sheet_tiles
 from constants import FPS_CAP, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
 from frametime import STEP, FixedSteps, FramePacer, FrameTimes
 from game import NO_TEAM, Events, Game, Inputs, eye, next_watch
@@ -273,8 +273,10 @@ class Graphics:
         self.character_tile = 0
         self.see_through = None
         self.renderer = None
+        self.players = "classic"                    # the players' sprites, from the next load (character.choose_players)
 
     def load(self, atlas):
+        choose_players(self.players)                # (the players' pictures and the tiles after them change with it)
         tiles = unpack_atlas(atlas)
         textures = atlas_array(tiles + character_tiles() + sheet_tiles())   # the character pictures follow the atlas's
                                                                             # tiles, then the enemies' sprite sheets
@@ -382,8 +384,11 @@ def change_map(session, graphics, map_path):
     return (lobby, map_path) if lobby else (map_path, None)
 
 
-def apply_settings(settings, screen, mouse=None, audio=None):
-    """Use the player's settings (changed in a menu) and keep them for next time."""
+def apply_settings(settings, screen, mouse=None, audio=None, graphics=None):
+    """Use the player's settings (changed in a menu) and keep them for next time. The players' sprites change when the
+    textures are next made (a map loading)."""
+    if graphics is not None:
+        graphics.players = settings.player_sprites
     if mouse is not None:
         mouse.sensitivity = MOUSE_SENSITIVITY * settings.sensitivity
     if audio is not None:
@@ -436,7 +441,7 @@ def home_screen(screen, clock, graphics, settings, note="", events=None):
             if action == "exit":
                 return None
             if action == "settings":
-                apply_settings(settings, screen)
+                apply_settings(settings, screen, graphics=graphics)
             elif action == "solo":
                 settings.save()
                 try:
@@ -565,7 +570,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                 elif action == "exit":
                     running, quit_all = False, not from_home    # (from the home screen: back to it)
                 elif action == "settings":
-                    apply_settings(settings, screen, mouse, audio)
+                    apply_settings(settings, screen, mouse, audio, graphics)
                 elif action and action.startswith("map:"):
                     try:
                         played, starts = change_map(session, graphics, action[4:])     # everyone moves (to its lobby)
@@ -809,6 +814,7 @@ def main():
     clock = pygame.time.Clock()
     graphics = Graphics()
     settings = GameSettings.load()
+    graphics.players = settings.player_sprites
     audio = Audio()
     if os.path.exists(ATLAS_PATH):
         graphics.load(ATLAS_PATH)

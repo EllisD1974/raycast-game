@@ -829,7 +829,7 @@ class ClientSession:
                 x, y, z, *angle = interpolate(samples, shown_at)
                 body = sample_body(x, y, z, *angle)
                 tile = character_tile_for(self.character_tile, pid, self.me.body.angle, angle[0] if angle else None,
-                                          self.strides.pose(pid, x, y, shown_at, body.crouched))
+                                          self.strides.pose(pid, x, y, shown_at, body.crouched), body.pitch)
                 since, hit = self.hits.get(pid, (shown_at, 0.0))
                 sprite = character_sprite(body, self.character_tile, pid, hit=hit - max(0.0, shown_at - since))
                 sprites.append(sprite[:4] + (tile,) + sprite[5:])

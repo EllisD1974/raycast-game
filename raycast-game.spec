@@ -35,7 +35,7 @@ print(f"Building version {build_version}")
 datas = [
     (version_file, "."),
 ] + [(path, "assets") for path in glob.glob(os.path.join(root, "assets", "*.png"))]   # atlas, character, enemy sheets
-datas += [(path, "assets") for path in glob.glob(os.path.join(root, "assets", "texture_sheets.json"))]
+datas += [(path, "assets") for path in glob.glob(os.path.join(root, "assets", "*.json"))]   # texture_sheets.json, sheet layouts
 datas += [(path, os.path.join("assets", "sheets")) for path in glob.glob(os.path.join(root, "assets", "sheets", "*.png"))]
 datas += [(path, os.path.join("assets", "sounds")) for path in glob.glob(os.path.join(root, "assets", "sounds", "*.wav"))]
 datas += [(path, "maps") for path in glob.glob(os.path.join(root, "maps", "*.json"))]    # (not maps/tests: made for testing)

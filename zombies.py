@@ -45,7 +45,8 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from numba import njit
 
-from character import ENEMY_SHIRT, PICTURES, SHIRTS, STRIKE, VIEWS, WINDUP, character_view, pose, sheet_names
+from character import (ACTIONS, ENEMY_SHIRT, SHIRTS, STRIKE, VIEWS, WINDUP, character_view, frame_row, player_actions,
+                       player_pictures, player_sheet, pose, sheet_layouts)
 from constants import CROUCH_MULTIPLIER, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS
 from mapfile import ENEMY_SPAWN, MAX_MONEY, POWER_UP_LABELS, POWER_UPS, Enemy, curve_at
 from entities import lose_perks
@@ -58,6 +59,7 @@ from physics import CORNER_ARRAY, Player, _can_stand, spawn_at, step
 RETHINK = 0.25                  # seconds between an enemy looking again at who to chase
 SHIRT = ENEMY_SHIRT             # the character pictures' shirt color enemies are drawn in (green)
 HIT_FLASH = 0.25                # seconds an enemy shows red after being hurt
+PHASES = 240                    # steps of how far through an action a pose is, for picking frames by the array
 STRIKE_SHOWN = 0.25             # seconds an enemy is drawn striking after an attack lands (or misses)
 CROWD = 0.9                     # how hard enemies closer than their two radii push apart (share of the overlap a step)
 NOTE_TIME = 3.0                 # seconds a message stays on screen
@@ -121,7 +123,7 @@ class ZombieView:
     left: int = 0                                   # enemies of this round still to kill (in the map or to come)
     message: str = ""
     message_left: float = 0.0
-    enemies: list = field(default_factory=list)     # [kind, x, y, z, angle, red, pose (character.pose)] each
+    enemies: list = field(default_factory=list)     # [kind, x, y, z, angle, red, pose (enemy_pose)] each
     downed: dict = field(default_factory=dict)      # player id -> (seconds until they bleed out, x, y, z, name)
     revives: dict = field(default_factory=dict)     # downed player id -> (reviver's id, seconds of reviving done)
     boards: list = field(default_factory=list)      # boards left on each group of barricades (barricade_groups)
@@ -149,8 +151,8 @@ class ZombieView:
         return {"mode": self.mode, "alive": sorted(self.alive), "number": self.number, "phase": self.phase,
                 "clock": round(self.clock, 2), "left": self.left, "msg": self.message,
                 "msg_left": round(self.message_left, 2), "crawl": self.crawl,
-                "enemies": [[kind, round(x, 3), round(y, 3), round(z, 3), round(angle, 2), round(red, 2), posed]
-                            for kind, x, y, z, angle, red, posed in self.enemies],
+                "enemies": [[kind, round(x, 3), round(y, 3), round(z, 3), round(angle, 2), round(red, 2),
+                             round(posed, 3)] for kind, x, y, z, angle, red, posed in self.enemies],
                 "downed": [[pid, round(left, 2), round(x, 3), round(y, 3), round(z, 3), name]
                            for pid, (left, x, y, z, name) in sorted(self.downed.items())],
                 "revives": [[pid, reviver, round(done, 2)] for pid, (reviver, done) in sorted(self.revives.items())],
@@ -167,7 +169,7 @@ class ZombieView:
     def from_dict(cls, data, teams=None):
         """The view in a snapshot; None if it is not one (it came off the network)."""
         try:
-            enemies = [(int(kind), float(x), float(y), float(z), float(angle), float(red), int(posed))
+            enemies = [(int(kind), float(x), float(y), float(z), float(angle), float(red), float(posed))
                        for kind, x, y, z, angle, red, posed in data["enemies"]]
             downed = {int(pid): (float(left), float(x), float(y), float(z), str(name)[:32])
                       for pid, left, x, y, z, name in data["downed"]}
@@ -369,34 +371,43 @@ def enemy_tint(color, red):
     return tuple(o + (t - o) * red for o, t in zip(own, HIT_TINT))
 
 
-def enemy_tile(first_tile, enemy, viewer_angle=None, angle=None, posed=0):
-    """The picture of an enemy facing `angle` seen looking along `viewer_angle`, in pose `posed` (character.pose):
-    from its kind's sprite sheet, which follows the players' pictures (character.sheet_tiles); without one here, the
+def enemy_tile(first_tile, enemy, viewer_angle=None, angle=None, posed=0.0):
+    """The picture of an enemy facing `angle` seen looking along `viewer_angle`, in pose `posed` (enemy_pose): from
+    its kind's sprite sheet, which follows the players' pictures (character.sheet_tiles); without one here, the
     players' character in SHIRT's color."""
     view = 0 if viewer_angle is None or angle is None else character_view(viewer_angle, angle)
-    return _sheet_tile(first_tile, enemy.sheet) + posed * VIEWS + view
+    first, actions = _sheet_tile(first_tile, enemy.sheet, player_sheet())
+    return first + frame_row(actions, posed) * VIEWS + view
 
 
 @functools.lru_cache(maxsize=None)
-def _sheet_tile(first_tile, sheet):
-    """The front picture of the enemies drawn from sprite sheet `sheet` (see enemy_tile)."""
-    names = sheet_names()
-    if sheet not in names:
-        return first_tile + (SHIRT % len(SHIRTS)) * PICTURES
-    return first_tile + (len(SHIRTS) + names.index(sheet)) * PICTURES
+def _sheet_tile(first_tile, sheet, players):
+    """(the first picture, the rows of each of character.ACTIONS) of the enemies drawn from sprite sheet `sheet`
+    (see enemy_tile), the players being drawn from sheet `players` (character.player_sheet: theirs come first)."""
+    first = first_tile + len(SHIRTS) * player_pictures()
+    for name, rows, actions in sheet_layouts():
+        if name == sheet:
+            return first, actions
+        first += rows * VIEWS
+    return first_tile + (SHIRT % len(SHIRTS)) * player_pictures(), player_actions()
 
 
 @functools.lru_cache(maxsize=None)
-def _kind_look(first_tile, sheet, height, color):
-    """(front picture, height, color matrix or None: see enemy_tint) of an enemy kind drawn from `sheet`, `height`
-    tall, in `color` (a tuple), while it is not hurt."""
-    return _sheet_tile(first_tile, sheet), height, enemy_tint(color, 0.0)
+def _kind_look(first_tile, sheet, height, color, players):
+    """(front picture, height, color matrix or None: see enemy_tint, the row of each pose: [action, step of PHASES])
+    of an enemy kind drawn from `sheet`, `height` tall, in `color` (a tuple), while it is not hurt (the players drawn
+    from sheet `players`)."""
+    first, actions = _sheet_tile(first_tile, sheet, players)
+    rows = np.array([[frame_row(actions, action + step / PHASES) for step in range(PHASES)]
+                     for action in range(len(ACTIONS))], np.int64)
+    return first, height, enemy_tint(color, 0.0), rows
 
 
 def kind_looks(level, first_tile):
     """_kind_look of each of the enemy kinds of `level` (worked out once for each look: a map being edited can change
     its kinds' look at any time)."""
-    return [_kind_look(first_tile, k.sheet, k.height, tuple(k.color)) for k in enemy_kinds(level)]
+    players = player_sheet()
+    return [_kind_look(first_tile, k.sheet, k.height, tuple(k.color), players) for k in enemy_kinds(level)]
 
 
 def enemy_sprites(level, enemies, first_tile, viewer_angle=None):
@@ -410,8 +421,8 @@ def enemy_sprites(level, enemies, first_tile, viewer_angle=None):
     for kind, x, y, z, angle, red, posed in enemies:
         if not 0 <= kind < len(looks):
             continue
-        tile, height, tint = looks[kind]
-        tile += int(posed) * VIEWS
+        tile, height, tint, rows = looks[kind]
+        tile += _row(rows, posed) * VIEWS
         if viewer_angle is not None and angle is not None:
             tile += character_view(viewer_angle, angle)
         if red > 0.0:
@@ -431,12 +442,15 @@ def enemy_arrays(level, enemies, first_tile, viewer_angle=None):
     shown, kind = shown[(kind >= 0) & (kind < len(looks))], kind[(kind >= 0) & (kind < len(looks))]
     if not len(kind):
         return None
-    tiles = np.array([tile for tile, _, _ in looks], np.int64)[kind] + shown[:, 6].astype(np.int64) * VIEWS
+    action = np.clip(shown[:, 6].astype(np.int64), 0, len(ACTIONS) - 1)
+    step = np.clip(((shown[:, 6] - action) * PHASES).astype(np.int64), 0, PHASES - 1)
+    rows = np.stack([r for _, _, _, r in looks])[kind, action, step]
+    tiles = np.array([tile for tile, _, _, _ in looks], np.int64)[kind] + rows * VIEWS
     if viewer_angle is not None:                    # (character_view, for all of them)
         turn = (shown[:, 4] - viewer_angle - math.pi) % math.tau
         tiles += np.round(turn / (math.tau / VIEWS)).astype(np.int64) % VIEWS
-    rows = np.array([color_rows(IDENTITY if tint is None else tint) for _, _, tint in looks], np.float64)
-    colors = rows.reshape(-1, 3, 4)[kind]
+    matrices = np.array([color_rows(IDENTITY if tint is None else tint) for _, _, tint, _ in looks], np.float64)
+    colors = matrices.reshape(-1, 3, 4)[kind]
     red = shown[:, 5]
     hurt = red > 0.0
     if hurt.any():                                  # (red while hurt: enemy_tint, for all of them)
@@ -446,7 +460,7 @@ def enemy_arrays(level, enemies, first_tile, viewer_angle=None):
         hit = np.reshape(color_rows(HIT_TINT), (3, 4))
         colors[hurt] = own + (hit - own) * red[hurt, None, None]
     n = len(kind)
-    return Sprites(shown[:, 1], shown[:, 2], shown[:, 3], np.array([h for _, h, _ in looks], np.float64)[kind],
+    return Sprites(shown[:, 1], shown[:, 2], shown[:, 3], np.array([h for _, h, _, _ in looks], np.float64)[kind],
                    tiles, np.ones(n), np.zeros(n), colors)
 
 
@@ -1167,19 +1181,29 @@ class ZombieRound:
 
     def shown_enemies(self):
         """[kind, x, y, z, angle, red, pose] of every enemy, as a ZombieView carries them."""
+        kinds = enemy_kinds(self.game.level)
         return [(e.kind, e.body.x, e.body.y, e.body.z, e.body.angle, min(1.0, e.hit / HIT_FLASH),
-                 enemy_pose(e))
+                 enemy_pose(e, kinds[e.kind] if 0 <= e.kind < len(kinds) else None))
                 for e in self.enemies.values()]
 
 
-def enemy_pose(enemy):
-    """Which of character.POSES an enemy (an EnemyState) is drawn in: striking for STRIKE_SHOWN after an attack lands,
-    winding up while it gets ready to (for its attack's windup), else as a player would be (walking or standing)."""
+def enemy_pose(enemy, kind=None):
+    """The pose an enemy (an EnemyState, of `kind`) is drawn in (see character.py): striking for STRIKE_SHOWN after an
+    attack lands, winding up while it gets ready to (for its attack's windup), else as a player would be (walking or
+    standing); each with how far through it the enemy is."""
     if enemy.struck > 0.0:
-        return STRIKE
+        return STRIKE + min(0.999, 1.0 - enemy.struck / STRIKE_SHOWN)
     if enemy.attack is not None:
-        return WINDUP
+        attacks = kind.attacks if kind is not None else ()
+        windup = attacks[enemy.attack].windup if enemy.attack < len(attacks) else 0.0
+        return WINDUP + (min(0.999, max(0.0, 1.0 - enemy.attack_left / windup)) if windup > 0.0 else 0.999)
     return pose(enemy.body.crouched, enemy.body.walked, enemy.body.walking)
+
+
+def _row(rows, posed):
+    """The row of rows ([action, step of PHASES], see _kind_look) showing pose `posed`."""
+    action = min(len(ACTIONS) - 1, max(0, int(posed)))
+    return int(rows[action, min(PHASES - 1, max(0, int((posed - action) * PHASES)))])
 
 
 @njit(cache=True)

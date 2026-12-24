@@ -620,9 +620,9 @@ def test_a_joiner_sees_the_round_and_the_enemies():
 # ------------------------------------------------------------------ sprite sheets
 
 def test_the_zombie_picture_in_assets_is_a_sprite_sheet_with_its_pictures_after_the_players():
-    from character import PICTURES, SHIRTS, character_tiles, sheet_names, sheet_tiles
+    from character import PICTURES, SHIRTS, VIEWS, character_tiles, sheet_layouts, sheet_names, sheet_tiles
     assert "zombie" in sheet_names() and "character" not in sheet_names() and "textures" not in sheet_names()
-    assert len(sheet_tiles()) == len(sheet_names()) * PICTURES
+    assert len(sheet_tiles()) == sum(rows for _, rows, _ in sheet_layouts()) * VIEWS
     assert len(character_tiles()) == len(SHIRTS) * PICTURES
 
 

@@ -143,6 +143,8 @@ def test_fullscreen_toggles_and_back_returns():
     assert press(menu, "Fullscreen: off") == "settings" and settings.fullscreen
     assert press(menu, "VSync: off") == "settings" and settings.vsync
     assert press(menu, "VSync: on") == "settings" and not settings.vsync
+    assert press(menu, "Player sprites: classic (next map)") == "settings" and settings.player_sprites == "3d"
+    assert press(menu, "Player sprites: 3D (next map)") == "settings" and settings.player_sprites == "classic"
     assert escape(menu) is None and menu.page == "main"                # Esc goes back a page
 
 
