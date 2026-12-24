@@ -51,7 +51,7 @@ AMOUNTS = ("money", "score", "health")  # /give takes an amount after these
 MAX_AMOUNT = 1e9                        # the most money, score, health or ammo one /give hands out (or takes away)
 SPEEDS = (0.1, 5.0)                     # the slowest and fastest /speed
 MAX_ROUND = 1000
-MAX_SPAWN = 50                          # the most enemies one /spawn brings in
+MAX_SPAWN = 1000                        # the most enemies one /spawn brings in
 SPAWN_AHEAD = (2.0, 1.5, 1.0)           # how far in front of the player /spawn tries to put them, cells (nearer if
                                         # something is in the way; at the enemy spawn points if all are)
 
