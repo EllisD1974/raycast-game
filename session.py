@@ -30,6 +30,7 @@ import json
 import math
 import time
 from collections import deque
+from contextlib import contextmanager
 
 import net
 from commands import is_command, run_command
@@ -50,7 +51,7 @@ from inventory import GunState, Inventory
 from lighting import LightSystem, follow as follow_lights, item_lights
 from mapfile import MAX_NAME, MAX_REPEAT_LEVEL, PERKS, POWA_BOOST, level_text, parse_level
 from particles import ParticleSystem, emitters_in_view, follow
-from physics import Player
+from physics import Player, look
 from throwables import MAX_CLOUDS, Cloud, attach_effects, smoke_between
 from throwables import age as age_clouds, sprites as cloud_sprites
 from tracers import Tracers, valid_event
@@ -63,6 +64,8 @@ INTERP_DELAY = 3 / SNAPSHOT_RATE                # other players are drawn this f
 CLOCK_BLEND = 0.1                               # how fast our game time estimate follows each snapshot's
 MAX_SAMPLES = 12                                # positions kept per other player to interpolate between
 MAX_EXTRAPOLATION = 0.1                         # longest a bullet is carried on without a new snapshot
+SNAP = 1.5                                      # a body that moved further than this in one step (it respawned or was
+                                                # sent somewhere) is drawn where it is, not on the way there
 MAX_FX = 32                                     # particle effects sent to joiners in one snapshot
 MAX_SOUNDS = 48                                 # sounds sent to a joiner in one events message
 REPEAT_STEPS = 4                                # steps in each packet a joiner sends: the newest and the ones before
@@ -83,6 +86,8 @@ class LocalSession:
         self.tracers = Tracers()                                            # likewise
         self.heard = []                                                     # sounds to play, until take_sounds()
         self.chat = ChatLog()
+        self.before = []                        # what moves and where it was before the last step (see view)
+        self.blend = 1.0                        # inside view: how far the picture is from that step to the last
 
     @property
     def level(self):
@@ -192,7 +197,37 @@ class LocalSession:
 
     def particle_sprites(self):
         """The particles as the renderer draws them (particles.Sprites), or None when there are none to draw."""
-        return self.particles.sprite_arrays()
+        return self.particles.sprite_arrays(self.blend)
+
+    def moving(self):
+        """[(thing, snaps)] of what moves from step to step: the players' and enemies' bodies (snaps: drawn where they
+        are after a jump across the map) and the bullets and thrown things."""
+        return ([(state.body, True) for state in self.game.players.values()]
+                + [(body, True) for _, body in self.game.other_targets()]
+                + [(bullet, False) for bullet in self.game.projectiles.bullets])
+
+    def remember(self):
+        """Note where everything that moves is, just before a step (see view)."""
+        self.before = remembered(self.moving())
+
+    @contextmanager
+    def view(self, blend=1.0, step=0.0, turn=0.0, tilt=0.0):
+        """Within it, what moves is `blend` (0 to 1) of the way from where it was before the last step to where it is
+        now (the game runs in steps of `step` seconds and the picture is drawn between them), and our view is turned
+        by `turn` and tilted by `tilt` more: what the mouse has done since the last step, so looking round answers at
+        once. Everything is put back as it was afterwards."""
+        moved = between(self.before, blend)
+        body = self.me.body
+        angle, pitch = body.angle, body.pitch
+        body.angle += turn
+        look(body, tilt)
+        self.blend = blend
+        try:
+            yield
+        finally:
+            self.blend = 1.0
+            body.angle, body.pitch = angle, pitch
+            put_back(moved)
 
     def lines(self):
         """The tracers of raycast shots the renderer draws (see tracers.py)."""
@@ -480,6 +515,8 @@ class ClientSession:
         self.watching = None                    # who we last told the host we watch
         self.watched_state = None               # (id, PlayerState) of who we watch, from the last snapshot
         self.chat = ChatLog()                   # the chat lines the host has sent us
+        self.before = []                        # our body and where it was before the last step (see view)
+        self.blend = 1.0
 
     def step(self, wish, dt, elapsed=None):
         elapsed = dt if elapsed is None else elapsed
@@ -801,7 +838,36 @@ class ClientSession:
         return sprites
 
     def particle_sprites(self):
-        return self.particles.sprite_arrays() if self.particles is not None and self.items is not None else None
+        if self.particles is None or self.items is None:
+            return None
+        return self.particles.sprite_arrays(self.blend)
+
+    def remember(self):
+        """Note where our body is, just before a step (see LocalSession.view)."""
+        self.before = remembered([(self.me.body, True)])
+
+    @contextmanager
+    def view(self, blend=1.0, step=0.0, turn=0.0, tilt=0.0):
+        """As LocalSession.view: our body between the last two steps, and the others, the bullets and the clouds
+        (drawn from the host's snapshots at our game time) as far behind now as that."""
+        moved = between(self.before, blend)
+        body = self.me.body
+        angle, pitch = body.angle, body.pitch
+        body.angle += turn
+        look(body, tilt)
+        behind = (1.0 - blend) * step
+        game_time, bullet_age = self.game_time, self.bullet_age
+        if game_time is not None:
+            self.game_time = game_time - behind
+        self.bullet_age = max(0.0, bullet_age - behind)
+        self.blend = blend
+        try:
+            yield
+        finally:
+            self.blend = 1.0
+            self.game_time, self.bullet_age = game_time, bullet_age
+            body.angle, body.pitch = angle, pitch
+            put_back(moved)
 
     def lines(self):
         """The tracers of raycast shots the renderer draws (see tracers.py)."""
@@ -1060,3 +1126,34 @@ def inventory_from(fields, level):
     chosen = fields.get("throwable")
     inventory.throwable = chosen[:MAX_NAME] if isinstance(chosen, str) else ""
     return inventory
+
+
+def remembered(things):
+    """[(thing, snaps, x, y, z, view_h)] of each (thing, snaps) of `things` (see LocalSession.moving)."""
+    return [(thing, snaps, thing.x, thing.y, thing.z, getattr(thing, "view_h", None)) for thing, snaps in things]
+
+
+def between(before, blend):
+    """Move each thing remembered in `before` to `blend` of the way from where it was then to where it is now (a body
+    that went further than SNAP stays where it is). Returns what put_back needs to put them back."""
+    moved = []
+    if blend >= 1.0:
+        return moved
+    for thing, snaps, x, y, z, view_h in before:
+        nx, ny, nz = thing.x, thing.y, thing.z
+        if snaps and (nx - x) ** 2 + (ny - y) ** 2 + (nz - z) ** 2 > SNAP * SNAP:
+            continue
+        now_h = getattr(thing, "view_h", None)
+        moved.append((thing, nx, ny, nz, now_h))
+        thing.x, thing.y, thing.z = x + (nx - x) * blend, y + (ny - y) * blend, z + (nz - z) * blend
+        if view_h is not None and now_h is not None:
+            thing.view_h = view_h + (now_h - view_h) * blend
+    return moved
+
+
+def put_back(moved):
+    """Undo between."""
+    for thing, x, y, z, view_h in moved:
+        thing.x, thing.y, thing.z = x, y, z
+        if view_h is not None:
+            thing.view_h = view_h

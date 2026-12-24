@@ -91,6 +91,7 @@ class ParticleSystem:
         self.rng = rng or random.Random()
         self.n = 0
         self.pos = np.zeros((MAX_PARTICLES, 3), np.float64)        # x, y, z
+        self.before = np.zeros((MAX_PARTICLES, 3), np.float64)     # x, y, z before the last update (sprite_arrays)
         self.vel = np.zeros((MAX_PARTICLES, 3), np.float64)        # vx, vy, vz
         self.life = np.zeros(MAX_PARTICLES, np.float64)
         self.age = np.zeros(MAX_PARTICLES, np.float64)
@@ -180,7 +181,7 @@ class ParticleSystem:
                 reach = effect.radius * rng.random() ** (1 / 3)
                 px, py, pz = x + ox * reach, y + oy * reach, z + oz * reach
             i = self.n
-            self.pos[i] = px, py, pz
+            self.pos[i] = self.before[i] = px, py, pz
             self.vel[i] = dx * speed, dy * speed, dz * speed
             self.life[i], self.age[i], self.kind[i] = life, 0.0, kind
             self.n = i + 1
@@ -210,8 +211,8 @@ class ParticleSystem:
         if arrays is None:                              # (a stand-in with only point_open, as the editor's)
             self._step_slowly(gravity, drag, collide, dt)
             return
-        self.n = _step(self.n, self.pos, self.vel, self.life, self.age, self.kind, gravity, drag, collide, float(dt),
-                       *arrays)
+        self.n = _step(self.n, self.pos, self.before, self.vel, self.life, self.age, self.kind, gravity, drag, collide,
+                       float(dt), *arrays)
 
     def _step_slowly(self, gravity, drag, collide, dt):
         """_step for a world that is only something with a point_open (x, y, z)."""
@@ -228,6 +229,7 @@ class ParticleSystem:
             nx, ny, nz = self.pos[i, 0] + vx * dt, self.pos[i, 1] + vy * dt, self.pos[i, 2] + vz * dt
             if collide[k] and not self.world.point_open(nx, ny, nz):
                 continue
+            self.before[kept] = self.pos[i]
             self.pos[kept], self.vel[kept] = (nx, ny, nz), (vx, vy, vz)
             self.life[kept], self.age[kept], self.kind[kept] = self.life[i], age, k
             kept += 1
@@ -245,8 +247,10 @@ class ParticleSystem:
         alpha = table[:, 2] + (table[:, 3] - table[:, 2]) * t
         return size, alpha
 
-    def sprite_arrays(self):
-        """What sprites() gives, as Sprites arrays for the renderer, or None when nothing is to be drawn."""
+    def sprite_arrays(self, blend=1.0):
+        """What sprites() gives, as Sprites arrays for the renderer, or None when nothing is to be drawn. With `blend`
+        under 1 each is that far from where it was before the last update to where it is (the picture between two
+        game steps)."""
         n = self.n
         if n == 0:
             return None
@@ -259,6 +263,9 @@ class ParticleSystem:
         glow = np.array([1.0 if e.light else 0.0 for e in self.kinds], np.float64)[kind]
         colors = np.array([color_rows(effect_color(e)) for e in self.kinds], np.float64).reshape(-1, 3, 4)[kind]
         pos, size = self.pos[:n][shown], size[shown]
+        if blend < 1.0:
+            before = self.before[:n][shown]
+            pos = before + (pos - before) * blend
         return Sprites(pos[:, 0], pos[:, 1], pos[:, 2] - size / 2, size, tiles, alpha[shown], glow, colors)
 
     def sprites(self):
@@ -404,8 +411,8 @@ _NO_WORLD = _NoWorld()
 
 
 @njit(cache=True)
-def _step(n, pos, vel, life, age, kind, gravity, drag, collide, dt, floor_plane, ceil_plane, span_on, wall_on, barrier,
-          pane_tex, pane_top, pane_open, team):
+def _step(n, pos, before, vel, life, age, kind, gravity, drag, collide, dt, floor_plane, ceil_plane, span_on, wall_on,
+          barrier, pane_tex, pane_top, pane_open, team):
     """Move the first n particles on by dt seconds (see ParticleSystem.update), keeping those still alive at the
     front in the same order. Returns how many are left."""
     kept = 0
@@ -422,6 +429,7 @@ def _step(n, pos, vel, life, age, kind, gravity, drag, collide, dt, floor_plane,
         if collide[k] and not point_open(nx, ny, nz, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex,
                                          pane_top, pane_open, team):
             continue
+        before[kept, 0], before[kept, 1], before[kept, 2] = pos[i, 0], pos[i, 1], pos[i, 2]
         pos[kept, 0], pos[kept, 1], pos[kept, 2] = nx, ny, nz
         vel[kept, 0], vel[kept, 1], vel[kept, 2] = vx, vy, vz
         life[kept], age[kept], kind[kept] = life[i], a, k

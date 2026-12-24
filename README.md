@@ -173,11 +173,14 @@ is listed under the line; `Tab` completes it, and pressing it again steps throug
 
 Commands are for the host and playing alone: the host turns down a joiner's.
 
-In the game, Esc opens a menu: **Resume**, **Settings** (mouse sensitivity, volume and fullscreen, kept between runs in
+In the game, Esc opens a menu: **Resume**, **Settings** (mouse sensitivity, volume, fullscreen and vsync, kept between runs in
 `%LOCALAPPDATA%\raycast-game\game.json`; the map editor's 3D view turns by the same sensitivity),
 **Host settings** (for the host) and **Leave game** (back to the home screen; **Exit game** when the game was
 started straight into a map). Playing alone, the menu pauses the game; in a hosted game
 it carries on for everyone else.
+The game runs in steps of a sixtieth of a second whatever the frame rate, and each picture is drawn between the
+last two steps (turned by the mouse at once), so it plays the same at any frame rate and moves smoothly at all of them.
+With vsync on, frames wait for the screen's refresh (no tearing, a little more lag) instead of the frame cap.
 F3 shows how long each part of a frame takes (the game, the picture's parts, the HUD, putting it on the screen and
 the wait for the next frame), on average and at worst over the last 120 frames.
 

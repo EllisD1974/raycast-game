@@ -65,6 +65,22 @@ class Inputs:
     throw: bool = False             # the throw key (Q) was pressed: throw one of the chosen throwable
     next_throwable: bool = False    # T was pressed: choose the next throwable carried
 
+    def then(self, later):
+        """These inputs (from frames no step has been run for yet) and a `later` frame's, as one step's: what is
+        held down is as `later` has it, the turning adds up, and a press (or a click of the trigger) in either
+        counts."""
+        return Inputs(forward=later.forward, strafe=later.strafe, turn=self.turn + later.turn,
+                      tilt=self.tilt + later.tilt, jump=self.jump or later.jump, sprint=later.sprint,
+                      fire=self.fire or later.fire, reload=self.reload or later.reload, equip=self.equip + later.equip,
+                      cycle=self.cycle + later.cycle, buy=self.buy + later.buy, use=later.use,
+                      drop=self.drop or later.drop, crouch=later.crouch, ready=self.ready or later.ready,
+                      throw=self.throw or later.throw, next_throwable=self.next_throwable or later.next_throwable)
+
+    def held(self):
+        """Only what is held down (no turning, no presses): the inputs of a frame's steps after the first."""
+        return Inputs(forward=self.forward, strafe=self.strafe, sprint=self.sprint, fire=self.fire, use=self.use,
+                      crouch=self.crouch)
+
     def to_dict(self):
         return {"forward": self.forward, "strafe": self.strafe, "turn": self.turn, "tilt": self.tilt,
                 "jump": self.jump, "sprint": self.sprint, "fire": self.fire, "reload": self.reload,
@@ -311,6 +327,10 @@ class Events:
     fired: int = 0                  # shots fired
     picked: list = field(default_factory=list)      # messages of the pickups made
     hurt: float = 0.0               # damage taken (the screen flashes red)
+
+    def then(self, later):
+        """These and a `later` step's, as one frame's."""
+        return Events(self.fired + later.fired, self.picked + later.picked, self.hurt + later.hurt)
 
 
 def make_round(game):

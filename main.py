@@ -7,7 +7,7 @@ Run:  python make_atlas.py   (once: creates assets/textures.png, the 32x32 textu
           mouse            look around (left/right turns, up/down tilts the view, up to 45 degrees)
           WASD / arrows    move (the left/right arrows turn too); hold SHIFT to sprint, CTRL to crouch
           SPACE jump, TAB let go of / take back the mouse, F11 fullscreen
-          ESC the menu: resume, settings (mouse sensitivity, volume, fullscreen), host settings (the host can
+          ESC the menu: resume, settings (mouse sensitivity, volume, fullscreen, vsync), host settings (the host can
                         move everyone to another map) and exit
           B   the buy menu, on maps whose settings have one: click an entry to buy it
           E   (hold) plant the bomb in a bomb site, or defuse it; G throws the bomb (bomb defusal)
@@ -39,6 +39,7 @@ import os
 import sys
 import time
 import warnings
+from dataclasses import replace
 
 import pygame
 from pygame._sdl2 import sdl2, video
@@ -51,7 +52,7 @@ from chat import ChatInput
 from commands import suggestions
 from character import character_tiles, sheet_tiles
 from constants import FPS_CAP, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
-from frametime import FramePacer, FrameTimes
+from frametime import STEP, FixedSteps, FramePacer, FrameTimes
 from game import NO_TEAM, Events, Game, Inputs, eye, next_watch
 from hud import (KICK_DECAY, draw_blind, draw_chat, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact,
                  draw_names, draw_offer, draw_rebuild, draw_round, draw_scope, draw_smoke, hurt_flash, scope_zoom)
@@ -120,15 +121,24 @@ class Screen:
     can be made (some drivers, some remote desktops), the window's own surface is used instead and
     present() scales the picture on the CPU, which looks the same but is slower in a big window."""
 
-    def __init__(self, title, size):
+    def __init__(self, title, size, vsync=False):
         self.window = pygame.Window(title, size, resizable=True)
         self.fullscreen = False
+        self.vsync = False                          # the picture waits for the screen's refresh to be shown
         self.gpu = self.texture = None
+        self.set_vsync(vsync)
+
+    def set_vsync(self, on):
+        """Wait (or not) for the screen's refresh to show each picture: made again with the graphics card's renderer
+        (the window's own surface, without one, never waits). Waiting, the frames come as the screen refreshes."""
         try:                                        # (the graphics card's renderer if there is one)
-            self.gpu = video.Renderer(self.window)
+            self.gpu = self.texture = None
+            self.gpu = video.Renderer(self.window, vsync=bool(on))
             self.texture = video.Texture(self.gpu, (WIDTH, HEIGHT), streaming=True)
+            self.vsync = bool(on)
         except (pygame.error, sdl2.error):
             self.gpu = self.texture = None
+            self.vsync = False
 
     @property
     def title(self):
@@ -380,6 +390,8 @@ def apply_settings(settings, screen, mouse=None, audio=None):
         audio.set_volume(settings.volume, settings.effects_volume)
     if settings.fullscreen != screen.fullscreen:
         screen.toggle_fullscreen()
+    if settings.vsync != screen.vsync:
+        screen.set_vsync(settings.vsync)
     settings.save()
 
 
@@ -526,9 +538,12 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
     typing = None                                # the chat line being typed (a ChatInput), while Y or U is open
     running, quit_all, why = True, False, None
     pacer, times = FramePacer(FPS_CAP), FrameTimes()   # (even frames; F3 shows how long each part of them takes)
+    steps = FixedSteps()                         # the game runs in steps of STEP seconds, the picture between them
+    held = Inputs()                              # what was asked for in the frames since the last step
     times_font = None
     quiet_collector()
     while running:
+        pacer.waits = not screen.vsync              # (with vsync the screen's refresh paces the frames)
         elapsed = pacer.tick()
         times.begin()
         times.add("wait", pacer.waited)
@@ -636,13 +651,14 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
 
         forward, strafe, key_turn, sprint = read_movement(pygame.key.get_pressed())
         mouse_turn, tilt = mouse.take(zoom)
-        wish = Inputs(forward, strafe, key_turn * TURN_SPEED * dt + mouse_turn, tilt, jump_pressed, sprint,
+        wish = Inputs(forward, strafe, mouse_turn, tilt, jump_pressed, sprint,
                       mouse.captured and pygame.mouse.get_pressed()[0], reload_pressed, tuple(equips), cycle,
                       tuple(buys), use=bool(pygame.key.get_pressed()[pygame.K_e]), drop=drop_pressed,
                       crouch=read_crouch(pygame.key.get_pressed()), ready=ready_pressed, throw=throw_pressed,
                       next_throwable=next_pressed)
         if menu.open or typing is not None:
-            wish = Inputs()                                     # (the player stands still in the menu or typing)
+            wish, held, key_turn = Inputs(), Inputs(), 0        # (the player stands still in the menu or typing)
+        held = held.then(wish)                              # (kept for the next step: there may be none this frame)
         jump_pressed = reload_pressed = drop_pressed = ready_pressed = throw_pressed = next_pressed = False
         equips, cycle, buys = [], 0, []
         if watcher and watcher.changed():
@@ -655,7 +671,18 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                 message, message_left = f"Reload failed: {e}"[:80], 4.0
         # Playing alone, the menu pauses the game; a host or joiner plays on (the others are still playing).
         times.mark("input")
-        happened = Events() if menu.open and type(session) is LocalSession else session.step(wish, dt, elapsed)
+        happened = Events()
+        if menu.open and type(session) is LocalSession:
+            steps.hold()
+        else:
+            owed = steps.advance(elapsed)
+            for i in range(owed):                           # (the frame's presses and turning go to its first step)
+                one = held if i == 0 else held.held()
+                one = replace(one, turn=one.turn + key_turn * TURN_SPEED * STEP)
+                session.remember()
+                happened = happened.then(session.step(one, STEP, STEP))
+            if owed:
+                held = Inputs()
         times.mark("game")
         if lobby_for and session.lobby_over():              # everyone stayed ready: on to the real map
             try:
@@ -704,57 +731,62 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                   and (view is None or session.id in view.alive))
         zoom = scope_zoom(me.inventory.current(), aiming)     # the right mouse button looks down a gun's scope
         graphics.renderer.set_zoom(zoom)
-        sounds, files = session.take_sounds(), session.take_sound_files()
-        if audio is not None:
-            audio.add_files(files)                          # (a joiner: the map's own sounds, from the host)
-            audio.play(sounds, camera, session.world)       # heard from where we look from (a teammate, when out)
-        times.mark("sound")
-        drawn = (session.sprites(hidden, particles=False), session.lighting(), session.lines(),
-                 session.particle_sprites())
-        times.mark("gather")
-        picture = graphics.renderer.draw(session.world, camera, *drawn)
-        for part, seconds in graphics.renderer.timings.items():     # (the picture's parts, as the renderer timed them)
-            times.add(part, seconds)
-        times.restart()
-        draw_smoke(picture, veil(session.clouds(), eye(camera)))     # (inside smoke: nothing else to see)
-        draw_names(picture, name_font, graphics.renderer, camera, session.labels(hidden, eye(camera)), me.team)
-        if zoom != 1.0:
-            draw_scope(picture)
-        draw_hurt(picture, hurt)                            # (under the HUD, which stays easy to read)
-        if hidden is None:
-            draw_blind(picture, me.blind)                   # a flash whited out our screen
-        rules = session.level.settings
-        team = None
-        if me.team != NO_TEAM and rules.has_teams():
-            team = {"bomb": TEAM_TITLES, "koth": KOTH_NAMES}.get(rules.mode, {}).get(me.team, me.team)
-        if hidden is not None and shown is not None:        # watching someone: their HUD and the gun in their hand
-            draw_hud(picture, font, shown.stats, message if message_left > 0 else "", shown.inventory, graphics.tiles,
-                     money=session.level.uses_money(), score=session.level.uses_score(), level=session.level)
-        else:
-            draw_hud(picture, font, me.stats, message if message_left > 0 else "", me.inventory if hidden is None and
-                     (view is None or session.id in view.alive) else None, graphics.tiles, kick,
-                     money=session.level.uses_money(), score=session.level.uses_score(), team=team,
-                     buy_key=rules.buy_menu and not buy.open and (view is None or view.can_buy), level=session.level,
-                     scoped=zoom != 1.0)
-        draw_round(picture, font, big_font, view, session.id, me, session.level, watching, graphics.tiles)
-        if hidden is None:
-            draw_downed(picture, font, big_font, graphics.renderer, camera, view, session.id, me, session.level)
-            draw_rebuild(picture, font, view, session.id, me, session.level)
-            draw_doors(picture, font, view, session.id, me, session.level)
-            draw_interact(picture, font, view, session.id, me, session.level)
-            draw_offer(picture, font, session.items, view, session.id, me)
-        if typing is not None and not (session.level.settings.has_teams() and me.team != NO_TEAM):
-            typing.team_only = False                        # (no teams to keep it to: it goes to everyone)
-        draw_chat(picture, session.chat.shown(everything=typing is not None), typing, session.level,
-                  suggestions(typing.base, session.level, session.player_names()) if typing is not None else ())
-        if times_font is not None:
-            times.draw(picture, times_font, pacer.fps)
-        overlay = None
-        if menu.open or buy.open:
-            overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)
-            (menu if menu.open else buy).draw(overlay, pygame.mouse.get_pos())
-        times.mark("hud")
-        screen.show(picture, overlay)
+        # Drawn between the last two steps (as far on as the time since), turned and tilted by what the mouse and
+        # the keys did since the last step, so the picture moves smoothly and looking round answers at once.
+        with session.view(steps.blend, STEP, held.turn + key_turn * TURN_SPEED * steps.owed, held.tilt):
+            sounds, files = session.take_sounds(), session.take_sound_files()
+            if audio is not None:
+                audio.add_files(files)                          # (a joiner: the map's own sounds, from the host)
+                audio.play(sounds, camera, session.world)       # heard from where we look from (a teammate, when out)
+            times.mark("sound")
+            drawn = (session.sprites(hidden, particles=False), session.lighting(), session.lines(),
+                     session.particle_sprites())
+            times.mark("gather")
+            picture = graphics.renderer.draw(session.world, camera, *drawn)
+            for part, seconds in graphics.renderer.timings.items():     # (the picture's parts, as it timed them)
+                times.add(part, seconds)
+            times.restart()
+            draw_smoke(picture, veil(session.clouds(), eye(camera)))     # (inside smoke: nothing else to see)
+            draw_names(picture, name_font, graphics.renderer, camera, session.labels(hidden, eye(camera)), me.team)
+            if zoom != 1.0:
+                draw_scope(picture)
+            draw_hurt(picture, hurt)                            # (under the HUD, which stays easy to read)
+            if hidden is None:
+                draw_blind(picture, me.blind)                   # a flash whited out our screen
+            rules = session.level.settings
+            team = None
+            if me.team != NO_TEAM and rules.has_teams():
+                team = {"bomb": TEAM_TITLES, "koth": KOTH_NAMES}.get(rules.mode, {}).get(me.team, me.team)
+            if hidden is not None and shown is not None:        # watching someone: their HUD and the gun in their hand
+                draw_hud(picture, font, shown.stats, message if message_left > 0 else "", shown.inventory,
+                         graphics.tiles, money=session.level.uses_money(), score=session.level.uses_score(),
+                         level=session.level)
+            else:
+                draw_hud(picture, font, me.stats, message if message_left > 0 else "",
+                         me.inventory if hidden is None and (view is None or session.id in view.alive) else None,
+                         graphics.tiles, kick,
+                         money=session.level.uses_money(), score=session.level.uses_score(), team=team,
+                         buy_key=rules.buy_menu and not buy.open and (view is None or view.can_buy),
+                         level=session.level, scoped=zoom != 1.0)
+            draw_round(picture, font, big_font, view, session.id, me, session.level, watching, graphics.tiles)
+            if hidden is None:
+                draw_downed(picture, font, big_font, graphics.renderer, camera, view, session.id, me, session.level)
+                draw_rebuild(picture, font, view, session.id, me, session.level)
+                draw_doors(picture, font, view, session.id, me, session.level)
+                draw_interact(picture, font, view, session.id, me, session.level)
+                draw_offer(picture, font, session.items, view, session.id, me)
+            if typing is not None and not (session.level.settings.has_teams() and me.team != NO_TEAM):
+                typing.team_only = False                        # (no teams to keep it to: it goes to everyone)
+            draw_chat(picture, session.chat.shown(everything=typing is not None), typing, session.level,
+                      suggestions(typing.base, session.level, session.player_names()) if typing is not None else ())
+            if times_font is not None:
+                times.draw(picture, times_font, pacer.fps)
+            overlay = None
+            if menu.open or buy.open:
+                overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)
+                (menu if menu.open else buy).draw(overlay, pygame.mouse.get_pos())
+            times.mark("hud")
+            screen.show(picture, overlay)
         times.mark("present")
         screen.title = f"{GAME_NAME} {version_label()} - {pacer.fps:.0f} fps{session.status()}"
     loud_collector()
@@ -782,6 +814,8 @@ def main():
         maximize(screen.window)      # the game opens maximized; the picture scales to fit
         if settings.fullscreen:
             screen.toggle_fullscreen()
+        if settings.vsync:
+            screen.set_vsync(True)
         if not prepare(screen, clock):
             pygame.quit()
             return

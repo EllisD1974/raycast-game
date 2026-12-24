@@ -9,13 +9,19 @@ import time
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import numpy as np
 import pygame
 import pytest
 
+import hud
+import net
 import physics
 import projectiles
-from frametime import FramePacer, FrameTimes
-from mapfile import BARRIER_SITES, Level, load_level
+from frametime import STEP, FixedSteps, FramePacer, FrameTimes
+from game import Events, Game, Inputs
+from mapfile import BARRIER_SITES, Effect, Level, load_level
+from particles import ParticleSystem
+from session import ClientSession, HostSession, LocalSession
 from world import World
 
 MAPS = ("maps/map.json", "maps/not_totem.json")
@@ -144,3 +150,116 @@ def test_frame_times_keep_each_stage_and_draw_them():
     times.draw(picture, pygame.font.Font(None, 16), 120.0)
     assert picture.get_at((630, 10)) != (255, 255, 255, 255)    # the panel, at the top right
     assert picture.get_at((10, 10)) == (255, 255, 255, 255)     # (and not over the money, at the top left)
+
+
+# ------------------------------------------------------------------ the game in fixed steps, drawn between them
+
+def test_the_game_is_owed_a_step_for_each_step_of_time_and_no_more_than_a_few_at_once():
+    steps = FixedSteps()
+    assert steps.advance(STEP * 0.4) == 0 and steps.blend == pytest.approx(0.4)
+    assert steps.advance(STEP * 0.8) == 1 and steps.blend == pytest.approx(0.2)
+    assert steps.advance(STEP * 2.0) == 2 and steps.blend == pytest.approx(0.2)
+    assert steps.advance(5.0) == steps.most and steps.blend == 0.0          # (far behind: the rest is let go)
+    steps.advance(STEP * 0.5)
+    steps.hold()                                                            # paused
+    assert steps.advance(STEP * 0.5) == 0 and steps.blend == pytest.approx(0.5)
+
+
+def test_what_was_asked_for_between_steps_goes_to_the_next_one():
+    first = Inputs(forward=1, turn=0.1, tilt=0.02, jump=True, fire=True, equip=(2,), cycle=1)
+    later = Inputs(strafe=1, turn=0.05, reload=True, equip=(0,), cycle=-1, sprint=True)
+    both = first.then(later)
+    assert (both.forward, both.strafe, both.sprint) == (0, 1, True)        # held: as the later frame has it
+    assert both.turn == pytest.approx(0.15) and both.tilt == pytest.approx(0.02)
+    assert both.jump and both.reload and both.fire                          # a press (a click) in either counts
+    assert both.equip == (2, 0) and both.cycle == 0
+    rest = both.held()
+    assert (rest.strafe, rest.sprint, rest.fire, rest.turn, rest.jump, rest.equip) == (1, True, True, 0.0, False, ())
+    assert Events(1, ["a"], 2.0).then(Events(2, ["b"], 0.5)) == Events(3, ["a", "b"], 2.5)
+
+
+def test_the_picture_is_drawn_between_the_last_two_steps_and_everything_is_put_back():
+    level = Level.blank(20, 8)
+    level.start_x, level.start_y = 3.5, 4.5
+    session = LocalSession(Game(level, World(level, 16), random.Random(1)))
+    body = session.me.body
+    for _ in range(30):
+        session.step(Inputs(), STEP)
+    session.remember()
+    before = body.x
+    session.step(Inputs(forward=1), STEP)
+    after, angle, pitch = body.x, body.angle, body.pitch
+    assert after > before
+    with session.view(0.25, STEP, turn=0.3, tilt=0.1):
+        assert body.x == pytest.approx(before + (after - before) * 0.25)
+        assert body.angle == pytest.approx(angle + 0.3) and body.pitch == pytest.approx(pitch + 0.1)
+    assert (body.x, body.angle, body.pitch) == (after, angle, pitch)
+    session.remember()
+    body.x = 15.5                                                           # sent across the map in one step
+    with session.view(0.5, STEP):
+        assert body.x == 15.5                                               # drawn where it is, not on the way
+
+
+def test_particles_are_drawn_between_the_last_two_steps():
+    particles = ParticleSystem([Effect("Drift", count=1, spread=0.0, speed=6.0, speed_var=0.0, life=5.0)])
+    particles.play("Drift", 1.0, 1.0, 1.0, (1.0, 0.0, 0.0))
+    particles.update(STEP)
+    start, end = particles.before[0, 0], particles.pos[0, 0]
+    assert end > start
+    assert particles.sprite_arrays(0.5).x[0] == pytest.approx((start + end) / 2)
+    assert particles.sprite_arrays().x[0] == pytest.approx(end)
+
+
+def test_a_joiner_draws_the_others_as_far_behind_as_its_own_body():
+    level = Level.blank(12, 8)
+    game = Game(level, World(level, 16), random.Random(1))
+    host = HostSession(game, net.Host("pw", port=0))
+    client = ClientSession(net.Client("127.0.0.1", host.host.port, "pw"), lambda lv: World(lv, 16))
+    try:
+        for _ in range(300):
+            host.step(Inputs(), STEP)
+            client.step(Inputs(), STEP)
+            if client.ready:
+                break
+        assert client.ready
+        client.remember()
+        client.step(Inputs(), STEP)
+        now = client.game_time
+        with client.view(0.25, STEP):
+            assert client.game_time == pytest.approx(now - 0.75 * STEP)
+        assert client.game_time == now
+    finally:
+        host.close()
+
+
+def test_with_vsync_the_pacer_only_measures():
+    pacer = FramePacer(30)
+    pacer.waits = False
+    pacer.tick()
+    began = time.perf_counter()
+    for _ in range(5):
+        pacer.tick()
+    assert time.perf_counter() - began < 0.02                   # (it would have waited 5 / 30 of a second)
+
+
+# ------------------------------------------------------------------ the HUD
+
+def test_text_is_made_once_and_kept():
+    pygame.init()
+    font = pygame.font.Font(None, 16)
+    first = hud.rendered(font, "100", (255, 255, 255))
+    assert hud.rendered(font, "100", (255, 255, 255)) is first
+    assert hud.rendered(font, "100", (0, 0, 0)) is not first
+
+
+def test_a_wash_over_the_picture_is_the_see_through_blend_it_replaces():
+    pygame.init()
+    rng = np.random.default_rng(1)
+    picture = pygame.surfarray.make_surface(rng.integers(0, 256, (64, 36, 3)).astype(np.uint8))
+    blended = picture.copy()
+    veil = pygame.Surface(picture.get_size(), pygame.SRCALPHA)
+    veil.fill((200, 30, 30, 120))
+    blended.blit(veil, (0, 0))
+    hud.wash(picture, (200, 30, 30), 120)
+    difference = pygame.surfarray.array3d(picture).astype(int) - pygame.surfarray.array3d(blended)
+    assert np.abs(difference).max() <= 1
