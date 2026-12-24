@@ -20,6 +20,11 @@ import math
 import random
 from dataclasses import dataclass
 
+import numpy as np
+from numba import njit
+
+from raykernel import plane_z
+
 MAX_PARTICLES = 600             # the most alive at once; new ones are dropped beyond it
 ONE_SHOT_STREAM = 0.15          # seconds a stream played once runs when its effect gives no duration
 EMIT_RANGE = 24.0               # emitters further than this from the viewer are not worked out
@@ -49,6 +54,7 @@ def color_matrix(hue, r=255, g=255, b=255):
 
 @dataclass
 class Particle:
+    """One particle as ParticleSystem.particles shows it (a copy: changing it changes nothing)."""
     effect: object
     x: float
     y: float
@@ -60,18 +66,53 @@ class Particle:
     age: float = 0.0
 
 
+@dataclass
+class Sprites:
+    """Many camera-facing sprites as arrays, one entry each (see Renderer.draw): what ParticleSystem.sprite_arrays
+    hands the renderer instead of a tuple per particle. z is the bottom of each, colors are [n, 3, 4] (color_rows)."""
+    x: np.ndarray
+    y: np.ndarray
+    z: np.ndarray
+    size: np.ndarray
+    tile: np.ndarray
+    alpha: np.ndarray
+    glow: np.ndarray
+    colors: np.ndarray
+
+
+NO_TEAM = -1                    # (the team of a world that lets no barrier's team through, for _step)
+
+
 class ParticleSystem:
+    """The particles are kept in arrays, one entry each, in the order they were sent out (the first `n` entries are
+    the live ones), and moved by a compiled step: a fire or a smoke of hundreds costs next to nothing to run."""
+
     def __init__(self, effects=(), world=None, rng=None):
         """`effects` is the level's list of Effect; `world` (optional) lets particles stop at walls."""
         self.effects = {e.name: e for e in effects}
         self.world = world
         self.rng = rng or random.Random()
-        self.particles = []
+        self.n = 0
+        self.pos = np.zeros((MAX_PARTICLES, 3), np.float64)        # x, y, z
+        self.vel = np.zeros((MAX_PARTICLES, 3), np.float64)        # vx, vy, vz
+        self.life = np.zeros(MAX_PARTICLES, np.float64)
+        self.age = np.zeros(MAX_PARTICLES, np.float64)
+        self.kind = np.zeros(MAX_PARTICLES, np.int64)              # index of its Effect in self.kinds
+        self.kinds = []                 # the Effects the particles came from (forgotten when none are left)
+        self.kind_of = {}               # id(effect) -> its index in self.kinds
         self.streams = []               # one-shot streams still running: [effect, x, y, z, direction, time left, owed]
         self.attached = {}              # key -> state of an emitter that stays attached
 
+    @property
+    def particles(self):
+        """Every live particle, oldest first, as Particle copies (for looking at; the arrays are what is drawn)."""
+        n = self.n
+        return [Particle(self.kinds[k], *pos, *vel, life, age) for pos, vel, life, age, k in
+                zip(self.pos[:n].tolist(), self.vel[:n].tolist(), self.life[:n].tolist(), self.age[:n].tolist(),
+                    self.kind[:n].tolist(), strict=True)]
+
     def count(self):
-        return len(self.particles)
+        return self.n
 
     # ------------------------------------------------------------------ emitting
 
@@ -125,8 +166,12 @@ class ParticleSystem:
     def _emit(self, effect, n, x, y, z, direction, offset=None):
         (ox, oy, oz), direction = placement(effect, direction, offset)
         x, y, z = x + ox, y + oy, z + oz
+        kind = self.kind_of.get(id(effect))
+        if kind is None:
+            kind = self.kind_of[id(effect)] = len(self.kinds)
+            self.kinds.append(effect)
         for _ in range(n):
-            if len(self.particles) >= MAX_PARTICLES:
+            if self.n >= MAX_PARTICLES:
                 return
             rng = self.rng
             dx, dy, dz = cone(direction, math.radians(effect.spread), rng)
@@ -137,7 +182,11 @@ class ParticleSystem:
                 ox, oy, oz = cone(UP, math.pi, rng)
                 reach = effect.radius * rng.random() ** (1 / 3)
                 px, py, pz = x + ox * reach, y + oy * reach, z + oz * reach
-            self.particles.append(Particle(effect, px, py, pz, dx * speed, dy * speed, dz * speed, life))
+            i = self.n
+            self.pos[i] = px, py, pz
+            self.vel[i] = dx * speed, dy * speed, dz * speed
+            self.life[i], self.age[i], self.kind[i] = life, 0.0, kind
+            self.n = i + 1
 
     # ------------------------------------------------------------------ moving
 
@@ -151,39 +200,84 @@ class ParticleSystem:
             stream[5], stream[6] = left - step, owed - n
             self._emit(effect, n, x, y, z, direction, offset)
         self.streams = [s for s in self.streams if s[5] > 0]
-        alive = []
+        if self.n == 0:
+            self.kinds, self.kind_of = [], {}           # (none are left from them: start the list again)
+            return
+        gravity = np.array([e.gravity for e in self.kinds], np.float64)
+        drag = np.array([e.drag for e in self.kinds], np.float64)
         world = self.world
-        for p in self.particles:
-            p.age += dt
-            if p.age >= p.life:
+        collide = np.array([bool(e.collide) and world is not None for e in self.kinds], np.bool_)
+        if world is None:
+            world = _NO_WORLD
+        elif not hasattr(world, "span_on"):             # (a stand-in with only point_open, as the editor's)
+            self._step_slowly(gravity, drag, collide, dt)
+            return
+        team = NO_TEAM if getattr(world, "team", None) is None else int(world.team)
+        self.n = _step(self.n, self.pos, self.vel, self.life, self.age, self.kind, gravity, drag, collide, float(dt),
+                       world.floor_plane, world.ceil_plane, world.span_on, world.wall_on, world.barrier,
+                       world.pane_tex, world.pane_top, world.pane_open, team)
+
+    def _step_slowly(self, gravity, drag, collide, dt):
+        """_step for a world that is only something with a point_open (x, y, z)."""
+        kept = 0
+        for i in range(self.n):
+            age = self.age[i] + dt
+            if age >= self.life[i]:
                 continue
-            e = p.effect
-            p.vz -= e.gravity * dt
-            if e.drag > 0:
-                slow = max(0.0, 1.0 - e.drag * dt)
-                p.vx, p.vy, p.vz = p.vx * slow, p.vy * slow, p.vz * slow
-            nx, ny, nz = p.x + p.vx * dt, p.y + p.vy * dt, p.z + p.vz * dt
-            if e.collide and world is not None and not world.point_open(nx, ny, nz):
+            k = self.kind[i]
+            vx, vy, vz = self.vel[i, 0], self.vel[i, 1], self.vel[i, 2] - gravity[k] * dt
+            if drag[k] > 0:
+                slow = max(0.0, 1.0 - drag[k] * dt)
+                vx, vy, vz = vx * slow, vy * slow, vz * slow
+            nx, ny, nz = self.pos[i, 0] + vx * dt, self.pos[i, 1] + vy * dt, self.pos[i, 2] + vz * dt
+            if collide[k] and not self.world.point_open(nx, ny, nz):
                 continue
-            p.x, p.y, p.z = nx, ny, nz
-            alive.append(p)
-        self.particles = alive
+            self.pos[kept], self.vel[kept] = (nx, ny, nz), (vx, vy, vz)
+            self.life[kept], self.age[kept], self.kind[kept] = self.life[i], age, k
+            kept += 1
+        self.n = kept
 
     # ------------------------------------------------------------------ drawing
 
+    def _looks(self):
+        """(size, alpha) of each live particle now, from how far through its life it is."""
+        n = self.n
+        table = np.array([(e.size_start, e.size_end, e.alpha_start, e.alpha_end) for e in self.kinds],
+                         np.float64).reshape(-1, 4)[self.kind[:n]]
+        t = self.age[:n] / self.life[:n]
+        size = table[:, 0] + (table[:, 1] - table[:, 0]) * t
+        alpha = table[:, 2] + (table[:, 3] - table[:, 2]) * t
+        return size, alpha
+
+    def sprite_arrays(self):
+        """What sprites() gives, as Sprites arrays for the renderer, or None when nothing is to be drawn."""
+        n = self.n
+        if n == 0:
+            return None
+        size, alpha = self._looks()
+        shown = (size > 0.0) & (alpha > 0.0)
+        if not shown.any():
+            return None
+        kind = self.kind[:n][shown]
+        tiles = np.array([e.tile for e in self.kinds], np.int64)[kind]
+        glow = np.array([1.0 if e.light else 0.0 for e in self.kinds], np.float64)[kind]
+        colors = np.array([color_rows(effect_color(e)) for e in self.kinds], np.float64).reshape(-1, 3, 4)[kind]
+        pos, size = self.pos[:n][shown], size[shown]
+        return Sprites(pos[:, 0], pos[:, 1], pos[:, 2] - size / 2, size, tiles, alpha[shown], glow, colors)
+
     def sprites(self):
         """(x, y, z, size, tile, spin, alpha, glow[, color]) of every particle, for the renderer."""
+        n = self.n
+        if n == 0:
+            return []
+        size, alpha = self._looks()
         out = []
-        for p in self.particles:
-            e = p.effect
-            t = p.age / p.life
-            size = e.size_start + (e.size_end - e.size_start) * t
-            if size <= 0.0:
+        for (x, y, z), s, a, k in zip(self.pos[:n].tolist(), size.tolist(), alpha.tolist(), self.kind[:n].tolist(),
+                                      strict=True):
+            if s <= 0.0 or a <= 0.0:
                 continue
-            alpha = e.alpha_start + (e.alpha_end - e.alpha_start) * t
-            if alpha <= 0.0:
-                continue
-            sprite = (p.x, p.y, p.z - size / 2, size, e.tile, 0.0, alpha, 1.0 if e.light else 0.0)
+            e = self.kinds[k]
+            sprite = (x, y, z - s / 2, s, e.tile, 0.0, a, 1.0 if e.light else 0.0)
             color = effect_color(e)
             out.append(sprite + (color,) if color != IDENTITY else sprite)
         return out
@@ -191,16 +285,24 @@ class ParticleSystem:
     def light_sources(self):
         """(x, y, z, light name, strength) of every particle whose effect gives off a light; the light fades
         as the particle does."""
-        out = []
-        for p in self.particles:
-            e = p.effect
-            if not e.light:
-                continue
-            t = p.age / p.life
-            strength = e.alpha_start + (e.alpha_end - e.alpha_start) * t
-            if strength > 0.0:
-                out.append((p.x, p.y, p.z, e.light, strength))
-        return out
+        n = self.n
+        lit = [i for i, e in enumerate(self.kinds) if e.light]
+        if n == 0 or not lit:
+            return []
+        kind = self.kind[:n]
+        _size, strength = self._looks()
+        on = np.isin(kind, lit) & (strength > 0.0)
+        names = [e.light for e in self.kinds]
+        return [(x, y, z, names[k], a) for (x, y, z), k, a in
+                zip(self.pos[:n][on].tolist(), kind[on].tolist(), strength[on].tolist(), strict=True)]
+
+
+def color_rows(color):
+    """A sprite's color as draw_sprites takes it: 12 numbers, three rows of (r, g, b, add) (see mopowa.py), from those
+    or from 9, a 3 x 3 matrix (color_matrix) that adds nothing."""
+    if len(color) == 12:
+        return color
+    return tuple(color[0:3]) + (0.0,) + tuple(color[3:6]) + (0.0,) + tuple(color[6:9]) + (0.0,)
 
 
 def placement(effect, direction, offset=None):
@@ -286,3 +388,64 @@ def emitters_in_view(system, items, viewer, dt):
         offset = (e.emits_offset_x, e.emits_offset_y, e.emits_offset_z) if e.emits_override else None
         system.attach(key, e.emits, e.x, e.y, item.z + e.size / 2, UP, dt, offset)
     return keys
+
+
+class _NoWorld:
+    """Stands in for a world when there is none (nothing collides then, so these are never looked at)."""
+    floor_plane = ceil_plane = np.zeros((1, 1, 1, 3), np.float32)
+    span_on = wall_on = np.zeros((1, 1, 1), np.uint8)
+    barrier = np.zeros((1, 1), np.int32)
+    pane_tex = np.full((1, 1), -1, np.int32)
+    pane_top = np.zeros((1, 1), np.float32)
+    pane_open = np.zeros((1, 1), np.uint8)
+    team = None
+
+
+_NO_WORLD = _NoWorld()
+
+
+@njit(cache=True)
+def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top, pane_open, team):
+    """world.World.point_open, compiled: True if (x, y, z) is in open space. `team` is the world's team (NO_TEAM for
+    none: every barrier stops it)."""
+    floors, h, w = span_on.shape
+    cx, cy = int(math.floor(x)), int(math.floor(y))
+    if not (0 <= cx < w and 0 <= cy < h):
+        return False
+    fx, fy = x - cx, y - cy
+    if barrier[cy, cx] != 0:
+        if barrier[cy, cx] != team and z < plane_z(ceil_plane, 0, cx, cy, fx, fy):
+            return False                    # (a barrier fills the ground floor's room, not the floors above)
+    elif pane_tex[cy, cx] >= 0 and z < pane_top[cy, cx] and pane_open[cy, cx] == 0:
+        return False
+    for s in range(floors):
+        if span_on[s, cy, cx] != 0 and wall_on[s, cy, cx] == 0 and plane_z(floor_plane, s, cx, cy, fx, fy) <= z \
+                < plane_z(ceil_plane, s, cx, cy, fx, fy):
+            return True
+    return False
+
+
+@njit(cache=True)
+def _step(n, pos, vel, life, age, kind, gravity, drag, collide, dt, floor_plane, ceil_plane, span_on, wall_on, barrier,
+          pane_tex, pane_top, pane_open, team):
+    """Move the first n particles on by dt seconds (see ParticleSystem.update), keeping those still alive at the
+    front in the same order. Returns how many are left."""
+    kept = 0
+    for i in range(n):
+        a = age[i] + dt
+        if a >= life[i]:
+            continue
+        k = kind[i]
+        vx, vy, vz = vel[i, 0], vel[i, 1], vel[i, 2] - gravity[k] * dt
+        if drag[k] > 0:
+            slow = max(0.0, 1.0 - drag[k] * dt)
+            vx, vy, vz = vx * slow, vy * slow, vz * slow
+        nx, ny, nz = pos[i, 0] + vx * dt, pos[i, 1] + vy * dt, pos[i, 2] + vz * dt
+        if collide[k] and not point_open(nx, ny, nz, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex,
+                                         pane_top, pane_open, team):
+            continue
+        pos[kept, 0], pos[kept, 1], pos[kept, 2] = nx, ny, nz
+        vel[kept, 0], vel[kept, 1], vel[kept, 2] = vx, vy, vz
+        life[kept], age[kept], kind[kept] = life[i], a, k
+        kept += 1
+    return kept

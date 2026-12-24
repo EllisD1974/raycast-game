@@ -15,8 +15,10 @@ import numpy as np
 import pygame
 
 from lighting import LightSystem
-from mapfile import Level, Light
+from mapfile import Effect, Level, Light
 from menu import DIM, TEXT
+from particles import ParticleSystem
+from pathing import Pathing
 from physics import spawn_at
 from renderer import Renderer
 from world import World
@@ -34,9 +36,15 @@ def warm_up():
     player = spawn_at(world, 2.5, 2.5, 0, 0.0)
     lighting = LightSystem(level, world).prepare((2.5, 2.5, player.eye_z))
     sprite = (4.0, 2.5, float(player.z), 0.5, 1)
+    line = (2.5, 2.5, 0.4, 4.5, 2.5, 0.4, (255, 220, 120), 1.0, 2.0)     # a tracer (tracers.draw_lines)
+    particles = ParticleSystem([Effect("Puff", count=2, collide=True)], world)     # (their step, and their sprites)
+    particles.play("Puff", 3.5, 2.5, 0.5)
+    particles.update(0.01)
+    paths = Pathing(world.for_enemies())                        # (the enemies' graph and a way across it)
+    paths.next_place(paths.field((0, 4, 4)), (0, 2, 2))
     for pitch in (0.0, 0.5):                    # level: the column renderer; tilted: raytilt
         player.pitch = pitch
-        renderer.draw(world, player, [sprite], lighting)
+        renderer.draw(world, player, [sprite], lighting, [line], particles.sprite_arrays())
 
 
 def prepare(frame, clock, background, events=None, work=warm_up):

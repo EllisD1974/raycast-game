@@ -185,9 +185,14 @@ class LocalSession:
         self.particles.keep(keys)
         self.particles.update(dt)
 
-    def sprites(self, hide=None):
-        """What the renderer draws around this player; `hide` is a player not to draw (the one being watched)."""
-        return self.game.sprites(LOCAL_ID, hide) + self.particles.sprites()
+    def sprites(self, hide=None, particles=True):
+        """What the renderer draws around this player; `hide` is a player not to draw (the one being watched). Without
+        `particles`, the particles are left out: the renderer is handed them as arrays (particle_sprites)."""
+        return self.game.sprites(LOCAL_ID, hide) + (self.particles.sprites() if particles else [])
+
+    def particle_sprites(self):
+        """The particles as the renderer draws them (particles.Sprites), or None when there are none to draw."""
+        return self.particles.sprite_arrays()
 
     def lines(self):
         """The tracers of raycast shots the renderer draws (see tracers.py)."""
@@ -752,7 +757,7 @@ class ClientSession:
         self.owed.picked += [text for text in picked if isinstance(text, str)] if isinstance(picked, list) else []
         self.owed.hurt += float(hurt) if isinstance(hurt, (int, float)) and not isinstance(hurt, bool) else 0.0
 
-    def sprites(self, hide=None):
+    def sprites(self, hide=None, particles=True):
         if self.items is None:
             return []
         sprites = self.items.sprites(self.me.body.angle)
@@ -791,9 +796,12 @@ class ClientSession:
                                             self.level.own_glow(glow) if glow else self.level.glow_of(gun, powered),
                                             shown_at, tint)
         sprites += cloud_sprites(self.smoke, self.game_time or 0.0)
-        if self.particles is not None:
+        if self.particles is not None and particles:
             sprites += self.particles.sprites()
         return sprites
+
+    def particle_sprites(self):
+        return self.particles.sprite_arrays() if self.particles is not None and self.items is not None else None
 
     def lines(self):
         """The tracers of raycast shots the renderer draws (see tracers.py)."""

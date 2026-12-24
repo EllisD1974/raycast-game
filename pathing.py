@@ -10,11 +10,16 @@ A FlowField is the distance from every place to one target, worked out once by s
 Every enemy chasing that target then only looks at the places around it and heads for the nearest one, so many
 enemies cost one search per target, not one each. Pathing keeps the graph and the fields, and works them out again
 when the world changes (its revision: a door opening, a window boarded up) or a target moves to another place.
+
+The graph is kept in arrays (for each place and each of the 8 moves: the floor it lands on and what it costs) and both
+it and the fields are worked out by compiled code, so a whole map's graph takes a moment, not a stutter, each time a
+barricade is torn down or a door opens.
 """
 import heapq
 import math
 
 import numpy as np
+from numba import njit
 
 from constants import PLAYER_HEIGHT, STEP_HEIGHT
 from raykernel import plane_z
@@ -26,6 +31,8 @@ DIRECT_RANGE = 3.0                              # cells: closer than this and in
 # Moves to the 8 cells around, (dx, dy, cost): the 4 straight ones first, as each diagonal needs the two beside it.
 MOVES = ((1, 0, STRAIGHT), (-1, 0, STRAIGHT), (0, 1, STRAIGHT), (0, -1, STRAIGHT),
          (1, 1, DIAGONAL), (-1, 1, DIAGONAL), (1, -1, DIAGONAL), (-1, -1, DIAGONAL))
+MOVE_ARRAY = np.array(MOVES, np.int64)
+NO_TEAM = -1                                    # (the team of a world that lets no barrier's team through)
 
 
 def edge_point(d):
@@ -56,8 +63,10 @@ class Pathing:
         self.world = world
         self.height = height
         self.revision = None
-        self.moves = {}                         # (floor, x, y) -> [((floor, x, y), cost)] the moves out of a place
-        self.into = {}                          # the same backwards: place -> [(place it can be reached from, cost)]
+        self.open_at = None                     # bool [floor, y, x]: a body can be in that place
+        self.dest = None                        # int [floor, y, x, move]: the floor that move lands on, -1: none
+        self.step = None                        # int [floor, y, x, move]: what that move costs
+        self._moves = None                      # (moves, worked out from the arrays when asked for)
         self.fields = {}                        # target place -> FlowField
 
     # ------------------------------------------------------------------ the graph
@@ -68,63 +77,33 @@ class Pathing:
         if revision == self.revision:
             return
         self.revision = revision
-        self.fields = {}
+        self.fields, self._moves = {}, None
         w = self.world
-        self.moves, self.into = {}, {}
-        for s, cy, cx in zip(*np.nonzero(w.span_on)):
-            place = (int(s), int(cx), int(cy))
-            if self.open(*place):
-                self.moves[place] = []
-                self.into.setdefault(place, [])
-        for place, out in self.moves.items():
-            s, cx, cy = place
-            straight = {}
-            for dx, dy, cost in MOVES:
-                if dx and dy and not (straight.get((dx, 0)) and straight.get((0, dy))):
-                    continue                    # (both sides of a diagonal must be passable: no cutting corners)
-                to = self.land(s, cx, cy, dx, dy)
-                if not dx or not dy:
-                    straight[(dx, dy)] = to is not None
-                if to is not None:
-                    step = cost + w.path_cost(*to)      # (more through something to break)
-                    out.append((to, step))
-                    self.into[to].append((place, step))
+        enemies = bool(getattr(w, "enemies", False))
+        team = NO_TEAM if getattr(w, "team", None) is None else int(w.team)
+        self.open_at, self.dest, self.step = _build(
+            w.span_on, w.wall_on, w.blocked, w.pane_block, w.enemy_block if enemies else w.player_block,
+            w.enemy_cost if enemies else np.zeros_like(w.enemy_cost), w.barrier, team, bool(w.has_barriers),
+            w.floor_plane, w.ceil_plane, float(self.height), MOVE_ARRAY)
 
-    def open(self, s, cx, cy):
-        """True if a body can be on floor s of cell (cx, cy)."""
-        w = self.world
-        if not (0 <= cx < w.width and 0 <= cy < w.height) or not w.span_on[s, cy, cx]:
-            return False
-        if w.blocked[cy, cx] or w.wall_on[s, cy, cx] or (s == 0 and w.pane_block[cy, cx]):
-            return False
-        if w.mover_blocked(s, cx, cy) and not w.path_cost(s, cx, cy):
-            return False                        # (stopped there, and it is nothing they can break)
-        if s == 0 and w.has_barriers and w.barred(cx, cy):
-            return False
-        return plane_z(w.ceil_plane, s, cx, cy, 0.5, 0.5) - plane_z(w.floor_plane, s, cx, cy, 0.5, 0.5) \
-            >= self.height - EPS
+    @property
+    def moves(self):
+        """(floor, x, y) -> [((floor, x, y), cost)]: the moves out of each place, in MOVES order."""
+        self.refresh()
+        if self._moves is None:
+            self._moves = {}
+            for s, cy, cx in zip(*np.nonzero(self.open_at), strict=True):
+                s, cx, cy = int(s), int(cx), int(cy)
+                dest, step = self.dest[s, cy, cx], self.step[s, cy, cx]
+                self._moves[(s, cx, cy)] = [((int(dest[k]), cx + dx, cy + dy), int(step[k]))
+                                            for k, (dx, dy, _cost) in enumerate(MOVES) if dest[k] >= 0]
+        return self._moves
 
-    def land(self, s, cx, cy, dx, dy):
-        """The place a body on floor s of (cx, cy) gets to by moving (dx, dy) one cell, or None if it cannot: the
-        floor it keeps or steps up or down onto at the edge between the cells, the way World.span_at picks it."""
-        nx, ny = cx + dx, cy + dy
-        w = self.world
-        if not (0 <= nx < w.width and 0 <= ny < w.height):
-            return None
-        (fx, tx), (fy, ty) = edge_point(dx), edge_point(dy)
-        z = plane_z(w.floor_plane, s, cx, cy, fx, fy)           # the floor's height where the body leaves the cell
-        reach = [t for t in range(w.floors - 1, -1, -1)
-                 if w.span_on[t, ny, nx] and plane_z(w.floor_plane, t, nx, ny, tx, ty) <= z + STEP_HEIGHT + EPS]
-        if not reach:
-            return None
-        height = {t: plane_z(w.floor_plane, t, nx, ny, tx, ty) for t in reach}
-        if s in reach and height[s] >= z - STEP_HEIGHT - EPS:
-            to = s
-        else:
-            continuing = [t for t in reach if height[t] >= z - STEP_HEIGHT - EPS]
-            to = continuing[0] if continuing else reach[0]
-        place = (to, nx, ny)
-        return place if place in self.moves else None
+    def is_place(self, place):
+        """True if `place` (floor, x, y) is one a body can be in."""
+        s, cx, cy = place
+        f, h, w = self.open_at.shape
+        return 0 <= s < f and 0 <= cy < h and 0 <= cx < w and bool(self.open_at[s, cy, cx])
 
     # ------------------------------------------------------------------ fields
 
@@ -144,34 +123,28 @@ class Pathing:
     def search(self, target):
         """The cost from every place to `target`: Dijkstra's search outwards from it along the moves backwards."""
         w = self.world
-        cost = np.full((w.floors, w.height, w.width), UNREACHABLE, np.int32)
-        if target not in self.moves:
-            return cost
+        if not self.is_place(target):
+            return np.full((w.floors, w.height, w.width), UNREACHABLE, np.int32)
         s, cx, cy = target
-        cost[s, cy, cx] = 0
-        queue = [(0, target)]
-        while queue:
-            here_cost, (s, cx, cy) = heapq.heappop(queue)
-            if here_cost > cost[s, cy, cx]:
-                continue
-            for (fs, fx, fy), step in self.into[(s, cx, cy)]:
-                total = here_cost + step
-                if total < cost[fs, fy, fx]:
-                    cost[fs, fy, fx] = total
-                    heapq.heappush(queue, (total, (fs, fx, fy)))
-        return cost
+        return _search(self.open_at, self.dest, self.step, s, cx, cy, MOVE_ARRAY)
 
     def next_place(self, field, place):
         """The place to head for from `place` along `field`: the one around it nearest the target, or None if the
         target cannot be reached from there (or `place` is the target)."""
-        if place not in self.moves:
+        self.refresh()
+        if not self.is_place(place):
             return None
-        here = field.cost[place[0], place[2], place[1]]
+        s, cx, cy = place
+        here = field.cost[s, cy, cx]
         best, best_cost = None, here
-        for to, _step in self.moves[place]:
-            c = field.cost[to[0], to[2], to[1]]
+        dest = self.dest[s, cy, cx]
+        for k, (dx, dy, _cost) in enumerate(MOVES):
+            to_s = dest[k]
+            if to_s < 0:
+                continue
+            c = field.cost[to_s, cy + dy, cx + dx]
             if c < best_cost:
-                best, best_cost = to, c
+                best, best_cost = (int(to_s), cx + dx, cy + dy), c
         return best
 
     def steer(self, body, goal):
@@ -186,3 +159,116 @@ class Pathing:
             return goal.x, goal.y
         to = self.next_place(self.field(there), here)
         return None if to is None else (to[1] + 0.5, to[2] + 0.5)
+
+
+@njit(cache=True)
+def _open(span_on, wall_on, blocked, pane_block, mover_block, cost, barrier, team, has_barriers, floor_plane,
+          ceil_plane, height, s, cx, cy):
+    """True if a body `height` tall can be on floor s of cell (cx, cy) (see Pathing)."""
+    floors, h, w = span_on.shape
+    if not (0 <= cx < w and 0 <= cy < h) or span_on[s, cy, cx] == 0:
+        return False
+    if blocked[cy, cx] != 0 or wall_on[s, cy, cx] != 0 or (s == 0 and pane_block[cy, cx] != 0):
+        return False
+    if mover_block[s, cy, cx] != 0 and cost[s, cy, cx] == 0:
+        return False                        # (stopped there, and it is nothing they can break)
+    if s == 0 and has_barriers and barrier[cy, cx] != 0 and barrier[cy, cx] != team:
+        return False
+    return plane_z(ceil_plane, s, cx, cy, 0.5, 0.5) - plane_z(floor_plane, s, cx, cy, 0.5, 0.5) >= height - EPS
+
+
+@njit(cache=True)
+def _edge(d):
+    """edge_point, compiled."""
+    if d == 0:
+        return 0.5, 0.5
+    return (1.0, 0.0) if d > 0 else (0.0, 1.0)
+
+
+@njit(cache=True)
+def _land(span_on, floor_plane, open_at, s, cx, cy, dx, dy):
+    """The floor a body on floor s of (cx, cy) lands on moving (dx, dy) one cell, or -1 if it cannot (see
+    Pathing: the floor it keeps or steps up or down onto at the edge between the cells, as World.span_at picks it)."""
+    floors, h, w = span_on.shape
+    nx, ny = cx + dx, cy + dy
+    if not (0 <= nx < w and 0 <= ny < h):
+        return -1
+    fx, tx = _edge(dx)
+    fy, ty = _edge(dy)
+    z = plane_z(floor_plane, s, cx, cy, fx, fy)             # the floor's height where the body leaves the cell
+    first = keep = continuing = -1
+    for t in range(floors - 1, -1, -1):                     # (from the top floor down)
+        if span_on[t, ny, nx] == 0:
+            continue
+        there = plane_z(floor_plane, t, nx, ny, tx, ty)
+        if there > z + STEP_HEIGHT + EPS:
+            continue                                        # (too high a step up)
+        if first < 0:
+            first = t
+        if there >= z - STEP_HEIGHT - EPS:
+            if t == s:
+                keep = t
+            if continuing < 0:
+                continuing = t
+    if first < 0:
+        return -1
+    to = keep if keep >= 0 else (continuing if continuing >= 0 else first)
+    return to if open_at[to, ny, nx] else -1
+
+
+@njit(cache=True)
+def _build(span_on, wall_on, blocked, pane_block, mover_block, cost, barrier, team, has_barriers, floor_plane,
+           ceil_plane, height, moves):
+    """The graph (see Pathing): (open_at, dest, step)."""
+    floors, h, w = span_on.shape
+    open_at = np.zeros((floors, h, w), np.bool_)
+    for s in range(floors):
+        for cy in range(h):
+            for cx in range(w):
+                open_at[s, cy, cx] = _open(span_on, wall_on, blocked, pane_block, mover_block, cost, barrier, team,
+                                           has_barriers, floor_plane, ceil_plane, height, s, cx, cy)
+    dest = np.full((floors, h, w, 8), -1, np.int32)
+    step = np.zeros((floors, h, w, 8), np.int32)
+    for s in range(floors):
+        for cy in range(h):
+            for cx in range(w):
+                if not open_at[s, cy, cx]:
+                    continue
+                for k in range(8):
+                    dx, dy = moves[k, 0], moves[k, 1]
+                    if dx != 0 and dy != 0:
+                        # (both sides of a diagonal must be passable: no cutting corners; the straight moves are 0-3)
+                        side_x = 0 if dx > 0 else 1
+                        side_y = 2 if dy > 0 else 3
+                        if dest[s, cy, cx, side_x] < 0 or dest[s, cy, cx, side_y] < 0:
+                            continue
+                    to = _land(span_on, floor_plane, open_at, s, cx, cy, dx, dy)
+                    if to >= 0:
+                        dest[s, cy, cx, k] = to
+                        step[s, cy, cx, k] = moves[k, 2] + cost[to, cy + dy, cx + dx]   # (more through a barricade)
+    return open_at, dest, step
+
+
+@njit(cache=True)
+def _search(open_at, dest, step, s, cx, cy, moves):
+    """Pathing.search, compiled: from the target outwards, each place reached along a move into the place it came to."""
+    floors, h, w = open_at.shape
+    cost = np.full((floors, h, w), UNREACHABLE, np.int32)
+    cost[s, cy, cx] = 0
+    queue = [(0, s, cx, cy)]
+    while queue:
+        here_cost, qs, qx, qy = heapq.heappop(queue)
+        if here_cost > cost[qs, qy, qx]:
+            continue
+        for k in range(8):
+            fx, fy = qx - moves[k, 0], qy - moves[k, 1]     # the cell a move k would come from
+            if not (0 <= fx < w and 0 <= fy < h):
+                continue
+            for fs in range(floors):
+                if dest[fs, fy, fx, k] != qs:
+                    continue
+                total = here_cost + step[fs, fy, fx, k]
+                if total < cost[fs, fy, fx]:
+                    cost[fs, fy, fx] = total
+                    heapq.heappush(queue, (total, fs, fx, fy))
+    return cost

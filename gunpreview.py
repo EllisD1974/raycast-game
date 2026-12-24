@@ -115,8 +115,8 @@ class GunPreview:
         """The picture the player would see: the corridor with its effects and lights, then the weapon (kicked
         back after a shot, dipped while it reloads) and the ammunition counter."""
         session = self.session
-        picture = self.renderer.draw(session.world, session.me.body, session.sprites(), session.lighting(),
-                                     session.lines())
+        picture = self.renderer.draw(session.world, session.me.body, session.sprites(particles=False),
+                                     session.lighting(), session.lines(), session.particle_sprites())
         state = session.me.inventory.current()
         hud.draw_weapon(picture, tiles, state, self.kick,
                         session.level.glow_of(state.gun, state.powered) if state is not None else None)

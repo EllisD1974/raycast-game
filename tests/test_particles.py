@@ -18,7 +18,7 @@ import particles
 import physics
 from game import Game, Inputs
 from mapfile import AmmoType, Effect, Entity, Gun, Level, level_text, parse_level
-from particles import MAX_PARTICLES, ParticleSystem, color_matrix, cone
+from particles import IDENTITY, MAX_PARTICLES, ParticleSystem, color_matrix, color_rows, cone
 from renderer import Renderer
 from session import ClientSession, HostSession, LocalSession
 from world import World
@@ -620,3 +620,79 @@ def test_a_joiner_plays_a_muzzle_effect_with_an_offset_and_ignores_junk_offsets(
         assert (3.5, 3.0, 0.75) in spots and client.ready
     finally:
         host.close()
+
+
+# ------------------------------------------------------------------ kept as arrays, drawn from arrays
+
+def test_the_arrays_the_renderer_is_given_hold_what_sprites_says():
+    ps = system(Effect("A", count=6, spread=90.0, life=1.0, size_start=0.3, size_end=0.1, tile=4),
+                Effect("B", count=4, spread=90.0, life=1.0, color="hue", hue=90.0, light="Glow", tile=7),
+                Effect("Gone", count=3, life=1.0, size_start=0.0, size_end=0.0))
+    for name in ("A", "B", "Gone"):
+        ps.play(name, 2.0, 3.0, 1.0)
+    run(ps, 0.3)
+    tuples, arrays = ps.sprites(), ps.sprite_arrays()
+    assert len(tuples) == len(arrays.x) == 10                                       # (the invisible ones in neither)
+    for i, (x, y, z, size, tile, _spin, alpha, glow, *color) in enumerate(tuples):
+        assert (arrays.x[i], arrays.y[i], arrays.z[i], arrays.size[i]) == pytest.approx((x, y, z, size))
+        assert (arrays.tile[i], arrays.alpha[i], arrays.glow[i]) == pytest.approx((tile, alpha, glow))
+        rows = color_rows(color[0] if color else IDENTITY)
+        assert arrays.colors[i].ravel().tolist() == pytest.approx(list(rows))
+    assert system(Effect("E")).sprite_arrays() is None
+
+
+def test_the_compiled_point_open_agrees_with_the_worlds():
+    from mapfile import BARRIER_SITES, load_level
+    from particles import NO_TEAM, point_open
+    level = Level.blank(12, 8)
+    for y in range(1, 7):
+        level.set("site", 5, y, next(v for v, team in BARRIER_SITES.items() if team == 1))
+    worlds = [World(load_level("maps/map.json"), 64), World(level, 64)]
+    worlds += [worlds[1].for_team(1), worlds[1].for_team(2)]
+    rng = random.Random(4)
+    for world in worlds:
+        team = NO_TEAM if world.team is None else world.team
+        h, w = world.barrier.shape
+        for _ in range(3000):
+            x, y, z = rng.uniform(-1, w + 1), rng.uniform(-1, h + 1), rng.uniform(-0.5, 3.0)
+            assert point_open(x, y, z, world.floor_plane, world.ceil_plane, world.span_on, world.wall_on,
+                              world.barrier, world.pane_tex, world.pane_top, world.pane_open, team) \
+                == world.point_open(x, y, z)
+
+
+def scene():
+    """A renderer of plain textures (tile 1 an opaque white sprite) and a player looking along +x down a corridor."""
+    world = World(Level.blank(30, 12), 16)
+    textures = np.zeros((16, 32, 32, 4), np.uint8)
+    textures[..., 3] = 255
+    textures[1, ..., :3] = 255
+    return world, Renderer(textures), physics.Player(3.5, 5.5, 0.0, angle=0.0)
+
+
+def puff(x, y, z, size, alpha=1.0):
+    """One particle (white, tile 1) as the renderer is handed particles."""
+    def one(v):
+        return np.array([v], np.float64)
+    return particles.Sprites(one(x), one(y), one(z), one(size), np.array([1]), one(alpha), one(0.0),
+                             np.array([color_rows(IDENTITY)], np.float64).reshape(1, 3, 4))
+
+
+def test_a_big_particle_is_drawn_and_what_stands_in_front_of_it_stays_sharp():
+    world, renderer, player = scene()
+    plain = pygame.surfarray.array3d(renderer.draw(world, player)).copy()
+    smoke = puff(6.0, 5.5, 0.0, 1.0, alpha=0.5)                                     # (well over SOFT_HALF tall)
+    hazy = pygame.surfarray.array3d(renderer.draw(world, player, particles=smoke)).copy()
+    changed = (hazy != plain).any(axis=2)
+    assert changed.sum() > 2000 and (hazy[changed] > plain[changed]).all(axis=1).mean() > 0.95     # it lightens
+    post = (4.5, 5.5, 0.0, 0.8, 0)                                                  # a black post in front of the puff
+    seen = pygame.surfarray.array3d(renderer.draw(world, player, [post], particles=smoke)).copy()
+    alone = pygame.surfarray.array3d(renderer.draw(world, player, [post])).copy()
+    black = (alone == 0).all(axis=2) & changed
+    assert black.sum() > 500 and (seen[black] == 0).all()                           # no smoke on the post, to the pixel
+
+
+def test_a_particle_behind_a_wall_or_right_in_front_of_the_eye_is_not_drawn():
+    world, renderer, player = scene()
+    plain = pygame.surfarray.array3d(renderer.draw(world, player)).copy()
+    for hidden in (puff(6.0, -3.0, 0.0, 1.0), puff(3.6, 5.5, player.eye_z - 0.5, 1.0)):     # past a wall; at the eye
+        assert (pygame.surfarray.array3d(renderer.draw(world, player, particles=hidden)) == plain).all()

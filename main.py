@@ -33,6 +33,7 @@ Debug: python main.py --snapshot out.png [--at X Y ANGLE_RADIANS [--span 0|1]] [
 The first start compiles the renderer with numba (about 20 seconds, behind a "Preparing..." screen); later starts use a
 cache.
 """
+import gc
 import math
 import os
 import sys
@@ -478,6 +479,19 @@ def home_screen(screen, clock, graphics, settings, note="", events=None):
         screen.show(backdrop, overlay)
 
 
+def quiet_collector():
+    """Keep Python's garbage collector from stopping the game for long: everything loaded so far (the map, the
+    textures, the code) is collected once and then set aside where its passes never look again. Without this a pass
+    now and then goes through every object in the game, and the frame it lands in stutters."""
+    gc.collect()
+    gc.freeze()
+
+
+def loud_collector():
+    """Undo quiet_collector."""
+    gc.unfreeze()
+
+
 def play(screen, clock, graphics, settings, session, map_path, from_home=False, audio=None):
     """Play `session` until it ends. Returns (quit, why): quit is True when the whole program should close (the
     window was closed, or Exit was picked in a game not started from the home screen); why says why the game
@@ -510,6 +524,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
     zoom = 1.0                                   # how many times the view is magnified (looking down a gun's scope)
     typing = None                                # the chat line being typed (a ChatInput), while Y or U is open
     running, quit_all, why = True, False, None
+    quiet_collector()
     while running:
         elapsed = clock.tick(FPS_CAP) / 1000
         dt = min(elapsed, 0.05)
@@ -684,8 +699,8 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
         if audio is not None:
             audio.add_files(files)                          # (a joiner: the map's own sounds, from the host)
             audio.play(sounds, camera, session.world)       # heard from where we look from (a teammate, when out)
-        picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden), session.lighting(),
-                                         session.lines())
+        picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden, particles=False),
+                                         session.lighting(), session.lines(), session.particle_sprites())
         draw_smoke(picture, veil(session.clouds(), eye(camera)))     # (inside smoke: nothing else to see)
         draw_names(picture, name_font, graphics.renderer, camera, session.labels(hidden, eye(camera)), me.team)
         if zoom != 1.0:
@@ -723,6 +738,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             (menu if menu.open else buy).draw(overlay, pygame.mouse.get_pos())
         screen.show(picture, overlay)
         screen.title = f"{GAME_NAME} {version_label()} - {clock.get_fps():.0f} fps{session.status()}"
+    loud_collector()
     mouse.set_captured(False)
     if graphics.renderer is not None:
         graphics.renderer.set_zoom(1.0)

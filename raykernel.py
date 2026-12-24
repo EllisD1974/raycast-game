@@ -39,6 +39,10 @@ SIDE_SHADE = 0.7        # walls facing along y are darker than those facing alon
 EPS = 1e-6
 MAX_PANES = 24          # see-through wall faces remembered per screen column (the nearest ones)
 MAX_BRANCHES = 32       # spans a column can see into at once (two slabs, one behind the other, already make 4)
+MIN_ALPHA = 0.5 / 255.0  # a sprite pixel fainter than this would not change the picture, so it is skipped
+SOFT_FADE = 0.6         # a soft sprite (a particle) taller than this share of the picture starts to fade out ...
+SOFT_GONE = 1.2         # ... and is not drawn at all once it is this tall (see draw_sprites)
+SOFT_HALF = 40.0        # a soft sprite more pixels tall than this is drawn at half size (draw_sprites, _soft_pass)
 
 
 @njit(cache=True)
@@ -416,33 +420,52 @@ def render_scene(fb, px, py, eye_z, eye_span, dir_x, dir_y, plane_x, plane_y, ho
 
 
 @njit(cache=True, inline="always")
-def _sprite_column(fb, zb, x, i, tex, tx, ytop, ybot, depth, height, tsize, textures, sp_rows, atlas_cols, sp_alpha,
-                   sp_color, lit):
+def _sprite_column(fb, zb, x, i, tex, tx, ytop, ybot, depth, height, tsize, textures, sp_rows, atlas_cols, alpha_of,
+                   sp_color, plain, lit, zs, track):
     """Draw texture column tx of sprite i in screen column x, between rows ytop and ybot, where it is nearer
     than what is drawn there. `tex` is the tile of its top row that column is in; a sprite sp_rows[i] tiles high
-    goes on down the atlas (atlas_cols tiles a row) into the tiles under it."""
-    rows = sp_rows[i]
+    goes on down the atlas (atlas_cols tiles a row) into the tiles under it. alpha_of[i] is how solid it is drawn,
+    and plain[i] says its color matrix (sp_color[i]) leaves its colors as they are, so that is skipped. With `track`,
+    each pixel it covers at least half is marked in zs as being at its depth (what stands in front of the soft sprites
+    drawn at half size, see _soft_pass)."""
+    tall = sp_rows[i] * tsize
     last = textures.shape[0] - 1
+    scale = tall / (ybot - ytop)                             # texture rows per screen row
+    solid = alpha_of[i] / 255.0
+    lr, lg, lb = lit[i, 0], lit[i, 1], lit[i, 2]
+    is_plain = plain[i]
     for r in range(max(0, int(math.ceil(ytop))), min(height, int(math.ceil(ybot)))):
         if depth >= zb[x, r]:
             continue
-        gy = min(rows * tsize - 1, int((r + 0.5 - ytop) / (ybot - ytop) * rows * tsize))
+        gy = min(tall - 1, int((r + 0.5 - ytop) * scale))
         t, ty = min(last, tex + (gy // tsize) * atlas_cols), gy % tsize
         alpha = textures[t, ty, tx, 3]
         if alpha == 0:
             continue
-        a = alpha / 255.0 * sp_alpha[i]
+        a = alpha * solid
+        if a < MIN_ALPHA:
+            continue                                         # (too faint to change the pixel)
         tr, tg, tb = (np.float64(textures[t, ty, tx, 0]), np.float64(textures[t, ty, tx, 1]),
                       np.float64(textures[t, ty, tx, 2]))
-        cr = min(255.0, max(0.0, sp_color[i, 0, 0] * tr + sp_color[i, 0, 1] * tg + sp_color[i, 0, 2] * tb
-                              + sp_color[i, 0, 3]))
-        cg = min(255.0, max(0.0, sp_color[i, 1, 0] * tr + sp_color[i, 1, 1] * tg + sp_color[i, 1, 2] * tb
-                              + sp_color[i, 1, 3]))
-        cb = min(255.0, max(0.0, sp_color[i, 2, 0] * tr + sp_color[i, 2, 1] * tg + sp_color[i, 2, 2] * tb
-                              + sp_color[i, 2, 3]))
-        fb[x, r, 0] = np.uint8(min(255.0, cr * lit[i, 0]) * a + fb[x, r, 0] * (1.0 - a))
-        fb[x, r, 1] = np.uint8(min(255.0, cg * lit[i, 1]) * a + fb[x, r, 1] * (1.0 - a))
-        fb[x, r, 2] = np.uint8(min(255.0, cb * lit[i, 2]) * a + fb[x, r, 2] * (1.0 - a))
+        if is_plain:
+            cr, cg, cb = tr, tg, tb
+        else:
+            cr = min(255.0, max(0.0, sp_color[i, 0, 0] * tr + sp_color[i, 0, 1] * tg + sp_color[i, 0, 2] * tb
+                                  + sp_color[i, 0, 3]))
+            cg = min(255.0, max(0.0, sp_color[i, 1, 0] * tr + sp_color[i, 1, 1] * tg + sp_color[i, 1, 2] * tb
+                                  + sp_color[i, 1, 3]))
+            cb = min(255.0, max(0.0, sp_color[i, 2, 0] * tr + sp_color[i, 2, 1] * tg + sp_color[i, 2, 2] * tb
+                                  + sp_color[i, 2, 3]))
+        cr, cg, cb = min(255.0, cr * lr), min(255.0, cg * lg), min(255.0, cb * lb)
+        if track and a >= 0.5 and depth < zs[x, r]:
+            zs[x, r] = depth
+        if a >= 1.0:
+            fb[x, r, 0], fb[x, r, 1], fb[x, r, 2] = np.uint8(cr), np.uint8(cg), np.uint8(cb)
+        else:
+            keep = 1.0 - a
+            fb[x, r, 0] = np.uint8(cr * a + fb[x, r, 0] * keep)
+            fb[x, r, 1] = np.uint8(cg * a + fb[x, r, 1] * keep)
+            fb[x, r, 2] = np.uint8(cb * a + fb[x, r, 2] * keep)
 
 
 @njit(cache=True, inline="always")
@@ -457,7 +480,7 @@ def _sprite_rows(ahead, dz_top, dz_bot, cp, sp, horizon, focal):
 @njit(cache=True, parallel=True)
 def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
                  sp_x, sp_y, sp_z, sp_size, sp_tex, sp_spin, sp_face, sp_alpha, sp_lit, sp_glow, sp_color, ambient,
-                 textures, max_dist, fog_dist, sp_cols, sp_rows, atlas_cols):
+                 textures, max_dist, fog_dist, sp_cols, sp_rows, atlas_cols, sp_soft):
     """Draw flat sprites that always face the camera, over a picture already drawn by
     render_scene_depth (or raytilt.render_scene_tilt). The camera looks along (dir_x, dir_y),
     tilted up by `pitch` radians, with the middle of its view at screen row `horizon` (see
@@ -476,7 +499,10 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
     is seen from the side, and not at all from behind.
     A sprite can be a picture several tiles big: sp_cols[i] tiles across and sp_rows[i] down, sp_tex[i] being its
     top left tile in an atlas atlas_cols tiles wide. It is then sp_size[i] high and sp_cols / sp_rows times that
-    wide."""
+    wide.
+    sp_soft[i] marks a soft sprite (a particle): one so near that it would fill more than SOFT_FADE of the picture's
+    height fades out, and is gone at SOFT_GONE, so smoke in front of the camera neither blots out the view nor costs
+    a whole screen of pixels for each puff; one more than SOFT_HALF pixels tall is drawn at half size (_soft_pass)."""
     width, height = fb.shape[0], fb.shape[1]
     tsize = textures.shape[1]
     cp, sp = math.cos(pitch), math.sin(pitch)
@@ -492,6 +518,9 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
     bottoms = np.empty(n, np.float64)
     depths = np.empty(n, np.float64)
     lit = np.empty((n, 3), np.float64)
+    alpha_of = np.empty(n, np.float64)                       # how solid each is drawn (soft ones fade up close)
+    halved = np.zeros(n, np.bool_)                           # a big soft sprite: drawn at half size (_soft_pass)
+    plain = np.empty(n, np.bool_)                            # its color matrix changes nothing
     # A picture on a wall: its left and right ends on the map, and 1 / their distance along the camera's axis.
     flat = np.zeros(n, np.bool_)
     ends = np.empty((n, 4), np.float64)
@@ -506,6 +535,7 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
         depth = ahead * cp + dz_mid * sp                     # distance along the camera's axis
         if depth < 0.05 or depth > max_dist:
             continue
+        fade = 1.0
         if not math.isnan(sp_face[i]):
             nx, ny = math.cos(sp_face[i]), math.sin(sp_face[i])
             if -dx * nx - dy * ny <= 0.0:
@@ -535,18 +565,38 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
             ytop, ybot = _sprite_rows(ahead, dz_top, dz_bot, cp, sp, horizon, focal)
             if ybot <= ytop:
                 continue
+            if sp_soft[i] and ybot - ytop > SOFT_FADE * height:
+                fade = (SOFT_GONE * height - (ybot - ytop)) / ((SOFT_GONE - SOFT_FADE) * height)
+                if fade <= 0.0:
+                    continue
+            halved[i] = sp_soft[i] and ybot - ytop > SOFT_HALF
             # columns x with center - half <= x + 0.5 < center + half
             col0[i] = int(math.ceil(max(-1.0, min(width + 1.0, center - half - 0.5))))
             col1[i] = int(math.ceil(max(-1.0, min(width + 1.0, center + half - 0.5))))
             left[i], across_width[i], behind[i] = center - half, 2.0 * half, turn < 0.0
             tops[i], bottoms[i] = ytop, ybot
+        alpha_of[i] = sp_alpha[i] * fade
+        if alpha_of[i] < MIN_ALPHA:
+            col1[i] = col0[i]                                # (nothing of it would show)
+            continue
+        is_plain = True
+        for r in range(3):
+            for c in range(4):
+                if sp_color[i, r, c] != (1.0 if r == c else 0.0):
+                    is_plain = False
+        plain[i] = is_plain
         depths[i] = depth
         shade = _shade(depth, fog_dist)
         for c in range(3):
             lit[i, c] = max(shade * ambient + sp_lit[i, c], sp_glow[i])
+    track = False
+    for i in range(n):
+        if halved[i] and col1[i] > col0[i]:
+            track = True
+    zs = zb.copy() if track else np.empty((1, 1), zb.dtype)     # the depth of the sprites drawn at full size too
     for x in prange(width):
         for i in range(n):
-            if x < col0[i] or x >= col1[i]:
+            if x < col0[i] or x >= col1[i] or halved[i]:
                 continue
             across = (x + 0.5 - left[i]) / across_width[i]
             if flat[i]:
@@ -565,4 +615,89 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
                 ytop, ybot, depth = tops[i], bottoms[i], depths[i]
             if ybot > ytop:
                 _sprite_column(fb, zb, x, i, sp_tex[i] + gx // tsize, gx % tsize, ytop, ybot, depth, height, tsize,
-                               textures, sp_rows, atlas_cols, sp_alpha, sp_color, lit)
+                               textures, sp_rows, atlas_cols, alpha_of, sp_color, plain, lit, zs, track)
+    if track:
+        _soft_pass(fb, zs, halved, col0, col1, left, across_width, behind, tops, bottoms, depths, sp_tex, sp_cols,
+                   sp_rows, atlas_cols, textures, alpha_of, sp_color, plain, lit)
+
+
+@njit(cache=True, parallel=True)
+def _soft_pass(fb, zs, halved, col0, col1, left, across_width, behind, tops, bottoms, depths, sp_tex, sp_cols, sp_rows,
+               atlas_cols, textures, alpha_of, sp_color, plain, lit):
+    """Draw the big soft sprites (halved[i]: particles a good part of the picture tall, see draw_sprites) at half the
+    picture's size, then lay that over the picture. Such a sprite is soft and blurry anyway, and it is where nearly
+    all the cost of a smoke or a fire goes: at half size it costs a quarter.
+
+    They are put together farthest first into a half-size layer of color, how much of what is behind still shows
+    through, and the nearest depth any of them is at. A half-size pixel is drawn where the sprite is nearer than the
+    farthest of its four pixels (zs: the walls and the sprites drawn at full size); laid over the picture, each pixel
+    nearer than all the soft sprites in that spot is left as it is, so the edges of what stands in front stay sharp."""
+    width, height = fb.shape[0], fb.shape[1]
+    hw, hh = (width + 1) // 2, (height + 1) // 2
+    tsize = textures.shape[1]
+    last = textures.shape[0] - 1
+    n = halved.shape[0]
+    color = np.zeros((hw, hh, 3), np.float64)
+    through = np.ones((hw, hh), np.float64)
+    nearest = np.full((hw, hh), np.inf)
+    for hx in prange(hw):
+        far = np.empty(hh, np.float64)                       # the farthest of the four pixels under each
+        for hy in range(hh):
+            d = 0.0
+            for x in range(2 * hx, min(width, 2 * hx + 2)):
+                for y in range(2 * hy, min(height, 2 * hy + 2)):
+                    d = max(d, zs[x, y])
+            far[hy] = d
+        cx = 2 * hx + 1.0                                    # the middle of the half-size pixel, in the picture
+        x = min(width - 1, 2 * hx)
+        for i in range(n):
+            if not halved[i] or x < col0[i] - 1 or x >= col1[i] + 1:
+                continue
+            across = (cx - left[i]) / across_width[i]
+            if across < 0.0 or across >= 1.0:
+                continue
+            if behind[i]:
+                across = 1.0 - across
+            gx = min(sp_cols[i] * tsize - 1, max(0, int(across * sp_cols[i] * tsize)))
+            tex, tx = sp_tex[i] + gx // tsize, gx % tsize
+            ytop, ybot, depth = tops[i], bottoms[i], depths[i]
+            tall = sp_rows[i] * tsize
+            scale = tall / (ybot - ytop)
+            solid = alpha_of[i] / 255.0
+            for hy in range(max(0, int(math.ceil((ytop - 1.0) / 2.0))), min(hh, int(math.ceil((ybot - 1.0) / 2.0)))):
+                if depth >= far[hy]:
+                    continue
+                gy = min(tall - 1, max(0, int((2 * hy + 1.0 - ytop) * scale)))
+                t, ty = min(last, tex + (gy // tsize) * atlas_cols), gy % tsize
+                alpha = textures[t, ty, tx, 3]
+                if alpha == 0:
+                    continue
+                a = alpha * solid
+                if a < MIN_ALPHA:
+                    continue
+                tr, tg, tb = (np.float64(textures[t, ty, tx, 0]), np.float64(textures[t, ty, tx, 1]),
+                              np.float64(textures[t, ty, tx, 2]))
+                if plain[i]:
+                    cr, cg, cb = tr, tg, tb
+                else:
+                    cr = min(255.0, max(0.0, sp_color[i, 0, 0] * tr + sp_color[i, 0, 1] * tg + sp_color[i, 0, 2] * tb
+                                          + sp_color[i, 0, 3]))
+                    cg = min(255.0, max(0.0, sp_color[i, 1, 0] * tr + sp_color[i, 1, 1] * tg + sp_color[i, 1, 2] * tb
+                                          + sp_color[i, 1, 3]))
+                    cb = min(255.0, max(0.0, sp_color[i, 2, 0] * tr + sp_color[i, 2, 1] * tg + sp_color[i, 2, 2] * tb
+                                          + sp_color[i, 2, 3]))
+                keep = 1.0 - a
+                color[hx, hy, 0] = min(255.0, cr * lit[i, 0]) * a + color[hx, hy, 0] * keep
+                color[hx, hy, 1] = min(255.0, cg * lit[i, 1]) * a + color[hx, hy, 1] * keep
+                color[hx, hy, 2] = min(255.0, cb * lit[i, 2]) * a + color[hx, hy, 2] * keep
+                through[hx, hy] *= keep
+                nearest[hx, hy] = min(nearest[hx, hy], depth)
+    for x in prange(width):
+        hx = x // 2
+        for y in range(height):
+            hy = y // 2
+            show = through[hx, hy]
+            if show >= 1.0 or zs[x, y] <= nearest[hx, hy]:
+                continue
+            for c in range(3):
+                fb[x, y, c] = np.uint8(min(255.0, color[hx, hy, c] + fb[x, y, c] * show))

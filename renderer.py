@@ -7,7 +7,7 @@ import pygame
 from atlas import ensure_rgba
 from constants import ATLAS_COLUMNS, FOG_DIST, FOV_DEG, HEIGHT, MAX_DEPTH, WIDTH
 from raykernel import draw_sprites, render_scene_depth
-from particles import IDENTITY
+from particles import IDENTITY, color_rows
 from raylight import apply_lights, sprite_light
 from raytilt import TiltScratch, render_scene_tilt
 from tracers import draw_lines
@@ -55,13 +55,16 @@ class Renderer:
         right, up = -dx * dir_y + dy * dir_x, dz * cp - ahead * sp
         return WIDTH / 2 + right / depth * self.focal, horizon - up / depth * self.focal, depth
 
-    def draw(self, world, player, sprites=(), lighting=None, lines=()):
+    def draw(self, world, player, sprites=(), lighting=None, lines=(), particles=None):
         """Render the view from `player` and return the WIDTH x HEIGHT picture. `sprites` are
         (x, y, z, size, tile[, spin[, alpha[, glow[, color[, facing[, (across, down)]]]]]]) items drawn as flat
         pictures that face the player, or with a facing (map angle) hung flat on a wall facing that way (color None:
         its own colors, or see color_rows; facing None: faces the player). (across, down) makes the picture that many
         atlas tiles, `tile` being the top left one (see raykernel.draw_sprites).
         `lighting` (lighting.Lighting, or None for a map with no lights and full ambient) lights the picture.
+        `particles` (particles.Sprites, or None) are more sprites that face the player, given as arrays (the
+        particles: hundreds of them, so no tuple each), drawn soft: one right in front of the camera fades out (see
+        raykernel.draw_sprites).
         `lines` are tracers, (x0, y0, z0, x1, y1, z1, (r, g, b), alpha, width), drawn over the sprites at full
         brightness where nothing nearer stands (see tracers.draw_lines).
 
@@ -87,37 +90,49 @@ class Renderer:
             ambient = lighting.ambient
             apply_lights(self.framebuffer, self.depth, player.x, player.y, player.eye_z, dir_x, dir_y, pitch, horizon,
                          self.focal, lighting.lights, lighting.vis, lighting.occluder, ambient, FOG_DIST)
-        if sprites:
-            far_first = sorted(sprites, key=lambda s: -((s[0] - player.x) ** 2 + (s[1] - player.y) ** 2))
-            cols = np.array([tuple(s[:8]) + (0.0, 1.0, 0.0)[len(s) - 5:] for s in far_first], np.float64).reshape(-1, 8)
-            colors = np.array([color_rows(s[8] if len(s) > 8 and s[8] is not None else IDENTITY)
-                               for s in far_first], np.float64).reshape(-1, 3, 4)
-            faces = np.array([s[9] if len(s) > 9 and s[9] is not None else math.nan for s in far_first], np.float64)
-            spans = np.array([s[10] if len(s) > 10 else (1, 1) for s in far_first], np.int64).reshape(-1, 2)
-            spans = np.ascontiguousarray(np.maximum(spans, 1))
-            xs, ys, zs, sizes = (np.ascontiguousarray(cols[:, i]) for i in range(4))
-            lit = np.zeros((len(cols), 3), np.float64)
-            if lighting is not None:
-                sprite_light(xs, ys, zs, sizes, lighting.lights, lighting.vis, lighting.occluder, lit)
-            draw_sprites(self.framebuffer, self.depth, player.x, player.y, player.eye_z, dir_x, dir_y,
-                         pitch, horizon, self.focal, xs, ys, zs, sizes,
-                         np.clip(cols[:, 4], 0, len(self.textures) - 1).astype(np.int64),
-                         np.ascontiguousarray(cols[:, 5]), faces, np.ascontiguousarray(cols[:, 6]), lit,
-                         np.ascontiguousarray(cols[:, 7]), colors, ambient, self.textures, MAX_DEPTH, FOG_DIST,
-                         np.ascontiguousarray(spans[:, 0]), np.ascontiguousarray(spans[:, 1]), ATLAS_COLUMNS)
+        if sprites or particles is not None:
+            self._draw_sprites(player, dir_x, dir_y, pitch, horizon, sprites, particles, lighting, ambient)
         if lines:
             draw_lines(self.framebuffer, self.depth, lines,
                        (player.x, player.y, player.eye_z, dir_x, dir_y, pitch, horizon, self.focal))
         pygame.surfarray.blit_array(self.surface, self.framebuffer)
         return self.surface
 
-
-def color_rows(color):
-    """A sprite's color as draw_sprites takes it: 12 numbers, three rows of (r, g, b, add) (see mopowa.py), from those
-    or from 9, a 3 x 3 matrix (particles.color_matrix) that adds nothing."""
-    if len(color) == 12:
-        return color
-    return tuple(color[0:3]) + (0.0,) + tuple(color[3:6]) + (0.0,) + tuple(color[6:9]) + (0.0,)
+    def _draw_sprites(self, player, dir_x, dir_y, pitch, horizon, sprites, particles, lighting, ambient):
+        """Pack the sprites (tuples, see draw) and the particles (arrays) together, farthest first, and draw them."""
+        n = len(sprites)
+        cols = np.array([tuple(s[:8]) + (0.0, 1.0, 0.0)[len(s) - 5:] for s in sprites], np.float64).reshape(-1, 8)
+        colors = np.array([color_rows(s[8] if len(s) > 8 and s[8] is not None else IDENTITY)
+                           for s in sprites], np.float64).reshape(-1, 3, 4)
+        faces = np.array([s[9] if len(s) > 9 and s[9] is not None else math.nan for s in sprites], np.float64)
+        spans = np.array([s[10] if len(s) > 10 else (1, 1) for s in sprites], np.int64).reshape(-1, 2)
+        soft = np.zeros(n, np.bool_)
+        if particles is not None:
+            m = len(particles.x)
+            more = np.zeros((m, 8), np.float64)
+            more[:, 0], more[:, 1], more[:, 2], more[:, 3] = particles.x, particles.y, particles.z, particles.size
+            more[:, 4], more[:, 6], more[:, 7] = particles.tile, particles.alpha, particles.glow
+            cols = np.concatenate([cols, more])
+            colors = np.concatenate([colors, particles.colors])
+            faces = np.concatenate([faces, np.full(m, math.nan)])
+            spans = np.concatenate([spans, np.ones((m, 2), np.int64)])
+            soft = np.concatenate([soft, np.ones(m, np.bool_)])
+        if not len(cols):
+            return
+        # (a stable sort: sprites as far away as each other keep the order they were given in)
+        order = np.argsort(-((cols[:, 0] - player.x) ** 2 + (cols[:, 1] - player.y) ** 2), kind="stable")
+        cols, colors, faces, soft = cols[order], np.ascontiguousarray(colors[order]), faces[order], soft[order]
+        spans = np.maximum(spans[order], 1)
+        xs, ys, zs, sizes = (np.ascontiguousarray(cols[:, i]) for i in range(4))
+        lit = np.zeros((len(cols), 3), np.float64)
+        if lighting is not None:
+            sprite_light(xs, ys, zs, sizes, lighting.lights, lighting.vis, lighting.occluder, lit)
+        draw_sprites(self.framebuffer, self.depth, player.x, player.y, player.eye_z, dir_x, dir_y,
+                     pitch, horizon, self.focal, xs, ys, zs, sizes,
+                     np.clip(cols[:, 4], 0, len(self.textures) - 1).astype(np.int64),
+                     np.ascontiguousarray(cols[:, 5]), faces, np.ascontiguousarray(cols[:, 6]), lit,
+                     np.ascontiguousarray(cols[:, 7]), colors, ambient, self.textures, MAX_DEPTH, FOG_DIST,
+                     np.ascontiguousarray(spans[:, 0]), np.ascontiguousarray(spans[:, 1]), ATLAS_COLUMNS, soft)
 
 
 def fit_rect(window_size, logical=(WIDTH, HEIGHT)):

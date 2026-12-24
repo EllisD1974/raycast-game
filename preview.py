@@ -181,8 +181,9 @@ class Preview:
 
     def render(self):
         """The current view as a WIDTH x HEIGHT surface (the same picture the game would draw)."""
-        sprites = (self.items.sprites() if self.items else []) + (self.particles.sprites() if self.particles else [])
+        sprites = self.items.sprites() if self.items else []
         lighting = None
         if self.lights is not None:
             lighting = self.lights.prepare((self.player.x, self.player.y, self.player.eye_z), self.particles)
-        return self.renderer.draw(self.world, self.player, sprites, lighting)
+        return self.renderer.draw(self.world, self.player, sprites, lighting,
+                                  particles=self.particles.sprite_arrays() if self.particles else None)
