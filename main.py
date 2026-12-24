@@ -780,7 +780,10 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             draw_chat(picture, session.chat.shown(everything=typing is not None), typing, session.level,
                       suggestions(typing.base, session.level, session.player_names()) if typing is not None else ())
             if times_font is not None:
-                times.draw(picture, times_font, pacer.fps)
+                notes = [f"{'enemies':<9}{len(view.enemies):6d}"] if hasattr(view, "enemies") else []
+                if session.particles is not None:
+                    notes.append(f"{'particles':<9}{session.particles.count():6d}")
+                times.draw(picture, times_font, pacer.fps, notes)
             overlay = None
             if menu.open or buy.open:
                 overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)

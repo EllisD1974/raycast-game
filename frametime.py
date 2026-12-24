@@ -127,12 +127,13 @@ class FrameTimes:
         return [(stage, sum(f.get(stage, 0.0) for f in self.frames) / n * 1000,
                  max(f.get(stage, 0.0) for f in self.frames) * 1000) for stage in self.order]
 
-    def draw(self, picture, font, fps):
-        """The timings in a panel at the picture's top right: each stage's average and worst, with a bar."""
+    def draw(self, picture, font, fps, notes=()):
+        """The timings in a panel at the picture's top right: each stage's average and worst, with a bar, and the
+        lines of `notes` (counts of things, say) under them."""
         rows = self.rows()
         line = font.get_linesize()
         left = font.size("x" * 23)[0] + 8                   # (where the bars start, after the numbers)
-        panel = pygame.Surface((left + BAR_WIDTH + 6, line * (len(rows) + 2) + 6), pygame.SRCALPHA)
+        panel = pygame.Surface((left + BAR_WIDTH + 6, line * (len(rows) + 2 + len(notes)) + 6), pygame.SRCALPHA)
         panel.fill(PANEL)
         panel.blit(font.render(f"{fps:5.0f} fps     avg   worst", True, TEXT), (4, 3))
         for i, (stage, average, worst) in enumerate(rows):
@@ -143,4 +144,6 @@ class FrameTimes:
             pygame.draw.rect(panel, BAR, (left, y + 2, width, line - 4))
         total = sum(average for stage, average, _ in rows if stage != "wait")
         panel.blit(font.render(f"{'busy':<9}{total:6.2f} ms", True, TEXT), (4, 3 + line * (len(rows) + 1)))
+        for i, note in enumerate(notes):
+            panel.blit(font.render(note, True, TEXT), (4, 3 + line * (len(rows) + 2 + i)))
         picture.blit(panel, (picture.get_width() - panel.get_width() - 4, 4))
