@@ -40,6 +40,8 @@ class Player:
     pitch: float = 0.0          # radians; positive looks up. Only affects the view
     crouched: bool = False      # holding Ctrl: the body is CROUCH_HEIGHT tall instead of PLAYER_HEIGHT
     view_h: float = PLAYER_HEIGHT   # the height the view follows: it moves to the body's height over a moment
+    walked: float = 0.0         # cells moved along the ground, all told (for the walking pictures: character.pose)
+    walking: bool = False       # whether the last step moved it along the ground
 
     @property
     def height(self):
@@ -200,6 +202,7 @@ def step(world, p, forward, strafe, turn, jump, dt, sprint=False, crouch=False, 
             p.vx, p.vy = p.vx * limit / moving, p.vy * limit / moving
 
     dx, dy = p.vx * dt, p.vy * dt
+    was_x, was_y = p.x, p.y
     if can_stand(world, p.x + dx, p.y, p.z, p.span, p.on_ground, height):   # axes separately: slide along walls
         p.x += dx
     else:
@@ -208,6 +211,8 @@ def step(world, p, forward, strafe, turn, jump, dt, sprint=False, crouch=False, 
         p.y += dy
     else:
         p.vy = 0.0
+    moved = math.hypot(p.x - was_x, p.y - was_y) if p.on_ground else 0.0
+    p.walked, p.walking = p.walked + moved, moved > 0.0
 
     span = world.span_at(p.x, p.y, p.z, p.span, p.on_ground)       # the floor under the center
     if span < 0:                                    # nowhere to stand (should not happen)

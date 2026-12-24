@@ -9,7 +9,7 @@ import random
 from dataclasses import dataclass, field
 
 from bomb import Round
-from character import PICTURES, SHIRTS, VIEWS, character_view
+from character import PICTURES, SHIRTS, VIEWS, character_view, pose
 from constants import MOVE_SPEED, PLAYER_HEIGHT
 from entities import Entities, PlayerStats
 from explosions import blast_results
@@ -138,11 +138,12 @@ def eye(body):
     return body.x, body.y, body.eye_z
 
 
-def character_tile_for(first_tile, player_id, viewer_angle=None, angle=None, crouched=False):
+def character_tile_for(first_tile, player_id, viewer_angle=None, angle=None, posed=0):
     """The picture of a player seen by someone else: the shirt color follows their id, the side shown
-    which way they face (`angle`) as seen looking along `viewer_angle` (the front if either is unknown)."""
+    which way they face (`angle`) as seen looking along `viewer_angle` (the front if either is unknown), the pose
+    `posed` (character.pose: standing, crouching or a step of walking)."""
     view = 0 if viewer_angle is None or angle is None else character_view(viewer_angle, angle)
-    return first_tile + (player_id % len(SHIRTS)) * PICTURES + (VIEWS if crouched else 0) + view
+    return first_tile + (player_id % len(SHIRTS)) * PICTURES + posed * VIEWS + view
 
 
 def clean_name(text):
@@ -197,9 +198,10 @@ def hit_tint(hit):
 
 def character_sprite(body, first_tile, player_id, viewer_angle=None, hit=0.0):
     """(x, y, z, size, tile) of a player seen by someone else, tinted red while `hit` (see hit_tint) lasts. A crouching
-    player is drawn with the crouching pictures, on the same size of sprite (the figure in them is shorter)."""
-    sprite = (body.x, body.y, body.z, PLAYER_HEIGHT,
-              character_tile_for(first_tile, player_id, viewer_angle, body.angle, body.crouched))
+    player is drawn with the crouching pictures, on the same size of sprite (the figure in them is shorter), a walking
+    one with the walking pictures (character.pose)."""
+    sprite = (body.x, body.y, body.z, PLAYER_HEIGHT, character_tile_for(
+        first_tile, player_id, viewer_angle, body.angle, pose(body.crouched, body.walked, body.walking)))
     tint = hit_tint(hit)
     return sprite if tint is None else sprite + (0.0, 1.0, 0.0, tint)
 

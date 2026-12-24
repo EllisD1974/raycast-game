@@ -45,7 +45,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from numba import njit
 
-from character import ENEMY_SHIRT, PICTURES, SHIRTS, VIEWS, character_view, sheet_names
+from character import ENEMY_SHIRT, PICTURES, SHIRTS, STRIKE, VIEWS, WINDUP, character_view, pose, sheet_names
 from constants import CROUCH_MULTIPLIER, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS
 from mapfile import ENEMY_SPAWN, MAX_MONEY, POWER_UP_LABELS, POWER_UPS, Enemy, curve_at
 from entities import lose_perks
@@ -58,6 +58,7 @@ from physics import CORNER_ARRAY, Player, _can_stand, spawn_at, step
 RETHINK = 0.25                  # seconds between an enemy looking again at who to chase
 SHIRT = ENEMY_SHIRT             # the character pictures' shirt color enemies are drawn in (green)
 HIT_FLASH = 0.25                # seconds an enemy shows red after being hurt
+STRIKE_SHOWN = 0.25             # seconds an enemy is drawn striking after an attack lands (or misses)
 CROWD = 0.9                     # how hard enemies closer than their two radii push apart (share of the overlap a step)
 NOTE_TIME = 3.0                 # seconds a message stays on screen
 NO_WAY = 1e9                    # the cost of chasing a player there is no way to
@@ -103,6 +104,7 @@ class EnemyState:
     attack_left: float = 0.0    # seconds until that attack lands
     cooldown: float = 0.0       # seconds until it can start another attack
     hit: float = 0.0            # seconds left of showing red
+    struck: float = 0.0         # seconds left of showing it strike (STRIKE_SHOWN)
     tear: float = 0.0           # seconds into tearing the next board off a barricade
 
 
@@ -119,7 +121,7 @@ class ZombieView:
     left: int = 0                                   # enemies of this round still to kill (in the map or to come)
     message: str = ""
     message_left: float = 0.0
-    enemies: list = field(default_factory=list)     # [kind, x, y, z, angle, red] each
+    enemies: list = field(default_factory=list)     # [kind, x, y, z, angle, red, pose (character.pose)] each
     downed: dict = field(default_factory=dict)      # player id -> (seconds until they bleed out, x, y, z, name)
     revives: dict = field(default_factory=dict)     # downed player id -> (reviver's id, seconds of reviving done)
     boards: list = field(default_factory=list)      # boards left on each group of barricades (barricade_groups)
@@ -147,8 +149,8 @@ class ZombieView:
         return {"mode": self.mode, "alive": sorted(self.alive), "number": self.number, "phase": self.phase,
                 "clock": round(self.clock, 2), "left": self.left, "msg": self.message,
                 "msg_left": round(self.message_left, 2), "crawl": self.crawl,
-                "enemies": [[kind, round(x, 3), round(y, 3), round(z, 3), round(angle, 2), round(red, 2)]
-                            for kind, x, y, z, angle, red in self.enemies],
+                "enemies": [[kind, round(x, 3), round(y, 3), round(z, 3), round(angle, 2), round(red, 2), posed]
+                            for kind, x, y, z, angle, red, posed in self.enemies],
                 "downed": [[pid, round(left, 2), round(x, 3), round(y, 3), round(z, 3), name]
                            for pid, (left, x, y, z, name) in sorted(self.downed.items())],
                 "revives": [[pid, reviver, round(done, 2)] for pid, (reviver, done) in sorted(self.revives.items())],
@@ -165,8 +167,8 @@ class ZombieView:
     def from_dict(cls, data, teams=None):
         """The view in a snapshot; None if it is not one (it came off the network)."""
         try:
-            enemies = [(int(kind), float(x), float(y), float(z), float(angle), float(red))
-                       for kind, x, y, z, angle, red in data["enemies"]]
+            enemies = [(int(kind), float(x), float(y), float(z), float(angle), float(red), int(posed))
+                       for kind, x, y, z, angle, red, posed in data["enemies"]]
             downed = {int(pid): (float(left), float(x), float(y), float(z), str(name)[:32])
                       for pid, left, x, y, z, name in data["downed"]}
             revives = {int(pid): (int(reviver), float(done)) for pid, reviver, done in data["revives"]}
@@ -367,12 +369,12 @@ def enemy_tint(color, red):
     return tuple(o + (t - o) * red for o, t in zip(own, HIT_TINT))
 
 
-def enemy_tile(first_tile, enemy, viewer_angle=None, angle=None):
-    """The picture of an enemy facing `angle` seen looking along `viewer_angle`: from its kind's sprite sheet, which
-    follows the players' pictures (character.sheet_tiles); without one here, the players' character in SHIRT's
-    color."""
+def enemy_tile(first_tile, enemy, viewer_angle=None, angle=None, posed=0):
+    """The picture of an enemy facing `angle` seen looking along `viewer_angle`, in pose `posed` (character.pose):
+    from its kind's sprite sheet, which follows the players' pictures (character.sheet_tiles); without one here, the
+    players' character in SHIRT's color."""
     view = 0 if viewer_angle is None or angle is None else character_view(viewer_angle, angle)
-    return _sheet_tile(first_tile, enemy.sheet) + view
+    return _sheet_tile(first_tile, enemy.sheet) + posed * VIEWS + view
 
 
 @functools.lru_cache(maxsize=None)
@@ -398,17 +400,18 @@ def kind_looks(level, first_tile):
 
 
 def enemy_sprites(level, enemies, first_tile, viewer_angle=None):
-    """The renderer's sprites of `enemies` ([kind, x, y, z, angle, red] each, see ZombieView) seen by someone looking
-    along `viewer_angle`: pictures from the kind's sprite sheet (enemy_tile), as tall as the kind, tinted its
+    """The renderer's sprites of `enemies` ([kind, x, y, z, angle, red, pose] each, see ZombieView) seen by someone
+    looking along `viewer_angle`: pictures from the kind's sprite sheet (enemy_tile), as tall as the kind, tinted its
     color."""
     if first_tile is None:
         return []
     looks, kinds = kind_looks(level, first_tile), enemy_kinds(level)
     out = []
-    for kind, x, y, z, angle, red in enemies:
+    for kind, x, y, z, angle, red, posed in enemies:
         if not 0 <= kind < len(looks):
             continue
         tile, height, tint = looks[kind]
+        tile += int(posed) * VIEWS
         if viewer_angle is not None and angle is not None:
             tile += character_view(viewer_angle, angle)
         if red > 0.0:
@@ -423,12 +426,12 @@ def enemy_arrays(level, enemies, first_tile, viewer_angle=None):
     if first_tile is None or not len(enemies):
         return None
     looks, kinds = kind_looks(level, first_tile), enemy_kinds(level)
-    shown = np.array(enemies, np.float64).reshape(-1, 6)
+    shown = np.array(enemies, np.float64).reshape(-1, 7)
     kind = shown[:, 0].astype(np.int64)
     shown, kind = shown[(kind >= 0) & (kind < len(looks))], kind[(kind >= 0) & (kind < len(looks))]
     if not len(kind):
         return None
-    tiles = np.array([tile for tile, _, _ in looks], np.int64)[kind]
+    tiles = np.array([tile for tile, _, _ in looks], np.int64)[kind] + shown[:, 6].astype(np.int64) * VIEWS
     if viewer_angle is not None:                    # (character_view, for all of them)
         turn = (shown[:, 4] - viewer_angle - math.pi) % math.tau
         tiles += np.round(turn / (math.tau / VIEWS)).astype(np.int64) % VIEWS
@@ -1113,6 +1116,7 @@ class ZombieRound:
         for enemy in list(self.enemies.values()):
             kind = enemy_kinds(level)[enemy.kind]
             enemy.hit = max(0.0, enemy.hit - dt)
+            enemy.struck = max(0.0, enemy.struck - dt)
             enemy.cooldown = max(0.0, enemy.cooldown - dt)
             self.choose_target(enemy, kind, dt)
             target = game.players.get(enemy.target)
@@ -1127,7 +1131,7 @@ class ZombieRound:
                                 and enemy.target not in self.grace and enemy.target in self.standing()):
                             game.hurt(enemy.target, attack.damage)
                         enemy.cooldown = attack.cooldown if attack is not None else 0.0
-                        enemy.attack = None
+                        enemy.attack, enemy.struck = None, STRIKE_SHOWN
                 else:
                     ready = next((i for i, a in enumerate(kind.attacks) if self.reach(enemy, kind, a, body)), None)
                     if ready is not None and enemy.cooldown <= 0:
@@ -1162,9 +1166,20 @@ class ZombieRound:
             body.x, body.y = x, y
 
     def shown_enemies(self):
-        """[kind, x, y, z, angle, red] of every enemy, as a ZombieView carries them."""
-        return [(e.kind, e.body.x, e.body.y, e.body.z, e.body.angle, min(1.0, e.hit / HIT_FLASH))
+        """[kind, x, y, z, angle, red, pose] of every enemy, as a ZombieView carries them."""
+        return [(e.kind, e.body.x, e.body.y, e.body.z, e.body.angle, min(1.0, e.hit / HIT_FLASH),
+                 enemy_pose(e))
                 for e in self.enemies.values()]
+
+
+def enemy_pose(enemy):
+    """Which of character.POSES an enemy (an EnemyState) is drawn in: striking for STRIKE_SHOWN after an attack lands,
+    winding up while it gets ready to (for its attack's windup), else as a player would be (walking or standing)."""
+    if enemy.struck > 0.0:
+        return STRIKE
+    if enemy.attack is not None:
+        return WINDUP
+    return pose(enemy.body.crouched, enemy.body.walked, enemy.body.walking)
 
 
 @njit(cache=True)

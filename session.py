@@ -45,6 +45,7 @@ from sound import MAX_FILE, MAX_FILES, VARIANT, fire_sound, level_sounds, sound_
 from sound import valid_event as valid_sound
 from zombies import (ZombieView, apply_boards, apply_doors, drop_sprites, enemy_arrays, enemy_sprites,
                      interact_sprites)
+from character import Strides
 from constants import CROUCH_HEIGHT, PLAYER_HEIGHT
 from game import (MAX_STEP_DT, NO_TEAM, Events, Inputs, PlayerState, character_sprite, character_tile_for, clean_name, speed_of,
                   eye, held_gun_sprites, move_body, shown_name, watchable_ids)
@@ -498,6 +499,7 @@ class ClientSession:
         self.kicks = {}                         # other player id -> (game time, kick of that gun it had left then)
         self.powered = set()                    # other player ids whose gun in hand is punched (mo-powa)
         self.looks = {}                         # other player id -> (tint, glow name) of that gun's mo-powa level
+        self.strides = Strides()                # how far each other player has walked as shown (their walking pictures)
         self.name = clean_name(name)            # what we want to be called (told to the host on joining)
         self.names = {}                         # player id -> (name, team), from the snapshots
         self.game_time = None                   # our estimate of the host's game time
@@ -827,7 +829,7 @@ class ClientSession:
                 x, y, z, *angle = interpolate(samples, shown_at)
                 body = sample_body(x, y, z, *angle)
                 tile = character_tile_for(self.character_tile, pid, self.me.body.angle, angle[0] if angle else None,
-                                          body.crouched)
+                                          self.strides.pose(pid, x, y, shown_at, body.crouched))
                 since, hit = self.hits.get(pid, (shown_at, 0.0))
                 sprite = character_sprite(body, self.character_tile, pid, hit=hit - max(0.0, shown_at - since))
                 sprites.append(sprite[:4] + (tile,) + sprite[5:])

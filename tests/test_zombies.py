@@ -580,7 +580,7 @@ def test_a_joiners_world_shows_the_boards_the_host_says_are_left():
 # ------------------------------------------------------------------ what players see
 
 def test_enemies_are_drawn_tinted_and_as_tall_as_their_kind():
-    from character import SHIRTS, sheet_names
+    from character import PICTURES, SHIRTS, sheet_names
     game = zombie_game(enemies=[Enemy(height=1.2, color=[255, 255, 255]), Enemy(name="B", color=[100, 200, 50])])
     go_live(game)
     play(game, 0.3)
@@ -588,12 +588,12 @@ def test_enemies_are_drawn_tinted_and_as_tall_as_their_kind():
     assert len(sprites) == 2
     for sprite in sprites:
         assert sprite[3] in (1.2, 0.8)
-        assert (sprite[4] - FIRST_CHARACTER) // 16 == len(SHIRTS) + sheet_names().index("zombie")   # its sheet
+        assert (sprite[4] - FIRST_CHARACTER) // PICTURES == len(SHIRTS) + sheet_names().index("zombie")   # its sheet
         assert (len(sprite) == 5) == (sprite[3] == 1.2)     # white: drawn as it is; else tinted
 
 
 def test_the_view_goes_over_the_network_and_back():
-    view = ZombieView({0, 2}, {}, 3, "live", 0.0, 12, "Round 3", 1.5, [(0, 1.5, 2.5, 0.0, 0.5, 0.25)],
+    view = ZombieView({0, 2}, {}, 3, "live", 0.0, 12, "Round 3", 1.5, [(0, 1.5, 2.5, 0.0, 0.5, 0.25, 2)],
                       downed={2: (12.5, 3.5, 4.5, 0.0, "Sam")}, revives={2: (0, 1.25)}, boards=[3, 0],
                       repairs={0: (1, 0.5)}, crawl=0.8)
     again = ZombieView.from_dict(json.loads(json.dumps(view.to_dict())))
@@ -638,7 +638,7 @@ def test_an_enemy_is_drawn_from_its_kinds_sprite_sheet():
     assert enemy_tile(FIRST_CHARACTER, Enemy(sheet=""), 0.0, 0.0) == player_look
     assert enemy_tile(FIRST_CHARACTER, Enemy(sheet="not here"), 0.0, 0.0) == player_look
     level = zombie_level(enemies=[Enemy(sheet="")])
-    drawn = enemy_sprites(level, [[0, 5.5, 5.5, 0.0, 0.0, 0.0]], FIRST_CHARACTER, 0.0)
+    drawn = enemy_sprites(level, [[0, 5.5, 5.5, 0.0, 0.0, 0.0, 0]], FIRST_CHARACTER, 0.0)
     assert drawn[0][4] == player_look
 
 
