@@ -41,6 +41,9 @@ ZombieRound.view() and sends it to joiners as a dict.
 import math
 from dataclasses import dataclass, field, replace
 
+import numpy as np
+from numba import njit
+
 from character import ENEMY_SHIRT, PICTURES, SHIRTS, character_view, sheet_names
 from constants import CROUCH_MULTIPLIER, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS
 from mapfile import ENEMY_SPAWN, MAX_MONEY, POWER_UP_LABELS, POWER_UPS, Enemy, curve_at
@@ -48,7 +51,7 @@ from entities import lose_perks
 from logic import Logic
 from mapfile import pickup_name
 from pathing import Pathing, STRAIGHT
-from physics import Player, can_stand, spawn_at, step
+from physics import CORNER_ARRAY, Player, _can_stand, spawn_at, step
 
 RETHINK = 0.25                  # seconds between an enemy looking again at who to chase
 SHIRT = ENEMY_SHIRT             # the character pictures' shirt color enemies are drawn in (green)
@@ -1088,30 +1091,80 @@ class ZombieRound:
 
     def crowd(self, world):
         """Push enemies that overlap apart (only where they can stand), so a crowd spreads out instead of piling into
-        one spot. Neighbors are found by cell, so it is not every enemy against every other."""
-        cells = {}
-        for enemy in self.enemies.values():
-            cells.setdefault((math.floor(enemy.body.x), math.floor(enemy.body.y)), []).append(enemy)
-        for (cx, cy), here in cells.items():
-            near = [e for dx in (-1, 0, 1) for dy in (-1, 0, 1) for e in cells.get((cx + dx, cy + dy), ())]
-            for a in here:
-                for b in near:
-                    if b.ident <= a.ident or abs(a.body.z - b.body.z) > 0.5:
-                        continue
-                    dx, dy = b.body.x - a.body.x, b.body.y - a.body.y
-                    distance = math.hypot(dx, dy)
-                    overlap = a.body.radius + b.body.radius - distance
-                    if overlap <= 0:
-                        continue
-                    if distance < 1e-6:
-                        dx, dy, distance = 1.0, 0.0, 1.0
-                    push = overlap * CROWD / 2
-                    for body, sign in ((a.body, -1), (b.body, 1)):
-                        nx, ny = body.x + sign * dx / distance * push, body.y + sign * dy / distance * push
-                        if can_stand(world, nx, ny, body.z, body.span, body.on_ground, body.height):
-                            body.x, body.y = nx, ny
+        one spot. Neighbors are found by cell, so it is not every enemy against every other (see _crowd)."""
+        bodies = [e.body for e in self.enemies.values()]
+        if len(bodies) < 2:
+            return
+        xs = np.array([b.x for b in bodies], np.float64)
+        ys = np.array([b.y for b in bodies], np.float64)
+        _crowd(xs, ys, np.array([b.z for b in bodies], np.float64),
+               np.array([b.radius for b in bodies], np.float64), np.array([b.height for b in bodies], np.float64),
+               np.array([-1 if b.span is None else b.span for b in bodies], np.int64),
+               np.array([b.on_ground for b in bodies], np.bool_),
+               np.array([e.ident for e in self.enemies.values()], np.int64), CROWD, CORNER_ARRAY,
+               *world.move_arrays())
+        for body, x, y in zip(bodies, xs.tolist(), ys.tolist()):
+            body.x, body.y = x, y
 
     def shown_enemies(self):
         """[kind, x, y, z, angle, red] of every enemy, as a ZombieView carries them."""
         return [(e.kind, e.body.x, e.body.y, e.body.z, e.body.angle, min(1.0, e.hit / HIT_FLASH))
                 for e in self.enemies.values()]
+
+
+@njit(cache=True)
+def _crowd(xs, ys, zs, radius, height, span, grounded, ident, share, corners, blocked, wall_on, span_on, floor_plane,
+           ceil_plane, barrier, team, has_barriers, pane_block, mover_block):
+    """ZombieRound.crowd, compiled: push the bodies (xs, ys moved in place) that overlap apart, by `share` of the
+    overlap between them, each only where it can stand (span -1 for none; the rest as World.move_arrays gives them).
+    The bodies are put in cells by where they start; the cells are gone through in the order their first body comes,
+    each body in one against those in it and the eight around with a higher ident, as they stand by then."""
+    n = xs.shape[0]
+    cx = np.empty(n, np.int64)
+    cy = np.empty(n, np.int64)
+    for i in range(n):
+        cx[i], cy[i] = int(math.floor(xs[i])), int(math.floor(ys[i]))
+    x0, y0 = cx.min() - 1, cy.min() - 1                      # a grid of the cells they are in, with a border
+    rows = cy.max() + 2 - y0
+    cells = (cx.max() + 2 - x0) * rows
+    cell = (cx - x0) * rows + (cy - y0)
+    count = np.zeros(cells + 1, np.int64)
+    for i in range(n):
+        count[cell[i] + 1] += 1
+    start = np.cumsum(count)                                 # the bodies in cell c: members[start[c]:start[c + 1]]
+    fill = start[:-1].copy()
+    members = np.empty(n, np.int64)
+    order = np.empty(n, np.int64)                            # the cells in the order their first body comes
+    cells_seen = 0
+    for i in range(n):
+        c = cell[i]
+        if fill[c] == start[c]:
+            order[cells_seen] = c
+            cells_seen += 1
+        members[fill[c]] = i
+        fill[c] += 1
+    for k in range(cells_seen):
+        c = order[k]
+        for m in range(start[c], start[c + 1]):
+            a = members[m]
+            for ox in range(-1, 2):
+                for oy in range(-1, 2):
+                    near = c + ox * rows + oy
+                    for mb in range(start[near], start[near + 1]):
+                        b = members[mb]
+                        if ident[b] <= ident[a] or abs(zs[a] - zs[b]) > 0.5:
+                            continue
+                        dx, dy = xs[b] - xs[a], ys[b] - ys[a]
+                        distance = math.hypot(dx, dy)
+                        overlap = radius[a] + radius[b] - distance
+                        if overlap <= 0:
+                            continue
+                        if distance < 1e-6:
+                            dx, dy, distance = 1.0, 0.0, 1.0
+                        push = overlap * share / 2
+                        for body, sign in ((a, -1.0), (b, 1.0)):
+                            nx, ny = xs[body] + sign * dx / distance * push, ys[body] + sign * dy / distance * push
+                            if _can_stand(nx, ny, zs[body], span[body], grounded[body], height[body], corners,
+                                          blocked, wall_on, span_on, floor_plane, ceil_plane, barrier, team,
+                                          has_barriers, pane_block, mover_block):
+                                xs[body], ys[body] = nx, ny

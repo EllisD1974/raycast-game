@@ -420,10 +420,12 @@ def render_scene(fb, px, py, eye_z, eye_span, dir_x, dir_y, plane_x, plane_y, ho
 
 
 @njit(cache=True, inline="always")
-def _sprite_column(fb, zb, x, i, tex, tx, ytop, ybot, depth, height, tsize, textures, sp_rows, atlas_cols, alpha_of,
-                   sp_color, plain, lit, zs, track):
+def _sprite_column(fb, zb, cover, opaque, x, i, tex, tx, ytop, ybot, depth, height, tsize, textures, sp_rows,
+                   atlas_cols, alpha_of, sp_color, plain, lit, zs, track):
     """Draw texture column tx of sprite i in screen column x, between rows ytop and ybot, where it is nearer
-    than what is drawn there. `tex` is the tile of its top row that column is in; a sprite sp_rows[i] tiles high
+    than what is drawn there and no sprite after it (cover[x, y] > i) is solid: with `opaque` only its solid pixels,
+    marking them as covered by sprite i, else only its see-through ones (see draw_sprites). `tex` is the tile of its
+    top row that column is in; a sprite sp_rows[i] tiles high
     goes on down the atlas (atlas_cols tiles a row) into the tiles under it. alpha_of[i] is how solid it is drawn,
     and plain[i] says its color matrix (sp_color[i]) leaves its colors as they are, so that is skipped. With `track`,
     each pixel it covers at least half is marked in zs as being at its depth (what stands in front of the soft sprites
@@ -437,14 +439,21 @@ def _sprite_column(fb, zb, x, i, tex, tx, ytop, ybot, depth, height, tsize, text
     for r in range(max(0, int(math.ceil(ytop))), min(height, int(math.ceil(ybot)))):
         if depth >= zb[x, r]:
             continue
+        covered = cover[x, r] > i
+        if covered and not track:
+            continue
         gy = min(tall - 1, int((r + 0.5 - ytop) * scale))
         t, ty = min(last, tex + (gy // tsize) * atlas_cols), gy % tsize
         alpha = textures[t, ty, tx, 3]
         if alpha == 0:
             continue
         a = alpha * solid
-        if a < MIN_ALPHA:
-            continue                                         # (too faint to change the pixel)
+        if a < MIN_ALPHA or (a >= 1.0) != opaque:
+            continue                                         # (too faint to change the pixel, or the other pass's)
+        if track and a >= 0.5 and depth < zs[x, r]:
+            zs[x, r] = depth
+        if covered:
+            continue                                         # (only marked in zs, as it would be if it were drawn)
         tr, tg, tb = (np.float64(textures[t, ty, tx, 0]), np.float64(textures[t, ty, tx, 1]),
                       np.float64(textures[t, ty, tx, 2]))
         if is_plain:
@@ -457,10 +466,9 @@ def _sprite_column(fb, zb, x, i, tex, tx, ytop, ybot, depth, height, tsize, text
             cb = min(255.0, max(0.0, sp_color[i, 2, 0] * tr + sp_color[i, 2, 1] * tg + sp_color[i, 2, 2] * tb
                                   + sp_color[i, 2, 3]))
         cr, cg, cb = min(255.0, cr * lr), min(255.0, cg * lg), min(255.0, cb * lb)
-        if track and a >= 0.5 and depth < zs[x, r]:
-            zs[x, r] = depth
-        if a >= 1.0:
+        if opaque:
             fb[x, r, 0], fb[x, r, 1], fb[x, r, 2] = np.uint8(cr), np.uint8(cg), np.uint8(cb)
+            cover[x, r] = i
         else:
             keep = 1.0 - a
             fb[x, r, 0] = np.uint8(cr * a + fb[x, r, 0] * keep)
@@ -594,8 +602,14 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
         if halved[i] and col1[i] > col0[i]:
             track = True
     zs = zb.copy() if track else np.empty((1, 1), zb.dtype)     # the depth of the sprites drawn at full size too
+    # Drawn in two passes, to the same picture as drawing them one after another, farthest first: their solid pixels
+    # last first, each marking which sprite covers it (cover), so the pixels of the ones before that it hides are not
+    # drawn at all (in a crowd, most of them); then their see-through pixels first first, where no later one is solid.
+    cover = np.full(zb.shape, -1, np.int32)
     for x in prange(width):
-        for i in range(n):
+        for p in range(2 * n):
+            solid = p < n
+            i = n - 1 - p if solid else p - n
             if x < col0[i] or x >= col1[i] or halved[i]:
                 continue
             across = (x + 0.5 - left[i]) / across_width[i]
@@ -614,8 +628,8 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
                 gx = min(sp_cols[i] * tsize - 1, max(0, int(across * sp_cols[i] * tsize)))
                 ytop, ybot, depth = tops[i], bottoms[i], depths[i]
             if ybot > ytop:
-                _sprite_column(fb, zb, x, i, sp_tex[i] + gx // tsize, gx % tsize, ytop, ybot, depth, height, tsize,
-                               textures, sp_rows, atlas_cols, alpha_of, sp_color, plain, lit, zs, track)
+                _sprite_column(fb, zb, cover, solid, x, i, sp_tex[i] + gx // tsize, gx % tsize, ytop, ybot, depth,
+                               height, tsize, textures, sp_rows, atlas_cols, alpha_of, sp_color, plain, lit, zs, track)
     if track:
         _soft_pass(fb, zs, halved, col0, col1, left, across_width, behind, tops, bottoms, depths, sp_tex, sp_cols,
                    sp_rows, atlas_cols, textures, alpha_of, sp_color, plain, lit)
