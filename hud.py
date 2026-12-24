@@ -71,6 +71,34 @@ CHAT_BOTTOM = HEIGHT - 120             # the chat's newest row ends here (the li
 CHAT_SUGGESTIONS = 5                   # a command's suggestions shown under the line being typed at once
 
 
+MAX_KEPT = 512                         # pictures of text (and of the weapon list's guns) kept, before starting again
+_texts = {}                            # (font, text, color) -> its picture
+_strip_looks = {}                      # (a gun's picture, alpha) -> (that picture faded, its shadow)
+
+
+def rendered(font, words, color):
+    """The picture of `words` in `font` and `color` (antialiased), made once and kept: the HUD draws the same few
+    words every frame."""
+    key = (font, words, color)
+    shown = _texts.get(key)
+    if shown is None:
+        if len(_texts) >= MAX_KEPT:
+            _texts.clear()
+        shown = _texts[key] = font.render(words, True, color)
+    return shown
+
+
+def wash(picture, color, alpha):
+    """Lay `color` over the whole picture, `alpha` (0 to 255) strong: two fills, the picture dimmed by what of it shows
+    through and the color added (much quicker than blending a see-through surface over it)."""
+    alpha = max(0, min(255, round(alpha)))
+    if alpha <= 0:
+        return
+    keep = 255 - alpha
+    picture.fill((keep, keep, keep), special_flags=pygame.BLEND_RGB_MULT)
+    picture.fill(tuple(c * alpha // 255 for c in color), special_flags=pygame.BLEND_RGB_ADD)
+
+
 def draw_names(picture, font, renderer, viewer, labels, team):
     """Each other player's name floating over their head: white for a teammate of `team`, red for anyone else.
     A name is hidden when a wall or floor stands between the viewer and that player's head, and far away."""
@@ -89,11 +117,11 @@ def draw_names(picture, font, renderer, viewer, labels, team):
         if 0 <= cx < width and 0 <= cy < height and depths[cx, cy] < head[2] - 0.15:
             continue                                                       # something is in front of them
         color = NAME_TEAMMATE if same_team(team, their_team) else NAME_OPPONENT
-        label = font.render(name, True, color)
+        label = rendered(font, name, color)
         left, top = int(column - label.get_width() / 2), int(row - label.get_height())
         if top + label.get_height() < 0 or top > height or left + label.get_width() < 0 or left > width:
             continue
-        picture.blit(font.render(name, True, SHADOW), (left + 1, top + 1))
+        picture.blit(rendered(font, name, SHADOW), (left + 1, top + 1))
         picture.blit(label, (left, top))
 
 
@@ -109,9 +137,7 @@ def draw_hurt(picture, flash):
     """Lay a see-through red over the picture, `flash` (0 to 1) of HURT_ALPHA strong."""
     if flash <= 0.0:
         return
-    veil = pygame.Surface(picture.get_size(), pygame.SRCALPHA)
-    veil.fill((*HURT_COLOR, round(HURT_ALPHA * flash)))
-    picture.blit(veil, (0, 0))
+    wash(picture, HURT_COLOR, HURT_ALPHA * flash)
 
 
 def draw_smoke(picture, smoke):
@@ -119,9 +145,7 @@ def draw_smoke(picture, smoke):
     or None for none."""
     if smoke is None or smoke[3] <= 0.0:
         return
-    veil = pygame.Surface(picture.get_size(), pygame.SRCALPHA)
-    veil.fill((*smoke[:3], round(255 * min(1.0, smoke[3]))))
-    picture.blit(veil, (0, 0))
+    wash(picture, smoke[:3], 255 * min(1.0, smoke[3]))
 
 
 def draw_blind(picture, left):
@@ -129,13 +153,11 @@ def draw_blind(picture, left):
     strength = blind_strength(left)
     if strength <= 0.0:
         return
-    veil = pygame.Surface(picture.get_size(), pygame.SRCALPHA)
-    veil.fill((255, 255, 255, round(255 * strength)))
-    picture.blit(veil, (0, 0))
+    wash(picture, (255, 255, 255), 255 * strength)
 
 
-def shadowed(picture, font, text, pos, color=TEXT, center=False):
-    label, shade = font.render(text, True, color), font.render(text, True, SHADOW)
+def shadowed(picture, font, words, pos, color=TEXT, center=False):
+    label, shade = rendered(font, words, color), rendered(font, words, SHADOW)
     if center:
         pos = (pos[0] - label.get_width() // 2, pos[1])
     picture.blit(shade, (pos[0] + 1, pos[1] + 1))
@@ -451,6 +473,21 @@ def strip_offset(distance):
     return math.copysign(offset, distance)
 
 
+def strip_look(art, alpha):
+    """`art` (a gun's picture in the weapon list) faded to `alpha`, and its shadow: made once for each and kept."""
+    key = (art, alpha)
+    found = _strip_looks.get(key)
+    if found is None:
+        if len(_strip_looks) >= MAX_KEPT:
+            _strip_looks.clear()
+        faded = art.copy()
+        faded.set_alpha(alpha)
+        shade = pygame.mask.from_surface(faded).to_surface(setcolor=(0, 0, 0, round(160 * alpha / 255)),
+                                                           unsetcolor=(0, 0, 0, 0))
+        found = _strip_looks[key] = (faded, shade)
+    return found
+
+
 def draw_weapon_list(picture, tiles, inventory, middle):
     """The guns carried, as a column of their pictures at the right edge centered at `middle`: the one in hand
     biggest, the others shrinking and fading the further they are from it in the list, which scrolls smoothly as
@@ -478,10 +515,8 @@ def draw_weapon_list(picture, tiles, inventory, middle):
         fade = 1.0 if held else max(0.25, 0.75 * scale)
         art = gun_icon(tiles, state, round(STRIP_SLOT[0] * scale), round(STRIP_SLOT[1] * scale * 0.8))
         if art is None:                                     # (no picture: its name, small)
-            art = small.render(state.gun.name, True, HIGHLIGHT if held else DIM)
-        art = art.copy()
-        art.set_alpha(round(255 * fade))
-        shade = pygame.mask.from_surface(art).to_surface(setcolor=(0, 0, 0, round(160 * fade)), unsetcolor=(0, 0, 0, 0))
+            art = rendered(small, state.gun.name, HIGHLIGHT if held else DIM)
+        art, shade = strip_look(art, round(255 * fade))
         place = art.get_rect(midright=(right, round(y)))
         picture.blit(shade, place.move(1, 1))
         picture.blit(art, place)
@@ -569,7 +604,7 @@ def draw_throwables(picture, tiles, inventory, level):
                 art = pygame.transform.scale(tile.subsurface(box), (max(1, round(box.w * scale)),
                                                                     max(1, round(box.h * scale))))
         if art is None:
-            art = small.render(name, True, HIGHLIGHT)
+            art = rendered(small, name, HIGHLIGHT)
         if name != chosen:
             art = art.copy()
             art.set_alpha(110)

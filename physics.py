@@ -2,8 +2,13 @@
 import math
 from dataclasses import dataclass
 
+import numpy as np
+from numba import njit
+
 from constants import (CROUCH_HEIGHT, CROUCH_MULTIPLIER, CROUCH_VIEW_SPEED, EYE_HEIGHT, GRAVITY, JUMP_SPEED,
                        MAX_PITCH_DEG, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS, SPRINT_MULTIPLIER, STEP_HEIGHT)
+from raykernel import plane_z
+from world import span_at
 
 EPS = 1e-6
 # The player's box is a hair smaller than PLAYER_RADIUS, so a box that merely touches an edge
@@ -12,6 +17,7 @@ EPS = 1e-6
 SKIN = 1e-3
 CORNERS = tuple((ox, oy) for ox in (-(PLAYER_RADIUS - SKIN), PLAYER_RADIUS - SKIN)
                 for oy in (-(PLAYER_RADIUS - SKIN), PLAYER_RADIUS - SKIN))
+CORNER_ARRAY = np.array(CORNERS, np.float64)
 
 MAX_PITCH = math.radians(MAX_PITCH_DEG)
 AIR_ACCEL = 15.0            # cells/s^2 the player can steer toward the keys in the air
@@ -66,6 +72,9 @@ def can_stand(world, x, y, z, span=None, grounded=True, height=PLAYER_HEIGHT):
     a floor no higher than a step above the feet, and room for the player's `height`. Which
     floor a corner stands on depends on z and the floor the player is on (see World.span_at),
     so the player walks under an upper floor at z = 0 and on top of it at its own height."""
+    if hasattr(world, "move_arrays"):
+        return _can_stand(float(x), float(y), float(z), -1 if span is None else int(span), bool(grounded),
+                          float(height), CORNER_ARRAY, *world.move_arrays())
     for ox, oy in CORNERS:
         s = world.span_at(x + ox, y + oy, z, span, grounded)
         if s < 0:
@@ -231,3 +240,23 @@ def step(world, p, forward, strafe, turn, jump, dt, sprint=False, crouch=False, 
 
     if p.on_ground and not can_stand(world, p.x, p.y, p.z, p.span, True, height):
         push_out(world, p, dt)                      # wedged between a rising ramp and a ceiling edge
+
+
+@njit(cache=True)
+def _can_stand(x, y, z, span, grounded, height, corners, blocked, wall_on, span_on, floor_plane, ceil_plane, barrier,
+               team, has_barriers, pane_block, mover_block):
+    """can_stand, compiled (`span` -1 for none; the rest as World.move_arrays gives them)."""
+    for k in range(corners.shape[0]):
+        px, py = x + corners[k, 0], y + corners[k, 1]
+        s = span_at(px, py, z, span, grounded, blocked, wall_on, span_on, floor_plane, ceil_plane, barrier, team,
+                    has_barriers, pane_block, mover_block)
+        if s < 0:
+            return False
+        cx, cy = int(math.floor(px)), int(math.floor(py))
+        floor = plane_z(floor_plane, s, cx, cy, px - cx, py - cy)
+        ceiling = plane_z(ceil_plane, s, cx, cy, px - cx, py - cy)
+        if floor - z > STEP_HEIGHT + EPS:
+            return False
+        if ceiling - max(z, floor) < height:
+            return False
+    return True

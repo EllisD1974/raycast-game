@@ -17,6 +17,10 @@ grid of wall cells), and a pixel reads that grid around the spot just in front o
 blending the four nearest cells so the edge of a shadow is not blocky. It is a flat map of cells: floors above
 and below a light are not told apart, only the distance (so a light reaches through a slab a little).
 
+Most of the picture is usually out of reach of every light, and each light reaches only part of it, so the picture
+is cut into TILE x TILE pixel tiles and each tile is given the list of lights whose reach (a ball) can show in it
+(_tile_lights): a pixel looks only at its tile's lights, and in a tile no light reaches there is nothing to work out.
+
 lights is a float64 array, one row per light: x, y, z, red, green, blue (color * intensity, 0 to about 20) and
 radius. vis is float32 [light, cell row, cell column]; occluder is uint8 [cell row, cell column], 1 where a wall
 cell stops light.
@@ -34,6 +38,9 @@ BACK_OFF = 0.04          # how far in front of a surface the spot that is looked
 SIGHT_STEP = 0.2         # cells between the points checked along a line of sight
 LIGHT_STEP = 2           # pixels between the ones lighting is worked out for; those between are blended
 DEPTH_MATCH = 0.05       # a pixel is blended only from samples this close to its depth (as a fraction of it)
+TILE = 16                # pixels a side of the screen tiles each light is listed for (see _tile_lights)
+ALL = np.zeros(0, np.int64)     # (as _light_of's `listed`: every light, in order)
+NEAR = 0.05              # a light's reach coming closer to the camera than this may show anywhere in the picture
 
 
 @njit(cache=True)
@@ -56,12 +63,12 @@ def _can_see(lx, ly, tx, ty, occluder):
     return True
 
 
-@njit(cache=True)
+@njit(cache=True, parallel=True)
 def build_visibility(lights, occluder, vis):
     """Fill vis[i] (zeroed first) with 1 for each open map cell within light i's reach whose center it sees."""
     n = lights.shape[0]
     h, w = occluder.shape
-    for i in range(n):
+    for i in prange(n):
         vis[i, :, :] = 0.0
         lx, ly, radius = lights[i, 0], lights[i, 1], lights[i, 6]
         x0, x1 = max(0, int(math.floor(lx - radius)) - 1), min(w - 1, int(math.floor(lx + radius)) + 1)
@@ -106,8 +113,15 @@ def _soft(v):
 @njit(cache=True, inline="always")
 def _light_at(lights, vis, occluder, x, y, z, qx, qy):
     """(red, green, blue) light arriving at the world point (x, y, z), reading visibility at (qx, qy)."""
+    return _light_of(lights, vis, occluder, ALL, lights.shape[0], x, y, z, qx, qy)
+
+
+@njit(cache=True, inline="always")
+def _light_of(lights, vis, occluder, listed, count, x, y, z, qx, qy):
+    """_light_at from only the first `count` lights of `listed` (their indices, in order; ALL: all of them)."""
     r = g = b = 0.0
-    for i in range(lights.shape[0]):
+    for m in range(count):
+        i = listed[m] if listed.shape[0] > 0 else m
         dx, dy, dz = x - lights[i, 0], y - lights[i, 1], z - lights[i, 2]
         d2 = dx * dx + dy * dy + dz * dz
         r2 = lights[i, 6] * lights[i, 6]
@@ -128,16 +142,67 @@ def _light_at(lights, vis, occluder, x, y, z, qx, qy):
 def _pixel_light(x, y, depth, px, py, eye_z, fx, fy, fz, rx, ry, ux, uy, uz, horizon, focal, width,
                  lights, vis, occluder):
     """The light (r, g, b) falling on what pixel (x, y) shows, `depth` along its ray."""
+    return _pixel_light_of(x, y, depth, px, py, eye_z, fx, fy, fz, rx, ry, ux, uy, uz, horizon, focal, width,
+                           lights, vis, occluder, ALL, lights.shape[0])
+
+
+@njit(cache=True, inline="always")
+def _pixel_light_of(x, y, depth, px, py, eye_z, fx, fy, fz, rx, ry, ux, uy, uz, horizon, focal, width,
+                    lights, vis, occluder, listed, count):
+    """_pixel_light from only the first `count` lights of `listed` (see _light_of)."""
     u = (x + 0.5 - width * 0.5) / focal
     v = (horizon - (y + 0.5)) / focal
     ddx, ddy, ddz = fx + u * rx + v * ux, fy + u * ry + v * uy, fz + v * uz
     wx, wy, wz = px + depth * ddx, py + depth * ddy, eye_z + depth * ddz
     norm = math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz)
     qx, qy = wx - ddx / norm * BACK_OFF, wy - ddy / norm * BACK_OFF
-    return _light_at(lights, vis, occluder, wx, wy, wz, qx, qy)
+    return _light_of(lights, vis, occluder, listed, count, wx, wy, wz, qx, qy)
 
 
-@njit(cache=True, parallel=True)
+@njit(cache=True)
+def _tile_lights(lights, width, height, px, py, eye_z, fx, fy, fz, rx, ry, ux, uy, uz, horizon, focal):
+    """(listed, count): for each TILE x TILE tile of the picture, the lights whose reach can show in it,
+    listed[tile x, tile y, :count[tile x, tile y]] in order. A light's reach is a ball; the box round it, all in
+    front of the camera, shows inside the screen rectangle round its corners, so only the tiles that rectangle
+    touches are given it (every tile, when part of the box is beside or behind the camera)."""
+    n = lights.shape[0]
+    tw, th = (width + TILE - 1) // TILE, (height + TILE - 1) // TILE
+    listed = np.empty((tw, th, max(1, n)), np.int64)
+    count = np.zeros((tw, th), np.int64)
+    for i in range(n):
+        radius = lights[i, 6]
+        left, right, top, bottom = np.inf, -np.inf, np.inf, -np.inf
+        everywhere = False
+        deepest = -np.inf
+        for corner in range(8):
+            dx = lights[i, 0] + (radius if corner & 1 else -radius) - px
+            dy = lights[i, 1] + (radius if corner & 2 else -radius) - py
+            dz = lights[i, 2] + (radius if corner & 4 else -radius) - eye_z
+            depth = dx * fx + dy * fy + dz * fz
+            deepest = max(deepest, depth)
+            if depth < NEAR:
+                everywhere = True
+                continue
+            sx = width * 0.5 + (dx * rx + dy * ry) / depth * focal
+            sy = horizon - (dx * ux + dy * uy + dz * uz) / depth * focal
+            left, right, top, bottom = min(left, sx), max(right, sx), min(top, sy), max(bottom, sy)
+        if deepest <= 0.0:
+            continue                                         # (wholly behind the camera: nothing it lights is seen)
+        if everywhere:
+            x0, x1, y0, y1 = 0, width - 1, 0, height - 1
+        else:
+            if right < -2.0 or left > width + 2.0 or bottom < -2.0 or top > height + 2.0:
+                continue                                     # (wholly off the picture)
+            x0, x1 = max(0, int(math.floor(left)) - 2), min(width - 1, int(math.ceil(right)) + 2)
+            y0, y1 = max(0, int(math.floor(top)) - 2), min(height - 1, int(math.ceil(bottom)) + 2)
+        for tx in range(x0 // TILE, x1 // TILE + 1):
+            for ty in range(y0 // TILE, y1 // TILE + 1):
+                listed[tx, ty, count[tx, ty]] = i
+                count[tx, ty] += 1
+    return listed, count
+
+
+@njit(cache=True, parallel=True, fastmath=True)
 def apply_lights(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal, lights, vis, occluder, ambient, fog_dist):
     """Light the picture in fb (W, H, 3) in place, using the depth picture zb (W, H) (1e9 where nothing was
     drawn). The camera is at (px, py, eye_z) looking along (dir_x, dir_y) tilted up by `pitch`, with the middle
@@ -158,6 +223,16 @@ def apply_lights(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal, lig
     fx, fy, fz = dir_x * cp, dir_y * cp, sp                  # where the camera looks
     rx, ry = -dir_y, dir_x                                   # to the right of the picture
     ux, uy, uz = -dir_x * sp, -dir_y * sp, cp                # up the picture
+    listed, count = _tile_lights(lights, width, height, px, py, eye_z, fx, fy, fz, rx, ry, ux, uy, uz, horizon, focal)
+    tw, th = count.shape
+    dark = np.empty((tw, th), np.bool_)                      # no light near the tile: its pixels are only dimmed
+    for tx in range(tw):
+        for ty in range(th):
+            dark[tx, ty] = True
+            for nx in range(max(0, tx - 1), min(tw, tx + 2)):
+                for ny in range(max(0, ty - 1), min(th, ty + 2)):
+                    if count[nx, ny] > 0:
+                        dark[tx, ty] = False
     sw = (width + LIGHT_STEP - 2) // LIGHT_STEP + 1          # samples across, the last on the last column
     sh = (height + LIGHT_STEP - 2) // LIGHT_STEP + 1
     sample = np.zeros((sw, sh, 3), np.float64)
@@ -170,8 +245,12 @@ def apply_lights(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal, lig
             sample_depth[i, j] = depth
             if depth > 1e8:
                 continue
-            sample[i, j, 0], sample[i, j, 1], sample[i, j, 2] = _pixel_light(
-                x, y, depth, px, py, eye_z, fx, fy, fz, rx, ry, ux, uy, uz, horizon, focal, width, lights, vis, occluder)
+            here = count[x // TILE, y // TILE]
+            if here == 0:
+                continue                                     # (no light reaches this tile: none falls here)
+            sample[i, j, 0], sample[i, j, 1], sample[i, j, 2] = _pixel_light_of(
+                x, y, depth, px, py, eye_z, fx, fy, fz, rx, ry, ux, uy, uz, horizon, focal, width, lights, vis,
+                occluder, listed[x // TILE, y // TILE], here)
     for x in prange(width):
         i0 = x // LIGHT_STEP
         i1 = min(i0 + 1, sw - 1)
@@ -180,6 +259,10 @@ def apply_lights(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal, lig
         for y in range(height):
             depth = zb[x, y]
             if depth > 1e8:
+                continue
+            if dark[x // TILE, y // TILE]:
+                for c in range(3):
+                    fb[x, y, c] = np.uint8(min(255.0, fb[x, y, c] * ambient))
                 continue
             j0 = y // LIGHT_STEP
             j1 = min(j0 + 1, sh - 1)
@@ -206,8 +289,11 @@ def apply_lights(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal, lig
                 if not same_surface:
                     break
             if not same_surface:
-                lr, lg, lb = _pixel_light(x, y, depth, px, py, eye_z, fx, fy, fz, rx, ry, ux, uy, uz, horizon, focal,
-                                          width, lights, vis, occluder)
+                here = count[x // TILE, y // TILE]
+                lr = lg = lb = 0.0
+                if here > 0:
+                    lr, lg, lb = _pixel_light_of(x, y, depth, px, py, eye_z, fx, fy, fz, rx, ry, ux, uy, uz, horizon,
+                                              focal, width, lights, vis, occluder, listed[x // TILE, y // TILE], here)
             shade = _shade(depth, fog_dist)
             fb[x, y, 0] = np.uint8(min(255.0, fb[x, y, 0] * (ambient + lr / shade)))
             fb[x, y, 1] = np.uint8(min(255.0, fb[x, y, 1] * (ambient + lg / shade)))

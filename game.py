@@ -65,6 +65,22 @@ class Inputs:
     throw: bool = False             # the throw key (Q) was pressed: throw one of the chosen throwable
     next_throwable: bool = False    # T was pressed: choose the next throwable carried
 
+    def then(self, later):
+        """These inputs (from frames no step has been run for yet) and a `later` frame's, as one step's: what is
+        held down is as `later` has it, the turning adds up, and a press (or a click of the trigger) in either
+        counts."""
+        return Inputs(forward=later.forward, strafe=later.strafe, turn=self.turn + later.turn,
+                      tilt=self.tilt + later.tilt, jump=self.jump or later.jump, sprint=later.sprint,
+                      fire=self.fire or later.fire, reload=self.reload or later.reload, equip=self.equip + later.equip,
+                      cycle=self.cycle + later.cycle, buy=self.buy + later.buy, use=later.use,
+                      drop=self.drop or later.drop, crouch=later.crouch, ready=self.ready or later.ready,
+                      throw=self.throw or later.throw, next_throwable=self.next_throwable or later.next_throwable)
+
+    def held(self):
+        """Only what is held down (no turning, no presses): the inputs of a frame's steps after the first."""
+        return Inputs(forward=self.forward, strafe=self.strafe, sprint=self.sprint, fire=self.fire, use=self.use,
+                      crouch=self.crouch)
+
     def to_dict(self):
         return {"forward": self.forward, "strafe": self.strafe, "turn": self.turn, "tilt": self.tilt,
                 "jump": self.jump, "sprint": self.sprint, "fire": self.fire, "reload": self.reload,
@@ -311,6 +327,10 @@ class Events:
     fired: int = 0                  # shots fired
     picked: list = field(default_factory=list)      # messages of the pickups made
     hurt: float = 0.0               # damage taken (the screen flashes red)
+
+    def then(self, later):
+        """These and a `later` step's, as one frame's."""
+        return Events(self.fired + later.fired, self.picked + later.picked, self.hurt + later.hurt)
 
 
 def make_round(game):
@@ -796,16 +816,24 @@ class Game:
                 events[pid].hurt = damage
         return events
 
-    def sprites(self, viewer=None, hide=None):
+    def sprites(self, viewer=None, hide=None, enemies=True):
         """Items, bullets, the bomb (or the hill's marker) and the players other than `viewer` (and `hide`: the one
-        being watched, whose eyes the picture is seen from) as the renderer wants them."""
+        being watched, whose eyes the picture is seen from) as the renderer wants them. Without `enemies`, the round's
+        enemies are left out: the renderer is handed them as arrays (enemy_arrays)."""
         looking = self.players[viewer].body.angle if viewer in self.players else None
-        enemies = getattr(self.round, "enemy_sprites", None)
+        enemies = getattr(self.round, "enemy_sprites", None) if enemies else None
         return (self.items.sprites(looking) + self.projectiles.sprites() + cloud_sprites(self.clouds, self.clock)
                 + self.player_sprites(viewer, hide)
                 + self.held_sprites(viewer, hide)
                 + (self.round.sprites(self.clock) if self.round is not None else [])
                 + (enemies(self.character_tile, looking) if enemies is not None else []))
+
+    def enemy_arrays(self, viewer=None):
+        """The round's enemies as `viewer` sees them, as arrays for the renderer (zombies.enemy_arrays), or None when
+        there are none."""
+        enemies = getattr(self.round, "enemy_arrays", None)
+        looking = self.players[viewer].body.angle if viewer in self.players else None
+        return enemies(self.character_tile, looking) if enemies is not None else None
 
     def labels(self, viewer=None, hide=None, looking_from=None):
         """(x, y, z of the top of the head, name, team) of each player other than `viewer`, for their names; with

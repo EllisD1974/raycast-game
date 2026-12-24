@@ -3,8 +3,8 @@
 Pages lays out a page's rows of buttons, text, text boxes and sliders in the middle of the window, draws them, and
 turns clicks and keys into actions; a page's rows come from lines(). The in-game Menu has the main page (Resume,
 Settings, Host settings for the host, Exit or Leave game), Settings (mouse sensitivity: a slider to drag and a box to
-type the number in; the volume and the sound effects' volume, as sliders; fullscreen), Host settings (who is playing,
-Change map) and the list of maps to change to.
+type the number in; the volume and the sound effects' volume, as sliders; fullscreen; vsync), Host settings (who is
+playing, Change map) and the list of maps to change to.
 Menu.handle() returns "resume", "exit", "settings" (a setting changed: apply and save them) or "map:<path>" (the
 host wants everyone moved to that map), and main.py does it. The player's settings are kept between runs in a
 small file (GameSettings).
@@ -41,6 +41,7 @@ class GameSettings:
     kept)."""
     sensitivity: float = 1.0                    # times the standard mouse sensitivity
     fullscreen: bool = False
+    vsync: bool = False                         # frames wait for the screen's refresh (no tearing, a little more lag)
     host_map: str = ""                          # the map file (name) last hosted
     max_players: int = 8                        # the most players last allowed in when hosting
     name: str = ""                              # what the player is called in the game
@@ -195,6 +196,7 @@ class Pages:
                 [cell(f"Effects {round(self.settings.effects_volume * 100)}%", width=VOLUME_LABEL_W),
                  cell("", "slider:effects_volume")],
                 [cell(f"Fullscreen: {'on' if self.settings.fullscreen else 'off'}", "fullscreen")],
+                [cell(f"VSync: {'on' if self.settings.vsync else 'off'}", "vsync")],
                 [cell("Back", "back")]]
 
     def scroll_rows(self, rows, shown):
@@ -333,6 +335,9 @@ class Pages:
             return None
         if action == "fullscreen":
             self.settings.fullscreen = not self.settings.fullscreen
+            return "settings"
+        if action == "vsync":
+            self.settings.vsync = not self.settings.vsync
             return "settings"
         return action
 
