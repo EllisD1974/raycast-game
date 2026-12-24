@@ -811,14 +811,18 @@ class ZombieRound:
     def targets(self):
         return [(("z", e.ident), e.body) for e in self.enemies.values()]
 
-    def hurt_target(self, target, damage, attacker, push):
+    def hurt_target(self, target, damage, attacker, push, zone=""):
         """A bullet or blast of `attacker`'s hurt an enemy: it loses the health (all of it under insta-kill, and is
         thrown by a blast), and the attacker earns the kind's hit reward, or its kill reward when that killed it
-        (twice as much under double points). A kill may drop a power-up."""
+        (its head kill reward for a bullet to the head, `zone` "head" on a map with hit zones; twice as much under
+        double points). A bullet to the head does the kind's head_mult times the damage too. A kill may drop a
+        power-up. Returns whether it killed it."""
         enemy = self.enemies.get(target[1]) if isinstance(target, tuple) and len(target) == 2 else None
         if enemy is None or damage <= 0:
-            return
+            return False
         kind = enemy_kinds(self.game.level)[enemy.kind]
+        if zone == "head":
+            damage *= kind.head_mult
         enemy.health -= enemy.health if "insta_kill" in self.powers else damage
         enemy.hit = HIT_FLASH
         if push is not None:
@@ -832,7 +836,9 @@ class ZombieRound:
             self.died(enemy, kind, attacker)
             if attacker in self.game.players:
                 self.drop(enemy.body)
-        self.pay(attacker, self.doubled(kind.kill_reward if killed else kind.hit_reward))
+        reward = (kind.head_kill_reward if zone == "head" else kind.kill_reward) if killed else kind.hit_reward
+        self.pay(attacker, self.doubled(reward))
+        return killed
 
     def died(self, enemy, kind, attacker=None):
         """Play what `kind` plays when one of it dies (Enemy.death_effects, death_lights, death_sound) where `enemy`

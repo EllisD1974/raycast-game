@@ -37,6 +37,9 @@ THROWABLE_ICON = 22                     # pixels a throwable's icon is fitted in
 HURT_COLOR = (220, 20, 20)
 HURT_ALPHA = 64                        # how strong the red over the picture is just after a hit (of 255)
 HURT_FADE = 3.0                        # the flash fades out in 1 / HURT_FADE seconds
+HIT_MARKER_TIME = 0.25                 # seconds the hit marker (an X on the crosshair) shows after a hit
+HIT_MARKER_COLORS = {"hit": (255, 255, 255), "head": (255, 210, 60), "kill": (240, 40, 30)}
+HIT_MARKER_GAP, HIT_MARKER_ARM = 3, 5  # pixels from the middle each arm of the X starts, and how long it is
 TEAM_COLORS = {T_TEAM: (240, 175, 70), CT_TEAM: (120, 165, 255)}
 KOTH_COLORS = {T_TEAM: (200, 60, 50), CT_TEAM: (70, 115, 205)}         # RED and BLU
 KOTH_TEXT = {T_TEAM: (255, 120, 105), CT_TEAM: (140, 180, 255)}
@@ -138,6 +141,40 @@ def draw_hurt(picture, flash):
     if flash <= 0.0:
         return
     wash(picture, HURT_COLOR, HURT_ALPHA * flash)
+
+
+def hit_marker(marker, hits, dt):
+    """The hit marker now, (seconds left, kind), from the one before (None for none) and this frame's `hits` ([zone,
+    killed] of each the player's shots struck): a kill shows "kill", a shot to the head "head", else "hit"; it
+    lasts HIT_MARKER_TIME from the last hit."""
+    if hits:
+        kind = "kill" if any(killed for _, killed in hits) else "head" if any(z == "head" for z, _ in hits) else "hit"
+        if marker is not None and marker[1] == "kill" and kind != "kill":
+            kind = "kill"                       # (a kill stays shown as one when another hit follows at once)
+        return HIT_MARKER_TIME, kind
+    if marker is None or marker[0] <= dt:
+        return None
+    return marker[0] - dt, marker[1]
+
+
+def draw_hit_marker(picture, marker):
+    """An X round the middle of the picture (the crosshair) while `marker` (see hit_marker) lasts: white for a hit,
+    gold for a headshot, red and bigger for a kill, fading out."""
+    if marker is None:
+        return
+    left, kind = marker
+    big = 2 if kind == "kill" else 0
+    gap, arm = HIT_MARKER_GAP + big, HIT_MARKER_ARM + big
+    size = 2 * (gap + arm) + 3
+    mark = pygame.Surface((size, size), pygame.SRCALPHA)
+    c = size // 2
+    for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+        start, end = (c + sx * gap, c + sy * gap), (c + sx * (gap + arm), c + sy * (gap + arm))
+        pygame.draw.line(mark, SHADOW, start, end, 3)
+        pygame.draw.line(mark, HIT_MARKER_COLORS[kind], start, end, 1)
+    mark.set_alpha(int(255 * min(1.0, 2.0 * left / HIT_MARKER_TIME)))
+    width, height = picture.get_size()
+    picture.blit(mark, (width // 2 - c, height // 2 - c))
 
 
 def draw_smoke(picture, smoke):

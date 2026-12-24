@@ -116,6 +116,7 @@ POWA_STATS = {                                  # a gun's settings the mo-powa-b
 }
 POWA_BOOST = (0.0, 1000.0)                      # a gun's mo-powa boost, percent: (lowest, highest)
 SCOPE_ZOOM = (1.5, 20.0)                        # how many times a gun's scope magnifies the view: (lowest, highest)
+ZONE_MULT = (0.0, 100.0)                        # a gun's head and legs damage multipliers: (lowest, highest)
 MAX_POWA_LEVELS = 10                            # the most levels a mo-powa-baby o punch may list (the first too)
 MAX_REPEAT_LEVEL = 99                           # ... and the highest a gun goes when its last level repeats
 POWA_PURPLE = (150, 60, 230)                    # the purple a punched gun turns toward (mopowa.POWA_COLOR)
@@ -286,7 +287,8 @@ MAX_ENEMIES = 32                                # enemy kinds a map may define
 # Enemy and attack numbers: (lowest, highest).
 ENEMY_NUMBERS = {"health": (1.0, 100000.0), "speed": (0.1, 12.0), "height": (0.2, 3.0), "radius": (0.1, 1.0),
                  "switch_margin": (0.0, 50.0), "switch_delay": (0.0, 30.0), "kill_reward": (0.0, 1000000.0),
-                 "hit_reward": (0.0, 1000000.0), "break_rate": (0.1, 60.0), "max_per_round": (0.0, 10000.0)}
+                 "hit_reward": (0.0, 1000000.0), "break_rate": (0.1, 60.0), "max_per_round": (0.0, 10000.0),
+                 "head_mult": (0.0, 100.0), "head_kill_reward": (0.0, 1000000.0)}
 ATTACK_NUMBERS = {"damage": (0.0, 100000.0), "range": (0.05, 10.0), "windup": (0.0, 10.0), "cooldown": (0.0, 60.0)}
 
 
@@ -342,6 +344,9 @@ class Enemy:
                    switch_margin cells for switch_delay seconds (two players walking past each other do not
                    make it turn back and forth)
     kill_reward, hit_reward   money for the player who kills it, and for each bullet or blast of theirs that hurts it
+    head_mult, head_kill_reward   on a map with hit zones (MapSettings.hit_zones): what a bullet striking its head
+                   does is multiplied by this as well as by the gun's own head_mult (below 1: a helmeted kind), and
+                   a kill by a shot to the head earns head_kill_reward instead of kill_reward
     break_rate     seconds it takes to tear one board off a barricade
     color          [red, green, blue] 0-255 its picture is tinted with (white: as drawn)
     sheet          the sprite sheet it is drawn from: the name of a picture in assets/ laid out like character.png
@@ -367,6 +372,8 @@ class Enemy:
     switch_delay: float = 1.5
     kill_reward: float = 60.0
     hit_reward: float = 10.0
+    head_mult: float = 1.0
+    head_kill_reward: float = 100.0
     break_rate: float = 1.0
     color: list = field(default_factory=lambda: list(DEFAULT_ENEMY_COLOR))
     sheet: str = DEFAULT_ENEMY_SHEET
@@ -1220,6 +1227,10 @@ class Gun:
                 round); semi: one round per trigger pull, as fast as the fire rate allows;
                 auto: keeps firing at the fire rate while the trigger is held
     damage      damage of one round (what hits will do)
+    head_mult, legs_mult
+                on a map with hit zones (MapSettings.hit_zones): what its damage is multiplied by when a bullet of
+                it strikes the head, or the legs, of a player or an enemy (see projectiles.hit_zone; the body takes
+                the damage as it is). A melee swing and an explosion strike no zone
     blast_mult  multiplies the blast damage of its ammo's explosion (AmmoType.blast_damage); 1 leaves it, and the
                 mo-powa-baby o punch boosts it like the damage
     fire_rate   rounds per second
@@ -1288,6 +1299,8 @@ class Gun:
     size: float = 5.0
     mode: str = "semi"
     damage: float = 10.0
+    head_mult: float = 2.0
+    legs_mult: float = 0.75
     fire_rate: float = 4.0
     mag_size: int = 12
     start_ammo: int = 36
@@ -1397,7 +1410,8 @@ class Gun:
         name = str(data.get("name", base.name)).strip()[:MAX_NAME] or base.name
         return cls(name=name, tile=int(number("tile", 0, MAX_TILE, int)),
                    size=number("size", 0.2, 20.0), mode=data.get("mode") if data.get("mode") in GUN_MODES else base.mode,
-                   damage=number("damage", 0.0, 10000.0), fire_rate=number("fire_rate", 0.1, 100.0),
+                   damage=number("damage", 0.0, 10000.0), head_mult=number("head_mult", *ZONE_MULT),
+                   legs_mult=number("legs_mult", *ZONE_MULT), fire_rate=number("fire_rate", 0.1, 100.0),
                    mag_size=number("mag_size", 1, 1000, int), start_ammo=number("start_ammo", 0, 100000, int),
                    reload_time=number("reload_time", 0.0, 60.0), ammo=str(data.get("ammo", ""))[:MAX_NAME],
                    spread=number("spread", 0.0, 45.0),
@@ -1818,6 +1832,9 @@ class MapSettings:
                    teammate's name shows white); coop: everyone on one team
     friendly_fire  whether bullets and blasts hurt teammates (a player's own blast always hurts them)
     max_health     the health every player starts and comes back with
+    hit_zones      whether where a bullet strikes a body counts (headshots): a shot to the head of a player or an
+                   enemy does the gun's head_mult times its damage, one to the legs its legs_mult (an enemy kind's own
+                   head_mult multiplies a head shot too, and a kill by one pays its head_kill_reward)
     bullets        per_gun: each gun's bullets fly or are raycast as its Bullets setting (Gun.raycast) says;
                    raycast / fly: every gun's single and multi shots are raycast, or fly, whatever the gun says.
                    Projectiles and melee swings are never raycast (see hitscan)
@@ -1919,6 +1936,7 @@ class MapSettings:
     friendly_fire: bool = False
     max_health: float = 100.0
     health_display: str = "number"
+    hit_zones: bool = False
     bullets: str = "per_gun"
     regen_rate: float = 0.0
     regen_delay: float = 5.0
@@ -2044,6 +2062,7 @@ class MapSettings:
                    health_display=data.get("health_display") if data.get("health_display") in HEALTH_DISPLAYS
                    else base.health_display,
                    bullets=data.get("bullets") if data.get("bullets") in BULLET_MODES else base.bullets,
+                   hit_zones=bool(data.get("hit_zones", base.hit_zones)),
                    regen_rate=number("regen_rate", 0.0, 10000.0),
                    regen_delay=number("regen_delay", 0.0, 60.0), start_money=number("start_money", 0.0, MAX_MONEY),
                    kill_score=number("kill_score", 0.0, MAX_MONEY), kill_money=number("kill_money", 0.0, MAX_MONEY),

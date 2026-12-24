@@ -28,6 +28,9 @@ CROUCH_HEIGHT = 0.55            # how tall a crouching player is (holding Ctrl);
 CROUCH_MULTIPLIER = 0.5         # walking speed while crouched: MOVE_SPEED * this (no sprinting)
 CROUCH_VIEW_SPEED = 2.0         # cells / second the view moves down or up as the player crouches or stands
 CROUCH_SPREAD = 0.6             # a gun's spread while crouched on the ground: its spread * this
+HEAD_ZONE = 0.67                # a hit this share of the way up a body or higher is to the head (the character
+LEGS_ZONE = 0.28                # pictures' head is their top third), one below this share to the legs (see
+                                # projectiles.hit_zone; only maps with hit zones on use them)
 TURN_SPEED = 2.0                # radians per second (keyboard turning)
 MOUSE_SENSITIVITY = 0.0025      # radians of turning per screen pixel the mouse moves
 MAX_PITCH_DEG = 90.0            # how far up or down you can look (90 = straight up / down)

@@ -270,7 +270,7 @@ from constants import FOV_DEG, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIG
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, MAX_REPEAT_LEVEL, LEVEL_TINTS, PunchLevel, POWA_BOOST, SCOPE_ZOOM, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, MAX_REPEAT_LEVEL, LEVEL_TINTS, PunchLevel, POWA_BOOST, SCOPE_ZOOM, ZONE_MULT, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -415,6 +415,7 @@ ZOMBIE_FIELDS = (("extra_per_player", "More per extra player", 0.1),
 ENEMY_FIELDS = (("health", "Health", 10.0), ("speed", "Speed (cells/s)", 0.1), ("height", "Height", 0.05),
                 ("radius", "Radius", 0.05), ("kill_reward", "Money / kill", 10.0), ("hit_reward", "Money / hit", 5.0),
                 ("break_rate", "Board pull time (s)", 0.1))
+ZONE_ENEMY_FIELDS = (("head_mult", "Head damage x", 0.25), ("head_kill_reward", "Money / head kill", 10.0))  # (hit zones on)
 ATTACK_FIELDS = (("damage", "Damage", 5.0), ("range", "Reach (cells)", 0.05), ("windup", "Wind-up (s)", 0.05),
                  ("cooldown", "Cooldown (s)", 0.1))
 ENEMY_COLOR_NAMES = ("Tint red", "Tint green", "Tint blue")
@@ -1712,6 +1713,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         fields += [field("damage", "Damage", "num", step=1.0, low=0.0, high=10000.0),
                    field("fire_rate", "Swings / second" if g.melee else "Shots / second", "num", step=0.5, low=0.1,
                          high=100.0, unit="/s")]
+        if self.level.settings.hit_zones and not g.melee:      # (where a bullet strikes counts on this map)
+            fields += [field("head_mult", "Head damage x", "num", step=0.25, low=ZONE_MULT[0], high=ZONE_MULT[1]),
+                       field("legs_mult", "Legs damage x", "num", step=0.25, low=ZONE_MULT[0], high=ZONE_MULT[1])]
         if self.level.ammo_for(g).explodes and not g.melee:     # (its explosion's damage, times this)
             fields.append(field("blast_mult", "Blast damage x", "num", step=0.25, low=0.0, high=1000.0))
         if g.melee:
@@ -2692,6 +2696,8 @@ class Editor(LogicEditor, ThrowablesEditor):
                    field("health_display", "Health shows as", "enum", choices=HEALTH_DISPLAYS,
                          labels=HEALTH_DISPLAY_LABELS),
                    field("bullets", "Bullets", "enum", choices=BULLET_MODES, labels=BULLET_MODE_LABELS),
+                   field("hit_zones", "Headshots", "enum", choices=(False, True),
+                         labels={False: "Off (all hits alike)", True: "On (head / body / legs)"}),
                    field("regen_rate", "Regen / second", "num", step=1.0, low=0.0, high=10000.0)]
         if rules.regen_rate > 0:
             fields.append(field("regen_delay", "Regen after (s)", "num", step=1.0, low=0.0, high=60.0))
@@ -2934,7 +2940,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                                 unit=" cells"))
             low, high = ENEMY_NUMBERS["switch_delay"]
             fields.append(field("switch_delay", "... for (s)", "num", step=0.25, low=low, high=high))
-        for name, label, step in ENEMY_FIELDS:
+        for name, label, step in ENEMY_FIELDS + (ZONE_ENEMY_FIELDS if self.level.settings.hit_zones else ()):
             low, high = ENEMY_NUMBERS[name]
             fields.append(field(name, label, "num", step=step, low=low, high=high))
         for c, label in enumerate(ENEMY_COLOR_NAMES):
@@ -7429,6 +7435,8 @@ class Editor(LogicEditor, ThrowablesEditor):
         text += f"   health {rules.max_health:g}"
         if rules.regen_rate:
             text += f" (+{rules.regen_rate:g}/s after {rules.regen_delay:g}s)"
+        if rules.hit_zones:
+            text += ", headshots"
         if rules.start_money or rules.kill_money:
             text += f"   start ${rules.start_money:g}"
         if rules.kill_score or rules.kill_money:

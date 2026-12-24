@@ -332,10 +332,13 @@ class Events:
     fired: int = 0                  # shots fired
     picked: list = field(default_factory=list)      # messages of the pickups made
     hurt: float = 0.0               # damage taken (the screen flashes red)
+    hits: list = field(default_factory=list)        # [zone, killed] of each player or enemy their shots struck (zone
+                                                    # "" where none counted: see Game.strike), for the hit marker
 
     def then(self, later):
         """These and a `later` step's, as one frame's."""
-        return Events(self.fired + later.fired, self.picked + later.picked, self.hurt + later.hurt)
+        return Events(self.fired + later.fired, self.picked + later.picked, self.hurt + later.hurt,
+                      self.hits + later.hits)
 
 
 def make_round(game):
@@ -374,6 +377,7 @@ class Game:
         self.players = {}           # player id -> PlayerState
         self.fx = []                # particle effects to play, (name, x, y, z, dx, dy, dz[, ox, oy, oz]), until take_fx()
         self.hurts = {}             # player id -> damage taken, until take_hurts()
+        self.dealt = {}             # player id -> [zone, killed] of each hit of theirs (see strike), until take_dealt()
         self.flashes = []           # lights to flash, (name, x, y, z), until take_flashes()
         self.tracers = []           # tracers of raycast shots (see tracers.tracer_event), until take_tracers()
         self.sounds = []            # sounds to play, (name, x, y, z, reach, owner, predicted) (see sound()), until
@@ -586,10 +590,11 @@ class Game:
     def hurt(self, player_id, damage, attacker=None):
         """Take `damage` off a player's health. At zero they are out: back in at the next spawner (or the level's
         start), with full health and only what a new player carries (their score and money stay), and `attacker`,
-        if that was an opponent, earns the map's score and money for knocking someone out."""
+        if that was an opponent, earns the map's score and money for knocking someone out. Returns whether it took
+        them to zero."""
         state = self.players[player_id]
         if not state.alive or (state.god and damage > 0):
-            return                                      # (out of the round, or /god: nothing reaches them)
+            return False                                # (out of the round, or /god: nothing reaches them)
         if damage > 0:
             self.hurts[player_id] = self.hurts.get(player_id, 0.0) + damage
             self.sound("hurt", eye(state.body), REACH["hurt"])
@@ -601,7 +606,7 @@ class Game:
             del state.stats.perks["quick_revive"]
             state.stats.health = state.stats.max_health / 2     # quick revive: back up at once, where they are
             self.notes.setdefault(player_id, []).append("Quick revive used")
-            return
+            return True
         if state.stats.health <= 0.0:
             settings = self.level.settings
             winner = self.players.get(attacker)
@@ -616,6 +621,8 @@ class Game:
                 self.round.killed(player_id)            # out until the next round (or the respawn time)
             else:
                 self.respawn(state)                     # in place: sessions hold on to this PlayerState
+            return True
+        return False
 
     def throw(self, player_id):
         """A player throws one of their chosen throwable (see Inventory.take_throwable), if they have one ready."""
@@ -689,8 +696,9 @@ class Game:
     def other_targets(self):
         """[(id, body)] of what bullets and blasts can hurt besides the players: the round's (an enemy's), when it
         has any. A body has x, y, z (the feet), height, radius and on_ground; an id is never a player's id. What
-        strikes one is handed to the round's hurt_target(id, damage, attacker, push), push (vx, vy, vz) being a
-        blast's throw (None for a bullet)."""
+        strikes one is handed to the round's hurt_target(id, damage, attacker, push[, zone]), push (vx, vy, vz) being a
+        blast's throw (None for a bullet), zone where a bullet struck its body (a map with hit zones), and it returns
+        whether that killed it."""
         targets = getattr(self.round, "targets", None)
         return targets() if targets is not None else []
 
@@ -723,13 +731,26 @@ class Game:
             self.flashes.append((light, hit.x, hit.y, hit.z))
         name, reach = hit_sound(hit.ammo, hit.target)
         self.sound(name, (hit.x, hit.y, hit.z), reach)
+        zone = hit.zone if self.level.settings.hit_zones else ""     # (a map without hit zones: all the body)
+        damage = hit.damage * hit.zone_mult if zone else hit.damage
         if hit.target in self.players:
             if self.can_hurt(hit.owner, hit.target):
-                self.hurt(hit.target, hit.damage, hit.owner)
+                self.dealt_hit(hit.owner, zone, self.hurt(hit.target, damage, hit.owner))
         elif hit.target is not None:
-            self.round.hurt_target(hit.target, hit.damage, hit.owner, None)
+            self.dealt_hit(hit.owner, zone, bool(self.round.hurt_target(hit.target, damage, hit.owner, None, zone)))
         if hit.blast is not None:
             self.explode(hit)
+
+    def dealt_hit(self, owner, zone, killed):
+        """Player `owner`'s shot struck someone, in `zone` ("" if none counts), and `killed` them: for their hit
+        marker (take_dealt)."""
+        if owner in self.players:
+            self.dealt.setdefault(owner, []).append([zone, killed])
+
+    def take_dealt(self):
+        """{player id: [[zone, killed]] of the hits they dealt} since the last call (see dealt_hit)."""
+        out, self.dealt = self.dealt, {}
+        return out
 
     def take_fx(self):
         """The particle effects to play since the last call (a muzzle flash for each shot fired)."""
@@ -819,6 +840,9 @@ class Game:
         for pid, damage in self.take_hurts().items():
             if pid in events:
                 events[pid].hurt = damage
+        for pid, hits in self.take_dealt().items():
+            if pid in events:
+                events[pid].hits = hits
         return events
 
     def sprites(self, viewer=None, hide=None, enemies=True):

@@ -36,7 +36,7 @@ class Targets:
     def targets(self):
         return list(self.bodies.items())
 
-    def hurt_target(self, target, damage, attacker, push):
+    def hurt_target(self, target, damage, attacker, push, zone=""):
         self.hurt.append((target, round(damage, 3), attacker, push))
 
     def update(self, dt):
