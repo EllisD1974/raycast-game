@@ -1,14 +1,20 @@
 """Generates assets/character.png: the pictures of a player seen by someone else (see character.py).
 
 Run once:  python make_character.py            (refuses to overwrite an existing character.png; one made before
-                                               there were crouching pictures gets the crouching row added, its
-                                               standing row kept as it is)
+                                               there were crouching or walking pictures gets those rows added, the
+                                               rows it has kept as they are)
            python make_character.py --force    regenerates it, replacing any hand-made changes
+           python make_character.py assets/zombie.png     the same for another sheet laid out like it (an enemy's)
 
-The sheet is two rows of 5 tiles of 32x32 pixels: the character standing (top row) and crouching (bottom row),
-seen from the front, turned a bit, in profile, turned away and from the back (the other three views are these
-mirrored). A crouching player is drawn on the same size of tile as a standing one, so the crouching figure stands
-on the tile's bottom edge and only reaches about two thirds of the way up (its head where a crouching body's top is).
+The sheet is six rows of 5 tiles of 32x32 pixels: the character standing (top row), crouching (second row), and
+walking: stepping with the viewer's left foot (third row) and with the right (fourth row), each seen from the front,
+turned a bit, in profile, turned away and from the back (the other three views are these mirrored). A crouching player
+is drawn on the same size of tile as a standing one, so the crouching figure stands on the tile's bottom edge and only
+reaches about two thirds of the way up (its head where a crouching body's top is). Then two rows of attacking (an
+enemy's): winding up (fifth row) and striking (bottom row). The walking rows are made from the standing row
+(character.draw_step: only the legs, rows 25 down, move), and so are the attacking ones (draw_attack: the body and
+arms drawn again in the sheet's own colors); which row shows, and for how long, is up to the game (character.pose
+and zombies.enemy_pose), not the sheet. A sheet with fewer rows still works: the game makes the missing ones.
 Edit it in any image editor, keeping a transparent background. Paint the shirt (and anything else that should take
 the player's color) in pure magenta (255, 0, 255): character.py swaps that for each player's shirt.
 """
@@ -19,7 +25,7 @@ import pygame
 
 TILE = 32
 VIEWS = 5
-ROWS = 2                                            # standing, crouching
+ROWS = 6                                            # standing, crouching, stepping left and right, winding up, striking
 SHIRT = (255, 0, 255)                               # the color character.py replaces with a player's own
 SKIN = (235, 190, 150)
 HAIR = (90, 60, 40)
@@ -99,33 +105,80 @@ def draw_crouched_view(view):
     return tile
 
 
-def standing_row():
-    """The top row as it is in an existing character.png (it may have been edited), or None."""
-    if not os.path.exists(PATH):
+def draw_attack(standing, view, strike):
+    """A picture of attacking made from a `standing` one laid out as draw_view draws it (the colors are the sheet's
+    own: its shirt, arms and outline): the body and arms drawn again, the head and legs kept. Winding up (`strike`
+    False) the arms are raised beside the head, in profile the arm is pulled back; striking they reach out at whoever
+    is in front, short seen end on from the front or back, long in profile."""
+    tile = standing.copy()
+    body_x, body_w, arms, head_x, head_w, *_face = SHAPES[view]
+    shirt = standing.get_at((body_x, 22))                           # (below the arms)
+    arm = standing.get_at((arms[0] + 1, 16))
+    outline = standing.get_at((body_x - 1, 23))
+
+    def block(x, y, w, h, color):
+        pygame.draw.rect(tile, outline, (x - 1, y - 1, w + 2, h + 2))
+        pygame.draw.rect(tile, color, (x, y, w, h))
+
+    for x in arms:                                                  # the arms as they stood, gone
+        tile.fill((0, 0, 0, 0), (x - 1, 11, 6, 11))
+    block(body_x, 12, body_w, 12, shirt)
+    if view == 2:                                                   # in profile, facing the viewer's left
+        if strike:
+            block(4, 13, 13, 4, arm)                                # out in front, past the face
+        else:
+            block(17, 13, 8, 4, arm)                                # drawn back behind the shoulder
+    else:
+        for x in arms:
+            if strike:
+                block(x + (1 if x < body_x else -1), 12, 4, 5, arm)    # reaching toward (or away from) the viewer
+            else:
+                block(x, 4, 4, 9, arm)                              # up beside the head
+    tile.blit(standing, (head_x - 1, 0), (head_x - 1, 0, head_w + 2, 12))   # the head as it was, over the arms
+    if view == 2:
+        tile.blit(standing, (0, 0), (0, 0, head_x - 1, 12))         # (the nose, in front of the face)
+    return tile
+
+
+def existing_rows(path):
+    """The rows of an existing sheet at `path` (any of them may have been edited), on a transparent background; None
+    if there is none or it is not laid out like this one."""
+    if not os.path.exists(path):
         return None
-    sheet = pygame.image.load(PATH)
-    if sheet.get_width() != TILE * VIEWS or sheet.get_height() not in (TILE, TILE * ROWS):
+    sheet = pygame.image.load(path)
+    if sheet.get_width() != TILE * VIEWS or sheet.get_height() not in range(TILE, TILE * ROWS + 1, TILE):
         return None
-    return sheet.subsurface((0, 0, TILE * VIEWS, TILE)).copy()
+    rows = []
+    for row in range(sheet.get_height() // TILE):
+        picture = pygame.Surface((TILE * VIEWS, TILE), pygame.SRCALPHA)   # (a color-keyed sheet's key: transparent)
+        picture.blit(sheet, (0, 0), (0, row * TILE, TILE * VIEWS, TILE))
+        rows.append(picture)
+    return rows
 
 
 def main():
+    from character import draw_pose                                # (character imports this module)
     force = "--force" in sys.argv
-    existing = None if force else standing_row()
-    if existing is None and os.path.exists(PATH) and not force:
-        sys.exit(f"{PATH} is not a sheet this script knows - pass --force to replace it")
-    if not force and existing is not None and pygame.image.load(PATH).get_height() == TILE * ROWS:
-        sys.exit(f"{PATH} already has its crouching row - pass --force to replace it")
+    paths = [arg for arg in sys.argv[1:] if arg != "--force"]
+    path = os.path.abspath(paths[0]) if paths else PATH
+    rows = None if force else existing_rows(path)
+    if rows is None and os.path.exists(path) and not force:
+        sys.exit(f"{path} is not a sheet this script knows - pass --force to replace it")
+    if rows is not None and len(rows) == ROWS:
+        sys.exit(f"{path} already has all its rows - pass --force to replace it")
+    kept = len(rows or [])
     sheet = pygame.Surface((TILE * VIEWS, TILE * ROWS), pygame.SRCALPHA)
+    for index, row in enumerate(rows or []):
+        sheet.blit(row, (0, index * TILE))                         # (edited rows stay as they were)
     for view in range(VIEWS):
-        if existing is None:
+        if kept < 1:
             sheet.blit(draw_view(view), (view * TILE, 0))
-        sheet.blit(draw_crouched_view(view), (view * TILE, TILE))
-    if existing is not None:
-        sheet.blit(existing, (0, 0))                                # (an edited standing row stays as it was)
-    os.makedirs(os.path.dirname(PATH), exist_ok=True)
-    pygame.image.save(sheet, PATH)
-    print("wrote", PATH, "(added the crouching row)" if existing is not None else "")
+        standing = sheet.subsurface((view * TILE, 0, TILE, TILE))
+        for row in range(max(1, kept), ROWS):
+            sheet.blit(draw_pose(standing, view, row), (view * TILE, row * TILE))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    pygame.image.save(sheet, path)
+    print("wrote", path, f"(added rows {kept + 1} to {ROWS})" if kept else "")
 
 
 if __name__ == "__main__":

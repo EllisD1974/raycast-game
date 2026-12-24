@@ -10,7 +10,7 @@ On Linux the same command makes dist/BOP/BOP and BOPEditor (no .exe), with libst
 of steam_api64.dll. PyInstaller cannot cross-build: the Linux build is made on Linux (.github/workflows/build-linux.yml).
 
 The folder carries the pictures in assets/ (textures.png, the global texture sheets, character.png and the enemies'
-sprite sheets), the sound effects (assets/sounds/*.wav; not their sfxr settings, which only make_sounds.py reads) and the maps (with their own texture sheets)
+sprite sheets, and those baked from 3D models in assets/baked/ with their layouts), the sound effects (assets/sounds/*.wav; not their sfxr settings, which only make_sounds.py reads) and the maps (with their own texture sheets)
 next to the programs' own files. The renderer's numba source files are
 included too: numba compiles from them (and caches the result) when the program starts.
 
@@ -35,7 +35,9 @@ print(f"Building version {build_version}")
 datas = [
     (version_file, "."),
 ] + [(path, "assets") for path in glob.glob(os.path.join(root, "assets", "*.png"))]   # atlas, character, enemy sheets
-datas += [(path, "assets") for path in glob.glob(os.path.join(root, "assets", "texture_sheets.json"))]
+datas += [(path, "assets") for path in glob.glob(os.path.join(root, "assets", "*.json"))]   # texture_sheets.json, sheet layouts
+datas += [(path, os.path.join("assets", "baked")) for path in glob.glob(os.path.join(root, "assets", "baked", "*.png"))
+          + glob.glob(os.path.join(root, "assets", "baked", "*.json"))]       # sheets baked from 3D models, their layouts
 datas += [(path, os.path.join("assets", "sheets")) for path in glob.glob(os.path.join(root, "assets", "sheets", "*.png"))]
 datas += [(path, os.path.join("assets", "sounds")) for path in glob.glob(os.path.join(root, "assets", "sounds", "*.wav"))]
 datas += [(path, "maps") for path in glob.glob(os.path.join(root, "maps", "*.json"))]    # (not maps/tests: made for testing)

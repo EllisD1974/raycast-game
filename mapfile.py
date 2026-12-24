@@ -350,7 +350,12 @@ class Enemy:
                    other kinds' weights that round: 0 for none (a tough kind can start at 0 and only rise later)
     max_per_round  at most this many of it in one round (0: no limit)
     in_waves       whether the rounds send it (by its weight); if not, it only comes when a trigger sends it
-                   ("Send enemies now"), as a boss or an ambush does"""
+                   ("Send enemies now"), as a boss or an ambush does
+    death_effects, death_lights
+                   names of the map's particle effects and lights played where one of it dies (killed, or by a nuke),
+                   at the middle of its body, the effects sprayed away from whoever killed it (up when no one did):
+                   a burst of blood, say
+    death_sound    the sound played there ("" for none)"""
     name: str = "Zombie"
     health: float = 100.0
     speed: float = 1.8
@@ -368,6 +373,9 @@ class Enemy:
     weight: list = field(default_factory=lambda: [[1, 1.0]])
     max_per_round: float = 0.0
     in_waves: bool = True
+    death_effects: tuple = ()
+    death_lights: tuple = ()
+    death_sound: str = ""
 
     def clone(self):
         return replace(self, attacks=[replace(a) for a in self.attacks], color=list(self.color),
@@ -376,6 +384,11 @@ class Enemy:
     @classmethod
     def from_dict(cls, data):
         attacks, color = data.get("attacks"), data.get("color")
+
+        def names(key):
+            value = data.get(key)
+            return tuple(n[:MAX_NAME] for n in value if isinstance(n, str) and n)[:MAX_HIT_NAMES] \
+                if isinstance(value, (list, tuple)) else ()
         good_color = (isinstance(color, list) and len(color) == 3
                       and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in color))
         return cls(name=str(data.get("name", ""))[:MAX_NAME] or "Zombie",
@@ -386,6 +399,8 @@ class Enemy:
                    sheet=str(data.get("sheet", DEFAULT_ENEMY_SHEET))[:MAX_NAME],
                    weight=read_curve(data.get("weight"), [[1, 1.0]], *CURVE_LIMITS["weight"]),
                    in_waves=bool(data.get("in_waves", True)),
+                   death_effects=names("death_effects"), death_lights=names("death_lights"),
+                   death_sound=str(data.get("death_sound", ""))[:MAX_NAME],
                    **clamped_numbers(cls, data, ENEMY_NUMBERS))
 
 
