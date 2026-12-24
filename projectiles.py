@@ -15,8 +15,12 @@ import math
 import random
 from dataclasses import dataclass, replace
 
+import numpy as np
+from numba import njit
+
 from constants import CROUCH_SPREAD, PLAYER_HEIGHT, PLAYER_RADIUS
 from mapfile import AmmoType, Throwable
+from world import point_open
 
 MAX_STEP = 0.1                  # cells a bullet moves between collision checks
 MUZZLE = 0.25                   # how far in front of the eye a bullet starts
@@ -67,6 +71,30 @@ class Projectile:
     struck: tuple = ()          # thrown: the ids of the players it has hit (each is hurt by it once)
 
 
+class Targets:
+    """What a bullet can strike (as struck_player takes them), put in an array once for all the bullets of a frame
+    (travel's compiled flight looks at that): x, y, z of the feet, height and radius of each, in the same order."""
+
+    def __init__(self, targets):
+        self.items = list(targets)
+        self.ids = [t[0] for t in self.items]
+        self.bodies = np.zeros((len(self.items), 5), np.float64)
+        self.of = {}                                # id -> where it is (where they are) in the list
+        for i, (pid, tx, ty, tz, *size) in enumerate(self.items):
+            self.bodies[i] = (tx, ty, tz, size[0] if size else PLAYER_HEIGHT,
+                              size[1] if len(size) > 1 else PLAYER_RADIUS)
+            self.of.setdefault(pid, []).append(i)
+
+    def __iter__(self):
+        return iter(self.items)
+
+    def not_hit_by(self, owner):
+        """True for each target a bullet of `owner` cannot strike (the owner's own body)."""
+        skip = np.zeros(len(self.items), np.bool_)
+        skip[self.of.get(owner, [])] = True
+        return skip
+
+
 def struck_player(targets, owner, x, y, z):
     """The id of the target (other than `owner`) whose body contains the point, or None. A target is (id, x, y, z of
     the feet[, height[, radius]]): PLAYER_HEIGHT tall unless it says (a crouching player is shorter, an enemy may be
@@ -111,6 +139,15 @@ def travel(space, x, y, z, heading, distance, targets=(), owner=None):
     through a thin wall. Returns where it ends up and what it struck: ((x, y, z), None) if nothing, else (where it
     stopped, ((x, y, z) of the hit, the id of the target it struck or None for a wall, floor or ceiling)). A wall
     hit is reported at the last open point before it; a target at the point inside its body."""
+    arrays = space.open_arrays() if hasattr(space, "open_arrays") else None
+    if arrays is not None:
+        targets = targets if isinstance(targets, Targets) else Targets(targets)
+        hx, hy, hz = heading
+        what, x, y, z, i = _travel(float(x), float(y), float(z), float(hx), float(hy), float(hz), float(distance),
+                                   targets.bodies, targets.not_hit_by(owner), MAX_STEP, *arrays)
+        if what == FLEW:
+            return (x, y, z), None
+        return (x, y, z), ((x, y, z), None if what == WALL else targets.ids[i])
     steps = max(1, math.ceil(distance / MAX_STEP))
     move = distance / steps
     hx, hy, hz = heading
@@ -123,6 +160,49 @@ def travel(space, x, y, z, heading, distance, targets=(), owner=None):
             return (nx, ny, nz), ((nx, ny, nz), target)
         x, y, z = nx, ny, nz
     return (x, y, z), None
+
+
+FLEW, WALL, BODY = 0, 1, 2       # what _travel says a bullet did
+
+
+@njit(cache=True)
+def _travel(x, y, z, hx, hy, hz, distance, bodies, skip, max_step, floor_plane, ceil_plane, span_on, wall_on, barrier,
+            pane_tex, pane_top, pane_open, team):
+    """travel, compiled: the same steps and the same tests (point_open, then struck_player's). Returns (FLEW, WALL or
+    BODY, x, y, z where it is, the index in `bodies` of the one it struck). Only the bodies the line can come near
+    are looked at on each step."""
+    steps = max(1, int(math.ceil(distance / max_step)))
+    move = distance / steps
+    ex, ey, ez = x + hx * distance, y + hy * distance, z + hz * distance
+    low, high = min(z, ez), max(z, ez)
+    near = np.empty(bodies.shape[0], np.int64)          # the bodies the line passes within reach of, in order
+    count = 0
+    sx, sy = ex - x, ey - y
+    length2 = sx * sx + sy * sy
+    for i in range(bodies.shape[0]):
+        if skip[i]:
+            continue
+        tx, ty, tz, height, radius = bodies[i, 0], bodies[i, 1], bodies[i, 2], bodies[i, 3], bodies[i, 4]
+        if high < tz - 1e-6 or low > tz + height + 1e-6:
+            continue
+        f = 0.0 if length2 <= 0.0 else max(0.0, min(1.0, ((tx - x) * sx + (ty - y) * sy) / length2))
+        cx, cy = x + sx * f - tx, y + sy * f - ty
+        if cx * cx + cy * cy > (radius + 1e-6) * (radius + 1e-6):
+            continue
+        near[count] = i
+        count += 1
+    for _ in range(steps):
+        nx, ny, nz = x + hx * move, y + hy * move, z + hz * move
+        if not point_open(nx, ny, nz, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top,
+                          pane_open, team):
+            return WALL, x, y, z, -1
+        for k in range(count):
+            i = near[k]
+            tx, ty, tz, height, radius = bodies[i, 0], bodies[i, 1], bodies[i, 2], bodies[i, 3], bodies[i, 4]
+            if tz <= nz <= tz + height and (nx - tx) ** 2 + (ny - ty) ** 2 <= radius * radius:
+                return BODY, nx, ny, nz, i
+        x, y, z = nx, ny, nz
+    return FLEW, x, y, z, -1
 
 
 def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
@@ -330,6 +410,7 @@ class Projectiles:
         its tracer), and what it struck (None if it reached its range in open space)."""
         ammo = ammo or AmmoType()
         shots = []
+        targets = Targets(targets)                  # (once for every pellet)
         for _ in range(max(1, gun.pellets) if gun.shot == "multi" else 1):
             start, heading = self.aim(player, gun)
             end, struck = travel(space, *start, heading, ammo.range, targets, owner)
@@ -348,6 +429,7 @@ class Projectiles:
         each thrown thing that hit a player or went off (Hit.thrown). `targets` are what a bullet can strike: (id, x,
         y, z of the feet[, height[, radius]]), see struck_player."""
         hits, alive = [], []
+        packed = Targets(targets) if any(b.thrown is None for b in self.bullets) else None   # (once for all of them)
         for b in self.bullets:
             space = world.for_team(b.team)          # (a barrier lets only its own team's bullets through)
             if b.thrown is not None:
@@ -364,7 +446,7 @@ class Projectiles:
             speed = math.sqrt(b.vx * b.vx + b.vy * b.vy + b.vz * b.vz)
             distance = min(speed * dt, b.range_left)
             heading = (b.vx / speed, b.vy / speed, b.vz / speed)
-            (b.x, b.y, b.z), struck = travel(space, b.x, b.y, b.z, heading, distance, targets, b.owner)
+            (b.x, b.y, b.z), struck = travel(space, b.x, b.y, b.z, heading, distance, packed, b.owner)
             if struck is not None:
                 (hx, hy, hz), target = struck
                 effects, lights = (b.world_effects, b.world_lights) if target is None else (b.player_effects, b.player_lights)

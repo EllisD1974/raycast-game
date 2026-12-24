@@ -3,12 +3,14 @@ import copy
 import math
 
 import numpy as np
+from numba import njit
 
 from constants import STEP_HEIGHT
 from mapfile import BARRIER_SITES, SIDE_LAYERS, SIDES, grid_name, side_band
 from raykernel import plane_z
 
 EPS = 1e-6
+NO_TEAM = -1                        # (the team of a world that lets no barrier's team through, for point_open)
 BARRIER_TILES = {1: 29, 2: 30}      # the see-through pane a barrier of team 1 / 2 is drawn with (atlas tile ids 30, 31)
 
 
@@ -283,9 +285,21 @@ class World:
                 return True
         return False
 
+    def open_arrays(self):
+        """What the compiled point_open (this module's) takes after the point, for this world, or None when this one's
+        point_open has been replaced by something else (then only it says what is open)."""
+        if "point_open" in vars(self):
+            return None
+        return (self.floor_plane, self.ceil_plane, self.span_on, self.wall_on, self.barrier, self.pane_tex,
+                self.pane_top, self.pane_open, NO_TEAM if self.team is None else int(self.team))
+
     def line_clear(self, a, b, step=0.1):
         """True if nothing solid is between points a and b (x, y, z): every sample along the line, `step`
         apart, is open space. Walls, glass, floors and ceilings all block it, as they block bullets."""
+        arrays = self.open_arrays()
+        if arrays is not None:
+            return line_clear(float(a[0]), float(a[1]), float(a[2]), float(b[0]), float(b[1]), float(b[2]),
+                              float(step), *arrays)
         dx, dy, dz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
         steps = max(1, math.ceil(math.sqrt(dx * dx + dy * dy + dz * dz) / step))
         return all(self.point_open(a[0] + dx * i / steps, a[1] + dy * i / steps, a[2] + dz * i / steps)
@@ -319,6 +333,18 @@ class World:
         jumping onto, and the jump would be stopped dead.
 
         A barrier that does not let this world's team through blocks the ground floor of its cell (only)."""
+        return span_at(float(x), float(y), float(z), -1 if current is None else int(current), bool(grounded),
+                       *self.move_arrays())
+
+    def move_arrays(self):
+        """What the compiled span_at and can_stand take after the point, for this world (its movers: players, or
+        enemies in the for_enemies view)."""
+        return (self.blocked, self.wall_on, self.span_on, self.floor_plane, self.ceil_plane, self.barrier,
+                NO_TEAM if self.team is None else int(self.team), bool(self.has_barriers), self.pane_block,
+                self.enemy_block if self.enemies else self.player_block)
+
+    def span_at_slowly(self, x, y, z, current=None, grounded=True):
+        """span_at as it was worked out before it was compiled (what the compiled one is checked against)."""
         s = self._span_at(x, y, z, current, grounded)
         if s == 0 and self.has_barriers and self.barred(math.floor(x), math.floor(y)):
             return -1
@@ -360,3 +386,94 @@ class World:
         """Ceiling height above a player at height z; -inf where blocked."""
         s = self.span_at(x, y, z, current, grounded)
         return -math.inf if s < 0 else self.ceil_of(s, x, y)
+
+
+@njit(cache=True)
+def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top, pane_open, team):
+    """World.point_open, compiled: True if (x, y, z) is in open space. The rest are the world's arrays and its team
+    (NO_TEAM for none: every barrier stops it), as World.open_arrays gives them."""
+    floors, h, w = span_on.shape
+    cx, cy = int(math.floor(x)), int(math.floor(y))
+    if not (0 <= cx < w and 0 <= cy < h):
+        return False
+    fx, fy = x - cx, y - cy
+    if barrier[cy, cx] != 0:
+        if barrier[cy, cx] != team and z < plane_z(ceil_plane, 0, cx, cy, fx, fy):
+            return False                    # (a barrier fills the ground floor's room, not the floors above)
+    elif pane_tex[cy, cx] >= 0 and z < pane_top[cy, cx] and pane_open[cy, cx] == 0:
+        return False
+    for s in range(floors):
+        if span_on[s, cy, cx] != 0 and wall_on[s, cy, cx] == 0 and plane_z(floor_plane, s, cx, cy, fx, fy) <= z \
+                < plane_z(ceil_plane, s, cx, cy, fx, fy):
+            return True
+    return False
+
+
+@njit(cache=True)
+def line_clear(ax, ay, az, bx, by, bz, step, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top,
+               pane_open, team):
+    """World.line_clear, compiled (the same points looked at)."""
+    dx, dy, dz = bx - ax, by - ay, bz - az
+    steps = max(1, int(math.ceil(math.sqrt(dx * dx + dy * dy + dz * dz) / step)))
+    for i in range(1, steps):
+        if not point_open(ax + dx * i / steps, ay + dy * i / steps, az + dz * i / steps, floor_plane, ceil_plane,
+                          span_on, wall_on, barrier, pane_tex, pane_top, pane_open, team):
+            return False
+    return True
+
+
+@njit(cache=True)
+def span_at(x, y, z, current, grounded, blocked, wall_on, span_on, floor_plane, ceil_plane, barrier, team, has_barriers,
+            pane_block, mover_block):
+    """World.span_at, compiled (`current` -1 for none; the rest as World.move_arrays gives them)."""
+    floors, h, w = span_on.shape
+    cx, cy = int(math.floor(x)), int(math.floor(y))
+    if not (0 <= cx < w and 0 <= cy < h) or blocked[cy, cx] != 0:
+        return -1
+    if 0 <= current < floors and wall_on[current, cy, cx] != 0:
+        return -1                       # a wall fills the cell on this floor
+    fx, fy = x - cx, y - cy
+    first = -1                          # the highest floor in reach
+    keep = False                        # `current` is in reach (and, grounded, does not fall away)
+    continuing = -1                     # grounded: the highest in reach about at the feet' height
+    inside = -1                         # airborne: the highest whose room holds the feet
+    inside_current = False
+    for s in range(floors - 1, -1, -1):
+        if span_on[s, cy, cx] == 0:
+            continue
+        floor = plane_z(floor_plane, s, cx, cy, fx, fy)
+        if floor > z + STEP_HEIGHT + EPS:
+            continue
+        if first < 0:
+            first = s
+        if grounded:
+            if floor >= z - STEP_HEIGHT - EPS:
+                if s == current:
+                    keep = True
+                if continuing < 0:
+                    continuing = s
+        else:
+            if s == current:
+                keep = True
+            if floor - EPS <= z < plane_z(ceil_plane, s, cx, cy, fx, fy):
+                if s == current:
+                    inside_current = True
+                if inside < 0:
+                    inside = s
+    if first < 0:
+        return -1
+    if grounded:
+        s = current if keep else (continuing if continuing >= 0 else first)
+    elif inside_current:
+        s = current
+    elif inside >= 0:
+        s = inside
+    else:
+        s = current if keep else first
+    if s == 0 and has_barriers and barrier[cy, cx] != 0 and barrier[cy, cx] != team:
+        return -1
+    if s == 0 and pane_block[cy, cx] != 0:
+        return -1                       # (glass on the ground floor only: the floors above it are open)
+    if s >= 0 and mover_block[s, cy, cx] != 0:
+        return -1
+    return s

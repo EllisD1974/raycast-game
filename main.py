@@ -51,6 +51,7 @@ from chat import ChatInput
 from commands import suggestions
 from character import character_tiles, sheet_tiles
 from constants import FPS_CAP, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
+from frametime import FramePacer, FrameTimes
 from game import NO_TEAM, Events, Game, Inputs, eye, next_watch
 from hud import (KICK_DECAY, draw_blind, draw_chat, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact,
                  draw_names, draw_offer, draw_rebuild, draw_round, draw_scope, draw_smoke, hurt_flash, scope_zoom)
@@ -524,13 +525,19 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
     zoom = 1.0                                   # how many times the view is magnified (looking down a gun's scope)
     typing = None                                # the chat line being typed (a ChatInput), while Y or U is open
     running, quit_all, why = True, False, None
+    pacer, times = FramePacer(FPS_CAP), FrameTimes()   # (even frames; F3 shows how long each part of them takes)
+    times_font = None
     quiet_collector()
     while running:
-        elapsed = clock.tick(FPS_CAP) / 1000
+        elapsed = pacer.tick()
+        times.begin()
+        times.add("wait", pacer.waited)
         dt = min(elapsed, 0.05)
         for event in pygame.event.get():
             if event.type in (pygame.QUIT, pygame.WINDOWCLOSE):
                 running, quit_all = False, True
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_F3:
+                times_font = None if times_font else pygame.font.SysFont("consolas,couriernew,monospace", 13)
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
                 screen.toggle_fullscreen()
                 settings.fullscreen = screen.fullscreen
@@ -647,7 +654,9 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                 print(f"Reload failed: {e}")
                 message, message_left = f"Reload failed: {e}"[:80], 4.0
         # Playing alone, the menu pauses the game; a host or joiner plays on (the others are still playing).
+        times.mark("input")
         happened = Events() if menu.open and type(session) is LocalSession else session.step(wish, dt, elapsed)
+        times.mark("game")
         if lobby_for and session.lobby_over():              # everyone stayed ready: on to the real map
             try:
                 reload_game(session, graphics, lobby_for)
@@ -699,8 +708,14 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
         if audio is not None:
             audio.add_files(files)                          # (a joiner: the map's own sounds, from the host)
             audio.play(sounds, camera, session.world)       # heard from where we look from (a teammate, when out)
-        picture = graphics.renderer.draw(session.world, camera, session.sprites(hidden, particles=False),
-                                         session.lighting(), session.lines(), session.particle_sprites())
+        times.mark("sound")
+        drawn = (session.sprites(hidden, particles=False), session.lighting(), session.lines(),
+                 session.particle_sprites())
+        times.mark("gather")
+        picture = graphics.renderer.draw(session.world, camera, *drawn)
+        for part, seconds in graphics.renderer.timings.items():     # (the picture's parts, as the renderer timed them)
+            times.add(part, seconds)
+        times.restart()
         draw_smoke(picture, veil(session.clouds(), eye(camera)))     # (inside smoke: nothing else to see)
         draw_names(picture, name_font, graphics.renderer, camera, session.labels(hidden, eye(camera)), me.team)
         if zoom != 1.0:
@@ -732,12 +747,16 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             typing.team_only = False                        # (no teams to keep it to: it goes to everyone)
         draw_chat(picture, session.chat.shown(everything=typing is not None), typing, session.level,
                   suggestions(typing.base, session.level, session.player_names()) if typing is not None else ())
+        if times_font is not None:
+            times.draw(picture, times_font, pacer.fps)
         overlay = None
         if menu.open or buy.open:
             overlay = pygame.Surface(screen.window.size, pygame.SRCALPHA)
             (menu if menu.open else buy).draw(overlay, pygame.mouse.get_pos())
+        times.mark("hud")
         screen.show(picture, overlay)
-        screen.title = f"{GAME_NAME} {version_label()} - {clock.get_fps():.0f} fps{session.status()}"
+        times.mark("present")
+        screen.title = f"{GAME_NAME} {version_label()} - {pacer.fps:.0f} fps{session.status()}"
     loud_collector()
     mouse.set_captured(False)
     if graphics.renderer is not None:

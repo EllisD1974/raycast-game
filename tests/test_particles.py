@@ -643,7 +643,7 @@ def test_the_arrays_the_renderer_is_given_hold_what_sprites_says():
 
 def test_the_compiled_point_open_agrees_with_the_worlds():
     from mapfile import BARRIER_SITES, load_level
-    from particles import NO_TEAM, point_open
+    from world import point_open
     level = Level.blank(12, 8)
     for y in range(1, 7):
         level.set("site", 5, y, next(v for v, team in BARRIER_SITES.items() if team == 1))
@@ -651,13 +651,10 @@ def test_the_compiled_point_open_agrees_with_the_worlds():
     worlds += [worlds[1].for_team(1), worlds[1].for_team(2)]
     rng = random.Random(4)
     for world in worlds:
-        team = NO_TEAM if world.team is None else world.team
         h, w = world.barrier.shape
         for _ in range(3000):
             x, y, z = rng.uniform(-1, w + 1), rng.uniform(-1, h + 1), rng.uniform(-0.5, 3.0)
-            assert point_open(x, y, z, world.floor_plane, world.ceil_plane, world.span_on, world.wall_on,
-                              world.barrier, world.pane_tex, world.pane_top, world.pane_open, team) \
-                == world.point_open(x, y, z)
+            assert point_open(x, y, z, *world.open_arrays()) == world.point_open(x, y, z)
 
 
 def scene():

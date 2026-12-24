@@ -23,7 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 from numba import njit
 
-from raykernel import plane_z
+from world import NO_TEAM, point_open
 
 MAX_PARTICLES = 600             # the most alive at once; new ones are dropped beyond it
 ONE_SHOT_STREAM = 0.15          # seconds a stream played once runs when its effect gives no duration
@@ -78,9 +78,6 @@ class Sprites:
     alpha: np.ndarray
     glow: np.ndarray
     colors: np.ndarray
-
-
-NO_TEAM = -1                    # (the team of a world that lets no barrier's team through, for _step)
 
 
 class ParticleSystem:
@@ -209,13 +206,12 @@ class ParticleSystem:
         collide = np.array([bool(e.collide) and world is not None for e in self.kinds], np.bool_)
         if world is None:
             world = _NO_WORLD
-        elif not hasattr(world, "span_on"):             # (a stand-in with only point_open, as the editor's)
+        arrays = world.open_arrays() if hasattr(world, "open_arrays") else None
+        if arrays is None:                              # (a stand-in with only point_open, as the editor's)
             self._step_slowly(gravity, drag, collide, dt)
             return
-        team = NO_TEAM if getattr(world, "team", None) is None else int(world.team)
         self.n = _step(self.n, self.pos, self.vel, self.life, self.age, self.kind, gravity, drag, collide, float(dt),
-                       world.floor_plane, world.ceil_plane, world.span_on, world.wall_on, world.barrier,
-                       world.pane_tex, world.pane_top, world.pane_open, team)
+                       *arrays)
 
     def _step_slowly(self, gravity, drag, collide, dt):
         """_step for a world that is only something with a point_open (x, y, z)."""
@@ -398,31 +394,13 @@ class _NoWorld:
     pane_tex = np.full((1, 1), -1, np.int32)
     pane_top = np.zeros((1, 1), np.float32)
     pane_open = np.zeros((1, 1), np.uint8)
-    team = None
+
+    def open_arrays(self):
+        return (self.floor_plane, self.ceil_plane, self.span_on, self.wall_on, self.barrier, self.pane_tex,
+                self.pane_top, self.pane_open, NO_TEAM)
 
 
 _NO_WORLD = _NoWorld()
-
-
-@njit(cache=True)
-def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top, pane_open, team):
-    """world.World.point_open, compiled: True if (x, y, z) is in open space. `team` is the world's team (NO_TEAM for
-    none: every barrier stops it)."""
-    floors, h, w = span_on.shape
-    cx, cy = int(math.floor(x)), int(math.floor(y))
-    if not (0 <= cx < w and 0 <= cy < h):
-        return False
-    fx, fy = x - cx, y - cy
-    if barrier[cy, cx] != 0:
-        if barrier[cy, cx] != team and z < plane_z(ceil_plane, 0, cx, cy, fx, fy):
-            return False                    # (a barrier fills the ground floor's room, not the floors above)
-    elif pane_tex[cy, cx] >= 0 and z < pane_top[cy, cx] and pane_open[cy, cx] == 0:
-        return False
-    for s in range(floors):
-        if span_on[s, cy, cx] != 0 and wall_on[s, cy, cx] == 0 and plane_z(floor_plane, s, cx, cy, fx, fy) <= z \
-                < plane_z(ceil_plane, s, cx, cy, fx, fy):
-            return True
-    return False
 
 
 @njit(cache=True)

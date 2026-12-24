@@ -1,5 +1,6 @@
 """Draws the world from a player's point of view. Shared by the game and the editor's 3D preview."""
 import math
+import time
 
 import numpy as np
 import pygame
@@ -25,6 +26,7 @@ class Renderer:
         self.zoom = 1.0
         self.set_zoom(1.0)
         self.tilt_scratch = TiltScratch()                            # the tilted renderer's buffers, kept
+        self.timings = {}                                            # seconds each part of the last picture took
 
     def set_zoom(self, zoom):
         """Magnify the view `zoom` times (looking down a gun's scope): a narrower field of view drawn on the same
@@ -71,6 +73,15 @@ class Renderer:
         A view within SHEAR_PITCH of level is drawn a column at a time (fast), with the horizon moved up or down
         the screen: a shear, which near level looks the same as tilting. A view tilted further is drawn as a true
         rotation, a line at a time through the vanishing point (raytilt.py), so looking well up and down is right."""
+        clock = time.perf_counter()
+        timings = self.timings = {}
+
+        def done(part):
+            nonlocal clock
+            now = time.perf_counter()
+            timings[part] = now - clock
+            clock = now
+
         dir_x, dir_y = math.cos(player.angle), math.sin(player.angle)
         scene = (world.floor_plane, world.ceil_plane, world.span_on, world.wall_on, world.pane_tex,
                  world.pane_top, world.wall_tex, world.wall_sides, world.floor_tex, world.ceil_tex)
@@ -85,17 +96,22 @@ class Renderer:
             render_scene_tilt(
                 self.framebuffer, self.depth, player.x, player.y, player.eye_z, player.span, dir_x, dir_y,
                 player.pitch, self.focal, *scene, self.textures, MAX_DEPTH, FOG_DIST, BACKGROUND, self.tilt_scratch)
+        done("scene")
         ambient = 1.0
         if lighting is not None:
             ambient = lighting.ambient
             apply_lights(self.framebuffer, self.depth, player.x, player.y, player.eye_z, dir_x, dir_y, pitch, horizon,
                          self.focal, lighting.lights, lighting.vis, lighting.occluder, ambient, FOG_DIST)
+            done("lights")
         if sprites or particles is not None:
             self._draw_sprites(player, dir_x, dir_y, pitch, horizon, sprites, particles, lighting, ambient)
+            done("sprites")
         if lines:
             draw_lines(self.framebuffer, self.depth, lines,
                        (player.x, player.y, player.eye_z, dir_x, dir_y, pitch, horizon, self.focal))
+            done("tracers")
         pygame.surfarray.blit_array(self.surface, self.framebuffer)
+        done("copy")
         return self.surface
 
     def _draw_sprites(self, player, dir_x, dir_y, pitch, horizon, sprites, particles, lighting, ambient):

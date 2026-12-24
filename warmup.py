@@ -19,7 +19,8 @@ from mapfile import Effect, Level, Light
 from menu import DIM, TEXT
 from particles import ParticleSystem
 from pathing import Pathing
-from physics import spawn_at
+from physics import can_stand, spawn_at
+from projectiles import travel
 from renderer import Renderer
 from world import World
 
@@ -42,6 +43,9 @@ def warm_up():
     particles.update(0.01)
     paths = Pathing(world.for_enemies())                        # (the enemies' graph and a way across it)
     paths.next_place(paths.field((0, 4, 4)), (0, 2, 2))
+    travel(world, 2.5, 2.5, 0.5, (1.0, 0.0, 0.0), 2.0, [(1, 3.5, 2.5, 0.0, 0.8)])     # (a bullet's flight)
+    can_stand(world, 2.5, 2.5, float(player.z), 0)              # (where a body stands, and if it fits)
+    world.line_clear((2.5, 2.5, 0.5), (4.5, 2.5, 0.5))          # (a line of sight)
     for pitch in (0.0, 0.5):                    # level: the column renderer; tilted: raytilt
         player.pitch = pitch
         renderer.draw(world, player, [sprite], lighting, [line], particles.sprite_arrays())

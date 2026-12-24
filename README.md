@@ -178,6 +178,8 @@ In the game, Esc opens a menu: **Resume**, **Settings** (mouse sensitivity, volu
 **Host settings** (for the host) and **Leave game** (back to the home screen; **Exit game** when the game was
 started straight into a map). Playing alone, the menu pauses the game; in a hosted game
 it carries on for everyone else.
+F3 shows how long each part of a frame takes (the game, the picture's parts, the HUD, putting it on the screen and
+the wait for the next frame), on average and at worst over the last 120 frames.
 
 From the command line, without the home screen:
 
