@@ -285,6 +285,21 @@ class ParticleSystem:
             out.append(sprite + (color,) if color != IDENTITY else sprite)
         return out
 
+    def light_arrays(self):
+        """(positions [n, 3], index into names of each one's light, strength [n], names) of the particles giving off
+        a light now (see light_sources), or None when none do."""
+        n = self.n
+        lit = [i for i, e in enumerate(self.kinds) if e.light]
+        if n == 0 or not lit:
+            return None
+        kind = self.kind[:n]
+        _size, strength = self._looks()
+        on = np.isin(kind, lit) & (strength > 0.0)
+        if not on.any():
+            return None
+        names = [e.light for e in self.kinds]
+        return self.pos[:n][on], kind[on], strength[on], names
+
     def light_sources(self):
         """(x, y, z, light name, strength) of every particle whose effect gives off a light; the light fades
         as the particle does."""

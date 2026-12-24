@@ -24,6 +24,7 @@ MAX_LIGHTS = 12                 # lights used for one picture: the strongest nea
 REACH = 24.0                    # lights whose reach is further than this from the viewer are left out
 FLASH_DURATION = 0.12
 CLUSTER = 0.75                  # particle lights closer than about this (in cells) are merged into one
+SPREAD = 1 << 16                # (clusters a map can have along each axis: far more than any map)
 
 
 @dataclass
@@ -40,6 +41,9 @@ class LightSystem:
         self.defs = {light.name: light for light in level.lights}
         self.ambient = level.ambient
         self.occluder = world.light_occluder       # walls that fill every floor stop light (shared: doors change it)
+        self.revision = getattr(world, "revision", None)    # (moves when a door opens or closes: the occluder changed)
+        self.seen = {}                  # (x, y, radius) -> what a light there sees (vis), for the lights of the last
+        self.seen_revision = None       # picture, so one that stays put is worked out once, at this revision
         self.static = self._glowing_walls(level, world)
         self.flashes = []               # [light name, x, y, z, age]
         self.attached = {}              # key -> [light name, x, y, z]
@@ -127,20 +131,29 @@ class LightSystem:
         embers is one fire-sized light, not thirty stacked on top of each other. A merged light is as strong as
         its brightest particle and gets stronger towards 1 as more join it (the particles' strengths are
         chances of being lit, combined as 1 - (1 - a)(1 - b)...)."""
-        clusters = {}
-        for x, y, z, name, strength in particles.light_sources():
-            if name not in self.defs:
-                continue
-            key = (name, int(x // CLUSTER), int(y // CLUSTER), int(z // CLUSTER))
-            weight = min(1.0, strength)
-            c = clusters.setdefault(key, [0.0, 0.0, 0.0, 0.0, 1.0])       # x, y, z (weighted), total weight, 1 - strength
-            c[0] += x * weight
-            c[1] += y * weight
-            c[2] += z * weight
-            c[3] += weight
-            c[4] *= 1.0 - weight
-        return [(c[0] / c[3], c[1] / c[3], c[2] / c[3], self.defs[key[0]], 1.0 - c[4])
-                for key, c in clusters.items() if c[3] > 0.0]
+        found = particles.light_arrays()
+        if found is None:
+            return []
+        pos, kind, strength, kind_names = found
+        names = list(dict.fromkeys(kind_names))                 # (effects with the same light are one light)
+        named = np.array([names.index(name) for name in kind_names], np.int64)[kind]
+        known = np.array([name in self.defs for name in names], np.bool_)[named]
+        if not known.any():
+            return []
+        pos, named, weight = pos[known], named[known], np.minimum(1.0, strength[known])
+        cells = np.floor(pos / CLUSTER).astype(np.int64) + SPREAD // 2      # (each cluster's key packed in a number)
+        keys = ((named * SPREAD + cells[:, 0]) * SPREAD + cells[:, 1]) * SPREAD + cells[:, 2]
+        _keys, first, group = np.unique(keys, return_index=True, return_inverse=True)
+        n = len(first)
+        total = np.bincount(group, weight, n)
+        centre = np.column_stack([np.bincount(group, pos[:, c] * weight, n) for c in range(3)])
+        dark = np.ones(n)                                           # 1 - strength: the chances of it being unlit
+        np.multiply.at(dark, group, 1.0 - weight)
+        out = []
+        for g in np.argsort(first, kind="stable"):              # (in the order the clusters were first met)
+            if total[g] > 0.0:
+                out.append((*(centre[g] / total[g]).tolist(), self.defs[names[named[first[g]]]], float(1.0 - dark[g])))
+        return out
 
     def prepare(self, viewer, particles=None):
         """The Lighting for a picture seen from `viewer` (x, y, z): the strongest lights in reach of it, with what
@@ -165,10 +178,26 @@ class LightSystem:
         for i, (_score, x, y, z, light, strength) in enumerate(chosen):
             lights[i] = (x, y, z, light.r / 255 * strength, light.g / 255 * strength, light.b / 255 * strength,
                          light.radius)
-        h, w = self.occluder.shape
-        vis = np.zeros((len(chosen), h, w), np.float32)
-        build_visibility(lights, self.occluder, vis)
-        return Lighting(self.ambient, lights, vis, self.occluder)
+        return Lighting(self.ambient, lights, self.visibility(lights), self.occluder)
+
+    def visibility(self, lights):
+        """vis for `lights` (see raylight.py): what each sees, worked out only for those that were not lit (in the
+        same place, as far) in the last picture; the walls changing (a door) starts again."""
+        revision = None if self.revision is None else int(self.revision[0])
+        if revision != self.seen_revision:
+            self.seen, self.seen_revision = {}, revision
+        keys = [(row[0], row[1], row[6]) for row in lights.tolist()]
+        missing = [i for i, key in enumerate(keys) if key not in self.seen]
+        if missing:
+            fresh = np.zeros((len(missing), *self.occluder.shape), np.float32)
+            build_visibility(lights[missing], self.occluder, fresh)
+            for k, i in enumerate(missing):
+                self.seen[keys[i]] = fresh[k]
+        self.seen = {key: self.seen[key] for key in keys}       # (only this picture's: a light gone is forgotten)
+        vis = np.empty((len(keys), *self.occluder.shape), np.float32)
+        for i, key in enumerate(keys):
+            vis[i] = self.seen[key]
+        return vis
 
 
 def follow(system, bullets):

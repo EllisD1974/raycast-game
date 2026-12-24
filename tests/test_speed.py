@@ -263,3 +263,65 @@ def test_a_wash_over_the_picture_is_the_see_through_blend_it_replaces():
     hud.wash(picture, (200, 30, 30), 120)
     difference = pygame.surfarray.array3d(picture).astype(int) - pygame.surfarray.array3d(blended)
     assert np.abs(difference).max() <= 1
+
+
+# ------------------------------------------------------------------ lighting
+
+def test_a_light_out_of_sight_leaves_the_picture_as_the_dark_alone_does():
+    from raylight import apply_lights, build_visibility
+    from renderer import Renderer
+    level = Level.blank(30, 12)
+    world = World(level, 16)
+    renderer = Renderer(np.full((16, 32, 32, 4), 200, np.uint8))
+    player = physics.Player(15.5, 6.0, 0.0, angle=0.0)
+    renderer.draw(world, player)
+    camera = (player.x, player.y, player.eye_z, 1.0, 0.0, 0.0, renderer.horizon(player), renderer.focal)
+    behind = np.array([[9.5, 6.0, 0.5, 2.0, 2.0, 2.0, 3.0]])                # (behind the camera: none of it is seen)
+    vis = np.zeros((1, *world.light_occluder.shape), np.float32)
+    build_visibility(behind, world.light_occluder, vis)
+    lit, dark = renderer.framebuffer.copy(), renderer.framebuffer.copy()
+    apply_lights(lit, renderer.depth, *camera, behind, vis, world.light_occluder, 0.4, 12.0)
+    apply_lights(dark, renderer.depth, *camera, behind[:0], vis[:0], world.light_occluder, 0.4, 12.0)
+    assert np.array_equal(lit, dark)
+    ahead = np.array([[18.5, 6.0, 0.5, 2.0, 2.0, 2.0, 3.0]])
+    build_visibility(ahead, world.light_occluder, vis)
+    apply_lights(lit, renderer.depth, *camera, ahead, vis, world.light_occluder, 0.4, 12.0)
+    assert (lit.astype(int) > dark).sum() > 1000                            # (one ahead does light it)
+
+
+def test_what_a_light_that_stays_put_sees_is_kept_until_a_door_moves():
+    from lighting import LightSystem
+    from mapfile import Light
+    level = Level.blank(16, 10)
+    level.lights, level.ambient = [Light("Lamp", radius=4.0)], 0.5
+    world = World(level, 16)
+    lights = LightSystem(level, world)
+    lights.attach("lamp", "Lamp", 5.5, 5.5, 0.5)
+    first = lights.prepare((4.5, 5.5, 0.5))
+    kept = next(iter(lights.seen.values()))
+    again = lights.prepare((4.5, 5.5, 0.5))
+    assert next(iter(lights.seen.values())) is kept and np.array_equal(first.vis, again.vis)
+    world.close_cells([(7, y) for y in range(1, 9)], 1)                     # a door shuts beside the lamp
+    shut = lights.prepare((4.5, 5.5, 0.5))
+    assert next(iter(lights.seen.values())) is not kept
+    assert shut.vis[0, 5, 9] == 0.0 and first.vis[0, 5, 9] == 1.0           # it no longer sees past the door
+    lights.attach("lamp", "Lamp", 3.5, 5.5, 0.5)                            # moved: the old place is forgotten
+    lights.prepare((4.5, 5.5, 0.5))
+    assert list(lights.seen) == [(3.5, 5.5, 4.0)]
+
+
+def test_particles_of_effects_sharing_a_light_are_one_light_where_they_meet():
+    from lighting import LightSystem
+    from mapfile import Light
+    level = Level.blank(16, 10)
+    level.lights = [Light("Fire", radius=3.0)]
+    world = World(level, 16)
+    still = dict(spread=0.0, speed=0.0, speed_var=0.0, life=5.0, light="Fire")
+    particles = ParticleSystem([Effect("Embers", count=3, **still), Effect("Flames", count=2, **still)], world,
+                               random.Random(1))
+    particles.play("Embers", 5.6, 5.6, 0.5)
+    particles.play("Flames", 5.7, 5.7, 0.5)
+    particles.play("Flames", 9.2, 5.2, 0.5)                                 # (far off: a light of its own)
+    (x, y, _z, light, strength), (far_x, *_rest) = LightSystem(level, world).particle_lights(particles)
+    assert light.name == "Fire" and (x, y) == pytest.approx((5.64, 5.64)) and far_x == pytest.approx(9.2)
+    assert 0.0 < strength <= 1.0
