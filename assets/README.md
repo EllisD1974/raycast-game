@@ -8,12 +8,13 @@ What the game draws and plays, and the scripts that make them.
 | `sheets/`, `texture_sheets.json` | The global texture sheets every map can use, and the list of them | by hand; `make_held.py` paints the held guns into `sheets/weapons.png` |
 | `character.png` | Other players, drawn by hand: the colors `character3d` is baked in, and the players' look only if `character3d.png` is missing | `make_character.py`, then by hand |
 | `zombie.png` | The default enemy sprite sheet, drawn by hand | by hand (`make_character.py` fills in missing rows) |
-| `character3d.png` + `.json` | Other players, baked from a 3D model: how the game draws them | `bake_sprites.py` |
-| `zombie3d.png` + `.json` | A zombie baked from a 3D model, for any enemy kind | `bake_sprites.py` |
+| `baked/character3d.png` + `.json` | Other players, baked from a 3D model: how the game draws them | `bake_sprites.py` |
+| `baked/zombie3d.png` + `.json` | A zombie baked from a 3D model, for any enemy kind | `bake_sprites.py` |
 | `sounds/` | The sound effects (`.wav`) and the sfxr settings they come from (`.json`) | `make_sounds.py` |
 
-Any other `.png` here laid out as a sprite sheet (below) is an enemy sprite sheet too: it is listed under **Sprite sheet**
-in an enemy kind's settings (Map settings in the editor).
+`baked/` holds only the sheets `bake_sprites.py` makes; everything in it is replaced on the next bake. Any other `.png`
+here or in `baked/` laid out as a sprite sheet (below) is an enemy sprite sheet too, known by its file name without the
+folder: it is listed under **Sprite sheet** in an enemy kind's settings (Map settings in the editor).
 
 ## Sprite sheets
 
@@ -98,7 +99,7 @@ needs installing):
   smoother steps; each one adds a full set of rows.
 - `HEAD_LOOK`, `TORSO_LOOK`: how much of the angle looked at the head tilts and the body leans.
 
-Then bake the sheets again (it takes a couple of seconds and rewrites both `.png` and `.json`):
+Then bake the sheets again (it takes a couple of seconds and rewrites both `.png` and `.json` in `baked/`):
 
     python bake_sprites.py                 all of them
     python bake_sprites.py zombie3d        just one

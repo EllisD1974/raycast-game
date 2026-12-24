@@ -15,7 +15,7 @@ import pytest
 import physics
 from character import (ASSETS, CLASSIC, CROUCHING, LEG_TOP, PICTURES, ROW_STANDING, ROW_STEP_LEFT, ROW_STEP_RIGHT,
                        ROW_STRIKE, ROW_WINDUP, ROWS, SHEET_PATH, SHEET_TILE, SHEET_VIEWS, STANDING, STRIKE, VIEWS,
-                       WALK_CYCLE, WALKING, WINDUP, Strides, draw_step, frame_row, pose, sheet_poses)
+                       WALK_CYCLE, WALKING, WINDUP, Strides, draw_step, frame_row, pose, sheet_path, sheet_poses)
 from constants import MOVE_SPEED
 from game import character_sprite
 from mapfile import Attack, Enemy, Level
@@ -181,7 +181,7 @@ def test_the_baked_zombie_is_a_sheet_enemies_can_use_and_shows_its_frames():
     name = "zombie3d"
     layout = dict((n, (rows, actions)) for n, rows, actions in sheet_layouts())
     assert name in layout
-    views, rows, actions, _looks = load_layout(os.path.join(ASSETS, name + ".png"))
+    views, rows, actions, _looks = load_layout(sheet_path(name))
     assert views == VIEWS and len(actions[WALKING]) == 8
     first = enemy_tile(FIRST_CHARACTER, Enemy(sheet=name))
     walk = [enemy_tile(FIRST_CHARACTER, Enemy(sheet=name), posed=WALKING + (i + 0.5) / 8) for i in range(8)]
@@ -221,7 +221,7 @@ def test_the_players_can_be_drawn_from_the_baked_sheet_their_shirts_recolored(pl
     from character import SHIRTS, character_tiles, load_layout, player_actions, player_pictures
     from game import character_tile_for
     assert players_3d == "character3d"
-    _views, rows, actions, _looks = load_layout(os.path.join(ASSETS, "character3d.png"))
+    _views, rows, actions, _looks = load_layout(sheet_path("character3d"))
     assert player_pictures() == rows * VIEWS and player_actions() == actions
     tiles = character_tiles()
     assert len(tiles) == len(SHIRTS) * rows * VIEWS
@@ -270,7 +270,7 @@ def test_a_sheet_can_draw_its_rows_again_for_each_angle_looked_at(tmp_path):
 def test_other_players_are_drawn_looking_up_or_down_as_they_do(players_3d):
     from character import load_layout, player_pictures
     from game import character_tile_for
-    _views, rows, _actions, looks = load_layout(os.path.join(ASSETS, "character3d.png"))
+    _views, rows, _actions, looks = load_layout(sheet_path("character3d"))
     each = rows // len(looks)
     row = lambda pitch: (character_tile_for(FIRST_CHARACTER, 0, 0.0, 0.0, STANDING, pitch) - FIRST_CHARACTER) // VIEWS
     ahead = looks.index(0.0) * each
@@ -303,3 +303,15 @@ def test_the_classic_players_and_the_enemies_do_not_change_looking_up_or_down(pl
     from game import character_tile_for
     assert character_tile_for(FIRST_CHARACTER, 2, 0.0, 0.0, STANDING, 1.2) == \
         character_tile_for(FIRST_CHARACTER, 2, 0.0, 0.0, STANDING, 0.0)
+
+
+def test_the_baked_sheets_are_in_their_own_folder_and_found_there(tmp_path):
+    from character import BAKED, sheet_layouts
+    for name in ("character3d", "zombie3d"):
+        assert sheet_path(name) == os.path.join(ASSETS, BAKED, name + ".png")
+        assert os.path.exists(os.path.join(ASSETS, BAKED, name + ".json"))
+    assert sheet_path("zombie") == os.path.join(ASSETS, "zombie.png")
+    (tmp_path / BAKED).mkdir()
+    pygame.image.save(pygame.image.load(os.path.join(ASSETS, "zombie.png")), str(tmp_path / "hand.png"))
+    pygame.image.save(pygame.image.load(os.path.join(ASSETS, "zombie.png")), str(tmp_path / BAKED / "made.png"))
+    assert [name for name, _, _ in sheet_layouts(str(tmp_path))] == ["hand", "made"]   # both folders, by name

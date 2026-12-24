@@ -1,5 +1,5 @@
-"""Bakes sprite sheets from 3D models: each of MODELS to assets/<name>.png and its layout, assets/<name>.json (see
-character.py): the zombie (zombie3d, an enemy kind's sheet) and the player (character3d, the players' "3d" sprites).
+"""Bakes sprite sheets from 3D models: each of MODELS to assets/baked/<name>.png and its layout,
+assets/baked/<name>.json (see character.py): the zombie (zombie3d, an enemy kind's sheet) and the player (character3d, the players' "3d" sprites).
 
 Run:  python bake_sprites.py              (bakes them all, replacing the sheets; nothing in them is meant to be
                                           edited by hand)
@@ -30,6 +30,7 @@ import numpy as np
 TILE = 32                                           # the sheet's tiles (character.SHEET_TILE)
 VIEWS = 8
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+BAKED = os.path.join(ASSETS, "baked")               # where the sheets go (character.BAKED)
 LIGHT = np.array((-0.45, 0.6, 0.65))                # toward the light, as the camera sees it: up, left, in front
 SHADES = ((0.55, 1.0), (0.15, 0.85), (-2.0, 0.7))   # (lit at least this much, brightness): a few steps, no gradients
 GROUND = 1.0                                        # the feet's height: the outline goes under them, on the bottom row
@@ -343,7 +344,8 @@ def main(names=None):
         if name not in MODELS:
             sys.exit(f"no model {name!r} (there are: {', '.join(MODELS)})")
         sheet, layout = bake(name)
-        out = os.path.join(ASSETS, name)
+        os.makedirs(BAKED, exist_ok=True)
+        out = os.path.join(BAKED, name)
         pygame.image.save(sheet, out + ".png")
         with open(out + ".json", "w", encoding="utf-8") as f:
             json.dump(layout, f, indent=1)

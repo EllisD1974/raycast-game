@@ -7,11 +7,12 @@ pictures standing, from the front round to the back, then VIEWS crouching, then 
 walking, winding up an attack and striking (PICTURES per shirt). The one drawn follows which way the player faces
 relative to the viewer and what they are doing (pose).
 
-The players are drawn from the sheet baked from their 3D model, assets/character3d.png, laid out as its .json says (see
-below), its pictures per shirt player_pictures(); character.png (the "classic" sheet: choose_players) only when that
+The players are drawn from the sheet baked from their 3D model, assets/baked/character3d.png, laid out as its .json says
+(see below), its pictures per shirt player_pictures(); character.png (the "classic" sheet: choose_players) only when that
 one is missing.
 
-Other pictures in assets/ laid out the same way are sprite sheets for enemies (sheet_names): each adds one copy after
+Other pictures in assets/ (and assets/baked/, the sheets bake_sprites.py makes) laid out the same way are sprite sheets
+for enemies (sheet_names): each adds one copy after
 the players' (sheet_tiles; enemies pick theirs with Enemy.sheet). A sheet may instead come with a .json file of the
 same name saying how it is laid out (load_layout): how many views a row has (5, the others mirrored, or all 8) and
 which rows are the pictures of each of the ACTIONS, one after another (a sheet baked from a 3D model has many: see
@@ -47,6 +48,7 @@ WALK_CYCLE = 1.2                                    # cells walked in a step wit
 PICTURES = VIEWS * ROWS                             # pictures per shirt, of a sheet laid out like character.png
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 SHEET_PATH = os.path.join(ASSETS, "character.png")
+BAKED = "baked"                                     # assets/' folder of the sheets baked from 3D models (bake_sprites.py)
 PLAYER_SHEETS = {"classic": "character", "3d": "character3d"}   # the players' sprite sheets (choose_players)
 NOT_SHEETS = tuple(PLAYER_SHEETS.values()) + ("textures",)  # pictures in assets/ that are not enemies' sheets
 SHEET_TILE = 32                                     # the sheet's tiles; scaled to TILE when that differs
@@ -58,6 +60,12 @@ SHIRT_MARK = (255, 0, 255)                          # the sheet's pixels of this
 ENEMY_SHIRT = 2                                     # the shirt enemies wear (green)
 
 
+def sheet_path(name, folder=ASSETS):
+    """The picture of sprite sheet `name`: in `folder`'s BAKED folder if it was baked there, else in `folder`."""
+    baked = os.path.join(folder, BAKED, name + ".png")
+    return baked if os.path.exists(baked) else os.path.join(folder, name + ".png")
+
+
 _players = ["character"]                            # the name of the players' sheet in use (choose_players)
 
 
@@ -66,7 +74,7 @@ def choose_players(style):
     one for anything else, or when that sheet is not there) from the next time the textures are made
     (character_tiles). Returns the sheet's name."""
     name = PLAYER_SHEETS.get(style, PLAYER_SHEETS["classic"])
-    if not os.path.exists(os.path.join(ASSETS, name + ".png")):
+    if not os.path.exists(sheet_path(name)):
         name = PLAYER_SHEETS["classic"]
     _players[0] = name
     return name
@@ -82,7 +90,7 @@ def player_sheet():
 
 @functools.lru_cache(maxsize=None)
 def _player_layout(name):
-    return load_layout(os.path.join(ASSETS, name + ".png"))
+    return load_layout(sheet_path(name))
 
 
 def player_pictures():
@@ -111,7 +119,7 @@ def character_tiles(path=None):
     """player_pictures() pictures per shirt color (shirt by shirt, row by row: VIEWS of each, see character_view),
     transparent around the figure, from the players' sheet in use (or the one at `path`). A sheet laid out like
     character.png without some of the rows gets them made (sheet_poses)."""
-    poses = sheet_poses(path or os.path.join(ASSETS, player_sheet() + ".png"))
+    poses = sheet_poses(path or sheet_path(player_sheet()))
     return [picture for shirt in SHIRTS for pose in poses for picture in draw_views(pose, shirt)]
 
 
@@ -154,17 +162,20 @@ def load_layout(path):
 
 @functools.lru_cache(maxsize=None)
 def sheet_layouts(folder=ASSETS):
-    """((name, rows, actions) of each of the enemies' sprite sheets: the pictures in `folder` laid out like
-    character.png or as their .json says (load_layout), other than NOT_SHEETS), in order, the actions' rows those
-    of the set looking ahead (enemies do not look up or down). Their tiles follow the players' in that order
-    (sheet_tiles), VIEWS for each row."""
+    """((name, rows, actions) of each of the enemies' sprite sheets: the pictures in `folder` and its BAKED folder
+    laid out like character.png or as their .json says (load_layout), other than NOT_SHEETS), in order of name, the
+    actions' rows those of the set looking ahead (enemies do not look up or down). Their tiles follow the players' in
+    that order (sheet_tiles), VIEWS for each row."""
+    names = set()
+    for place in (folder, os.path.join(folder, BAKED)):
+        for entry in os.listdir(place) if os.path.isdir(place) else []:
+            name, ext = os.path.splitext(entry)
+            if ext.lower() == ".png" and name not in NOT_SHEETS:
+                names.add(name)
     sheets = []
-    for entry in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        name, ext = os.path.splitext(entry)
-        if ext.lower() != ".png" or name in NOT_SHEETS:
-            continue
+    for name in sorted(names):
         try:
-            _views, rows, actions, looks = load_layout(os.path.join(folder, entry))
+            _views, rows, actions, looks = load_layout(sheet_path(name, folder))
         except (pygame.error, ValueError):
             continue
         ahead = look_block(looks, 0.0) * (rows // len(looks))
@@ -180,7 +191,7 @@ def sheet_names(folder=ASSETS):
 def sheet_tiles(folder=ASSETS):
     """VIEWS pictures for each row of each of sheet_layouts, sheet by sheet (as character_tiles' for one shirt: its
     SHIRT_MARK pixels, if any, in an enemy's green)."""
-    return [picture for name in sheet_names(folder) for pose in sheet_poses(os.path.join(folder, name + ".png"))
+    return [picture for name in sheet_names(folder) for pose in sheet_poses(sheet_path(name, folder))
             for picture in draw_views(pose, SHIRTS[ENEMY_SHIRT])]
 
 

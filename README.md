@@ -616,7 +616,7 @@ room. Barriers only work on the ground floor (floor 1); they fill its room from 
     assets/                       textures.png (the main texture sheet), character.png (other players' pictures: make_character.py; the pictures of guns
                                   in their hands in sheets/weapons.png: make_held.py), texture_sheets.json (the global texture sheets:
                                   the main one and those in assets/sheets/), sounds/ (the sound effects: make_sounds.py), the enemies'
-                                  sprite sheets (zombie.png), and the sheets baked from 3D models (character3d, zombie3d:
+                                  sprite sheets (zombie.png), and baked/ (the sheets baked from 3D models: character3d, zombie3d:
                                   bake_sprites.py, seen in Blender with blender_model.py). assets/README.md explains the sprite sheets
     maps/                         map.json (default map) and the other maps the game lists; a map's own texture sheets are in
                                   its <name>_textures folder
