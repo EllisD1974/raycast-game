@@ -43,7 +43,8 @@ from lobby import LobbyRound, LobbyView
 from respawn import RespawnView
 from sound import MAX_FILE, MAX_FILES, VARIANT, fire_sound, level_sounds, sound_files, steps_taken
 from sound import valid_event as valid_sound
-from zombies import ZombieView, apply_boards, apply_doors, drop_sprites, enemy_sprites, interact_sprites
+from zombies import (ZombieView, apply_boards, apply_doors, drop_sprites, enemy_arrays, enemy_sprites,
+                     interact_sprites)
 from constants import CROUCH_HEIGHT, PLAYER_HEIGHT
 from game import (MAX_STEP_DT, NO_TEAM, Events, Inputs, PlayerState, character_sprite, character_tile_for, clean_name, speed_of,
                   eye, held_gun_sprites, move_body, shown_name, watchable_ids)
@@ -190,10 +191,15 @@ class LocalSession:
         self.particles.keep(keys)
         self.particles.update(dt)
 
-    def sprites(self, hide=None, particles=True):
+    def sprites(self, hide=None, particles=True, enemies=True):
         """What the renderer draws around this player; `hide` is a player not to draw (the one being watched). Without
-        `particles`, the particles are left out: the renderer is handed them as arrays (particle_sprites)."""
-        return self.game.sprites(LOCAL_ID, hide) + (self.particles.sprites() if particles else [])
+        `particles` or `enemies`, those are left out: the renderer is handed them as arrays (particle_sprites,
+        enemy_arrays)."""
+        return self.game.sprites(LOCAL_ID, hide, enemies) + (self.particles.sprites() if particles else [])
+
+    def enemy_arrays(self):
+        """The enemies as the renderer draws them (particles.Sprites), or None when there are none."""
+        return self.game.enemy_arrays(LOCAL_ID)
 
     def particle_sprites(self):
         """The particles as the renderer draws them (particles.Sprites), or None when there are none to draw."""
@@ -794,7 +800,7 @@ class ClientSession:
         self.owed.picked += [text for text in picked if isinstance(text, str)] if isinstance(picked, list) else []
         self.owed.hurt += float(hurt) if isinstance(hurt, (int, float)) and not isinstance(hurt, bool) else 0.0
 
-    def sprites(self, hide=None, particles=True):
+    def sprites(self, hide=None, particles=True, enemies=True):
         if self.items is None:
             return []
         sprites = self.items.sprites(self.me.body.angle)
@@ -809,7 +815,8 @@ class ClientSession:
             if marker:
                 sprites.append(marker)
         elif isinstance(self.round, ZombieView):
-            sprites += enemy_sprites(self.level, self.round.enemies, self.character_tile, self.me.body.angle)
+            if enemies:
+                sprites += enemy_sprites(self.level, self.round.enemies, self.character_tile, self.me.body.angle)
             sprites += interact_sprites(self.level, self.world, self.round.used)
             sprites += drop_sprites(self.level, self.round.drops, self.game_time or 0.0)
         if self.character_tile is not None and self.game_time is not None:
@@ -841,6 +848,11 @@ class ClientSession:
         if self.particles is None or self.items is None:
             return None
         return self.particles.sprite_arrays(self.blend)
+
+    def enemy_arrays(self):
+        if self.items is None or not isinstance(self.round, ZombieView):
+            return None
+        return enemy_arrays(self.level, self.round.enemies, self.character_tile, self.me.body.angle)
 
     def remember(self):
         """Note where our body is, just before a step (see LocalSession.view)."""

@@ -816,16 +816,24 @@ class Game:
                 events[pid].hurt = damage
         return events
 
-    def sprites(self, viewer=None, hide=None):
+    def sprites(self, viewer=None, hide=None, enemies=True):
         """Items, bullets, the bomb (or the hill's marker) and the players other than `viewer` (and `hide`: the one
-        being watched, whose eyes the picture is seen from) as the renderer wants them."""
+        being watched, whose eyes the picture is seen from) as the renderer wants them. Without `enemies`, the round's
+        enemies are left out: the renderer is handed them as arrays (enemy_arrays)."""
         looking = self.players[viewer].body.angle if viewer in self.players else None
-        enemies = getattr(self.round, "enemy_sprites", None)
+        enemies = getattr(self.round, "enemy_sprites", None) if enemies else None
         return (self.items.sprites(looking) + self.projectiles.sprites() + cloud_sprites(self.clouds, self.clock)
                 + self.player_sprites(viewer, hide)
                 + self.held_sprites(viewer, hide)
                 + (self.round.sprites(self.clock) if self.round is not None else [])
                 + (enemies(self.character_tile, looking) if enemies is not None else []))
+
+    def enemy_arrays(self, viewer=None):
+        """The round's enemies as `viewer` sees them, as arrays for the renderer (zombies.enemy_arrays), or None when
+        there are none."""
+        enemies = getattr(self.round, "enemy_arrays", None)
+        looking = self.players[viewer].body.angle if viewer in self.players else None
+        return enemies(self.character_tile, looking) if enemies is not None else None
 
     def labels(self, viewer=None, hide=None, looking_from=None):
         """(x, y, z of the top of the head, name, team) of each player other than `viewer`, for their names; with

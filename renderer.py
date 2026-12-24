@@ -57,7 +57,7 @@ class Renderer:
         right, up = -dx * dir_y + dy * dir_x, dz * cp - ahead * sp
         return WIDTH / 2 + right / depth * self.focal, horizon - up / depth * self.focal, depth
 
-    def draw(self, world, player, sprites=(), lighting=None, lines=(), particles=None):
+    def draw(self, world, player, sprites=(), lighting=None, lines=(), particles=None, crowd=None):
         """Render the view from `player` and return the WIDTH x HEIGHT picture. `sprites` are
         (x, y, z, size, tile[, spin[, alpha[, glow[, color[, facing[, (across, down)]]]]]]) items drawn as flat
         pictures that face the player, or with a facing (map angle) hung flat on a wall facing that way (color None:
@@ -67,6 +67,8 @@ class Renderer:
         `particles` (particles.Sprites, or None) are more sprites that face the player, given as arrays (the
         particles: hundreds of them, so no tuple each), drawn soft: one right in front of the camera fades out (see
         raykernel.draw_sprites).
+        `crowd` (particles.Sprites, or None) are sprites given the same way that are drawn as `sprites` are, after
+        them: the enemies (zombies.enemy_arrays).
         `lines` are tracers, (x0, y0, z0, x1, y1, z1, (r, g, b), alpha, width), drawn over the sprites at full
         brightness where nothing nearer stands (see tracers.draw_lines).
 
@@ -103,8 +105,8 @@ class Renderer:
             apply_lights(self.framebuffer, self.depth, player.x, player.y, player.eye_z, dir_x, dir_y, pitch, horizon,
                          self.focal, lighting.lights, lighting.vis, lighting.occluder, ambient, FOG_DIST)
             done("lights")
-        if sprites or particles is not None:
-            self._draw_sprites(player, dir_x, dir_y, pitch, horizon, sprites, particles, lighting, ambient)
+        if sprites or particles is not None or crowd is not None:
+            self._draw_sprites(player, dir_x, dir_y, pitch, horizon, sprites, particles, lighting, ambient, crowd)
             done("sprites")
         if lines:
             draw_lines(self.framebuffer, self.depth, lines,
@@ -114,8 +116,9 @@ class Renderer:
         done("copy")
         return self.surface
 
-    def _draw_sprites(self, player, dir_x, dir_y, pitch, horizon, sprites, particles, lighting, ambient):
-        """Pack the sprites (tuples, see draw) and the particles (arrays) together, farthest first, and draw them."""
+    def _draw_sprites(self, player, dir_x, dir_y, pitch, horizon, sprites, particles, lighting, ambient, crowd=None):
+        """Pack the sprites (tuples, see draw), the crowd and the particles (arrays) together, farthest first, and draw
+        them."""
         n = len(sprites)
         cols = np.array([tuple(s[:8]) + (0.0, 1.0, 0.0)[len(s) - 5:] for s in sprites], np.float64).reshape(-1, 8)
         colors = np.array([color_rows(s[8] if len(s) > 8 and s[8] is not None else IDENTITY)
@@ -123,16 +126,18 @@ class Renderer:
         faces = np.array([s[9] if len(s) > 9 and s[9] is not None else math.nan for s in sprites], np.float64)
         spans = np.array([s[10] if len(s) > 10 else (1, 1) for s in sprites], np.int64).reshape(-1, 2)
         soft = np.zeros(n, np.bool_)
-        if particles is not None:
-            m = len(particles.x)
+        for more_of, is_soft in ((crowd, False), (particles, True)):
+            if more_of is None:
+                continue
+            m = len(more_of.x)
             more = np.zeros((m, 8), np.float64)
-            more[:, 0], more[:, 1], more[:, 2], more[:, 3] = particles.x, particles.y, particles.z, particles.size
-            more[:, 4], more[:, 6], more[:, 7] = particles.tile, particles.alpha, particles.glow
+            more[:, 0], more[:, 1], more[:, 2], more[:, 3] = more_of.x, more_of.y, more_of.z, more_of.size
+            more[:, 4], more[:, 6], more[:, 7] = more_of.tile, more_of.alpha, more_of.glow
             cols = np.concatenate([cols, more])
-            colors = np.concatenate([colors, particles.colors])
+            colors = np.concatenate([colors, more_of.colors])
             faces = np.concatenate([faces, np.full(m, math.nan)])
             spans = np.concatenate([spans, np.ones((m, 2), np.int64)])
-            soft = np.concatenate([soft, np.ones(m, np.bool_)])
+            soft = np.concatenate([soft, np.full(m, is_soft)])
         if not len(cols):
             return
         # (a stable sort: sprites as far away as each other keep the order they were given in)

@@ -739,8 +739,8 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
                 audio.add_files(files)                          # (a joiner: the map's own sounds, from the host)
                 audio.play(sounds, camera, session.world)       # heard from where we look from (a teammate, when out)
             times.mark("sound")
-            drawn = (session.sprites(hidden, particles=False), session.lighting(), session.lines(),
-                     session.particle_sprites())
+            drawn = (session.sprites(hidden, particles=False, enemies=False), session.lighting(), session.lines(),
+                     session.particle_sprites(), session.enemy_arrays())
             times.mark("gather")
             picture = graphics.renderer.draw(session.world, camera, *drawn)
             for part, seconds in graphics.renderer.timings.items():     # (the picture's parts, as it timed them)
