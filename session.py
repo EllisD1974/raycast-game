@@ -54,6 +54,7 @@ from lighting import LightSystem, follow as follow_lights, item_lights
 from mapfile import MAX_NAME, MAX_REPEAT_LEVEL, PERKS, POWA_BOOST, level_text, parse_level
 from particles import ParticleSystem, emitters_in_view, follow
 from physics import Player, look
+from projectiles import HIT_ZONES
 from throwables import MAX_CLOUDS, Cloud, attach_effects, smoke_between
 from throwables import age as age_clouds, sprites as cloud_sprites
 from tracers import Tracers, valid_event
@@ -357,6 +358,9 @@ class HostSession(LocalSession):
         for pid, damage in self.game.take_hurts().items():
             if pid == LOCAL_ID or pid in self.owed:
                 (events if pid == LOCAL_ID else self.owed[pid]).hurt += damage
+        for pid, hits in self.game.take_dealt().items():
+            if pid == LOCAL_ID or pid in self.owed:
+                (events if pid == LOCAL_ID else self.owed[pid]).hits += hits
         effects, flashes, tracers = self.game.take_fx(), self.game.take_flashes(), self.game.take_tracers()
         self.fx_out += effects
         self.flashes_out += flashes
@@ -431,10 +435,10 @@ class HostSession(LocalSession):
             sounds = [[name, round(x, 3), round(y, 3), round(z, 3), reach]     # (not what they play for themselves)
                       for name, x, y, z, reach, owner, predicted in self.sounds_out
                       if not (predicted and owner == peer)][-MAX_SOUNDS:]
-            if fx or flashes or tracers or sounds or owed.fired or owed.picked or owed.hurt:
+            if fx or flashes or tracers or sounds or owed.fired or owed.picked or owed.hurt or owed.hits:
                 self.host.send(peer, {"type": "events", "map": self.map_number, "fx": fx, "flashes": flashes,
                                       "tracers": tracers, "sounds": sounds, "fired": owed.fired,
-                                      "picked": owed.picked, "hurt": owed.hurt})
+                                      "picked": owed.picked, "hurt": owed.hurt, "hits": owed.hits[-MAX_FX:]})
             state = self.game.players[peer]
             message = dict(common, you=private_fields(state, self.acked[peer]))
             if self.game.round is not None and not state.alive:
@@ -801,6 +805,11 @@ class ClientSession:
         self.owed.fired += fired if isinstance(fired, int) and not isinstance(fired, bool) else 0
         self.owed.picked += [text for text in picked if isinstance(text, str)] if isinstance(picked, list) else []
         self.owed.hurt += float(hurt) if isinstance(hurt, (int, float)) and not isinstance(hurt, bool) else 0.0
+        hits = message.get("hits", [])
+        self.owed.hits += [[zone, killed] for zone, killed in
+                           (h for h in (hits[:MAX_FX] if isinstance(hits, list) else [])
+                            if isinstance(h, list) and len(h) == 2)
+                           if zone in HIT_ZONES and isinstance(killed, bool)]
 
     def sprites(self, hide=None, particles=True, enemies=True):
         if self.items is None:

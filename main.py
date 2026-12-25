@@ -54,8 +54,9 @@ from character import character_tiles, sheet_tiles
 from constants import FPS_CAP, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
 from frametime import STEP, FixedSteps, FramePacer, FrameTimes
 from game import NO_TEAM, Events, Game, Inputs, eye, next_watch
-from hud import (KICK_DECAY, draw_blind, draw_chat, draw_doors, draw_downed, draw_hud, draw_hurt, draw_interact,
-                 draw_names, draw_offer, draw_rebuild, draw_round, draw_scope, draw_smoke, hurt_flash, scope_zoom)
+from hud import (KICK_DECAY, draw_blind, draw_chat, draw_doors, draw_downed, draw_hit_marker, draw_hud, draw_hurt,
+                 draw_interact, draw_names, draw_offer, draw_rebuild, draw_round, draw_scope, draw_smoke, hit_marker,
+                 hurt_flash, scope_zoom)
 from home import Home
 from mapfile import KOTH_NAMES, MAP_PATH, TEAM_TITLES, load_or_default
 from menu import DIM, GameSettings, Menu
@@ -518,6 +519,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
     watcher = map_watcher(map_path) if map_path else None                  # a joiner is sent new maps instead
     kick = 0.0                                   # 1 right after a shot, fading to 0 (the gun's recoil)
     hurt = 0.0                                   # the red flash after being hurt, 1 fading to 0
+    marker = None                                # the hit marker after our shot struck someone (hud.hit_marker)
     font = pygame.font.Font(None, 22)
     name_font = pygame.font.Font(None, 18)
     big_font = pygame.font.Font(None, 30)           # bomb defusal: the timer, the score and the round's result
@@ -704,6 +706,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             kick = 1.0
         kick = max(0.0, kick - dt * KICK_DECAY)
         hurt = hurt_flash(hurt, happened.hurt, dt)
+        marker = hit_marker(marker, happened.hits, dt)
         if happened.picked:
             message, message_left = ", ".join(happened.picked), 1.5
             buy.bought(happened.picked)
@@ -753,6 +756,7 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             draw_hurt(picture, hurt)                            # (under the HUD, which stays easy to read)
             if hidden is None:
                 draw_blind(picture, me.blind)                   # a flash whited out our screen
+                draw_hit_marker(picture, marker)                # our shot struck someone
             rules = session.level.settings
             team = None
             if me.team != NO_TEAM and rules.has_teams():

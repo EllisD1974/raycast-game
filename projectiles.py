@@ -9,7 +9,8 @@ there, as its on_player and on_world say; it rolls to a stop on the floor and go
 fly_thrown). What it does going off is for the game to act on.
 A bullet also stops in any player it passes through other than the one who fired it (a player is an
 upright cylinder PLAYER_RADIUS wide and PLAYER_HEIGHT tall). Either way a hit removes the bullet and is
-reported (position, the damage it carries, who fired it and who it struck) for the game to act on.
+reported (position, the damage it carries, who fired it and who it struck) for the game to act on. A bullet's hit
+on a body also says where on it it struck (hit_zone: head, body or legs), for maps that make that count.
 """
 import math
 import random
@@ -18,7 +19,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from numba import njit
 
-from constants import CROUCH_SPREAD, PLAYER_HEIGHT, PLAYER_RADIUS
+from constants import CROUCH_SPREAD, HEAD_ZONE, LEGS_ZONE, PLAYER_HEIGHT, PLAYER_RADIUS
 from mapfile import AmmoType, Throwable
 from world import point_open
 
@@ -69,6 +70,8 @@ class Projectile:
     flown: float = 0.0          # thrown: seconds since it was thrown
     rolling: bool = False       # thrown: on the floor, rolling (it no longer falls)
     struck: tuple = ()          # thrown: the ids of the players it has hit (each is hurt by it once)
+    head_mult: float = 1.0      # its damage is multiplied by these striking a head or legs (the gun's, see Hit.zone)
+    legs_mult: float = 1.0
 
 
 class Targets:
@@ -93,6 +96,21 @@ class Targets:
         skip = np.zeros(len(self.items), np.bool_)
         skip[self.of.get(owner, [])] = True
         return skip
+
+    def zone(self, pid, z):
+        """Where on the body of target `pid` height z is (hit_zone)."""
+        _, _, tz, height, _ = self.bodies[self.of[pid][0]]
+        return hit_zone(z, tz, height)
+
+
+HIT_ZONES = ("", "head", "body", "legs")     # what Hit.zone can be ("": no zone counts)
+
+
+def hit_zone(z, feet, height):
+    """Where on a body whose feet are at height `feet` and `height` tall a hit at height z is: "head" from HEAD_ZONE of
+    the way up, "legs" under LEGS_ZONE, else "body"."""
+    share = (z - feet) / height if height > 0 else 0.5
+    return "head" if share >= HEAD_ZONE else "legs" if share < LEGS_ZONE else "body"
 
 
 def struck_player(targets, owner, x, y, z):
@@ -124,6 +142,14 @@ class Hit:
     ammo: AmmoType = None       # what struck (its hit sound), None for a plain bullet
     thrown: Throwable = None    # a thrown thing hitting a player or going off (see Game.strike), else None
     went_off: bool = False      # ... it went off (else it only hit `target` and bounced off them)
+    zone: str = ""              # a bullet that struck a target: where on its body, "head", "body" or "legs" (hit_zone);
+                                # "" for anything else (a melee swing, a thrown thing, a wall)
+    zone_mult: float = 1.0      # what the gun multiplies its damage by for that zone (Gun.head_mult, legs_mult)
+
+
+def zone_mult(gun, zone):
+    """What `gun`'s damage is multiplied by for a hit to `zone` (the body, or no zone: 1)."""
+    return gun.head_mult if zone == "head" else gun.legs_mult if zone == "legs" else 1.0
 
 
 def _clear_between(space, x0, y0, z0, x1, y1, z1):
@@ -386,7 +412,7 @@ class Projectiles:
             ammo.tile, ammo.size, gun.damage * ammo.damage_mult, ammo.range, self.next_ident, ammo.trail, ammo.light,
             (ammo.trail_offset_x, ammo.trail_offset_y, ammo.trail_offset_z) if ammo.trail_override else None, owner,
             ammo.player_hit_effects, ammo.player_hit_lights, ammo.world_hit_effects, ammo.world_hit_lights,
-            blast_of(gun, ammo), team, ammo))
+            blast_of(gun, ammo), team, ammo, head_mult=gun.head_mult, legs_mult=gun.legs_mult))
         self.next_ident += 1
 
     def throw(self, player, thrown, owner=None, team=None):
@@ -419,8 +445,9 @@ class Projectiles:
                 (hx, hy, hz), target = struck
                 effects, lights = ((ammo.world_hit_effects, ammo.world_hit_lights) if target is None
                                    else (ammo.player_hit_effects, ammo.player_hit_lights))
+                zone = "" if target is None else targets.zone(target, hz)
                 hit = Hit(hx, hy, hz, gun.damage * ammo.damage_mult, owner, target, effects, lights, *heading,
-                          blast_of(gun, ammo), ammo)
+                          blast_of(gun, ammo), ammo, zone=zone, zone_mult=zone_mult(gun, zone))
             shots.append((start, end, hit))
         return shots
 
@@ -450,7 +477,10 @@ class Projectiles:
             if struck is not None:
                 (hx, hy, hz), target = struck
                 effects, lights = (b.world_effects, b.world_lights) if target is None else (b.player_effects, b.player_lights)
-                hits.append(Hit(hx, hy, hz, b.damage, b.owner, target, effects, lights, *heading, b.blast, b.ammo))
+                zone = "" if target is None else packed.zone(target, hz)
+                mult = b.head_mult if zone == "head" else b.legs_mult if zone == "legs" else 1.0
+                hits.append(Hit(hx, hy, hz, b.damage, b.owner, target, effects, lights, *heading, b.blast, b.ammo,
+                                zone=zone, zone_mult=mult))
                 continue
             b.range_left -= distance
             if b.range_left > 1e-9:
