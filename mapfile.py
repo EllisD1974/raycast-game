@@ -187,24 +187,29 @@ MAX_DOOR_SIZE = 32                              # cells a door may span across o
 
 @dataclass
 class Door:
-    """A door in zombies mode: a rectangle of cells (x, y, width by height) that is a wall filling every floor while
-    it is closed, stopping players, enemies and bullets alike, and open cells once it is opened. It opens for good
-    (until a new game) when a player buys it, pressing the use key (E) beside it, or when a trigger opens it.
+    """A door in zombies mode: a rectangle of cells (x, y, width by height) that is a wall on its floor while it is
+    closed, stopping players, enemies and bullets alike, and open cells once it is opened. It opens for good (until a
+    new game) when a player buys it, pressing the use key (E) beside it, or when a trigger opens it.
+
+    floor          the floor it stands on (the one it was placed on in the editor); the floors above and below
+                   its cells stay as they are
+    all_floors     instead a wall filling every floor of its cells
 
     name           what it is called (spawners and triggers name it)
     tile           the atlas tile it is drawn with while closed
     buyable        whether players can open it themselves; if not, only a trigger can
     cost, cost_kind   what opening it costs: money, score, or free
     prompt         what the HUD says it is ("" for "the door")
-    tall           how tall it is: 0 for a wall up to the ceiling on every floor of its cells; above 0, a panel that
-                   high on the ground floor, which can be seen (not climbed or shot) over
+    tall           how tall it is: 0 for a wall up to the ceiling of its floor; above 0, a panel that high, which can
+                   be seen (not climbed or shot) over (on the ground floor only: on a higher floor, or filling every
+                   floor, a door is always a wall up to the ceiling)
     open_at_start  open when a game starts (a trigger may close it)
     kind           the DoorKind it is placed from ("" for its own settings): its tile, buyable, cost, cost_kind,
                    prompt and tall come from that type
 
-    Doors that touch (side by side or corner to corner) are one door (Level.door_groups): opening one opens them
-    all, and the first of them in the map's list says whether players can open it, what it costs and what it is
-    called."""
+    Doors that touch (side by side or corner to corner, on a floor they share) are one door (Level.door_groups):
+    opening one opens them all, and the first of them in the map's list says whether players can open it, what it
+    costs and what it is called."""
     name: str = "Door"
     x: int = 0
     y: int = 0
@@ -218,9 +223,18 @@ class Door:
     open_at_start: bool = False
     tall: float = 0.0
     kind: str = ""
+    floor: int = 0
+    all_floors: bool = False
 
     def cells(self):
         return [(x, y) for y in range(self.y, self.y + self.height) for x in range(self.x, self.x + self.width)]
+
+    def on_floor(self, floor):
+        """True if the door is (a wall) on `floor` of its cells."""
+        return self.all_floors or self.floor == floor
+
+    def shares_floor(self, other):
+        return self.all_floors or other.all_floors or self.floor == other.floor
 
     def label(self):
         return self.prompt or "the door"
@@ -237,7 +251,9 @@ class Door:
                    max(0.0, min(1000000.0, float(cost))) if isinstance(cost, (int, float)) else 750.0,
                    data.get("cost_kind") if data.get("cost_kind") in ("free", "money", "score") else "money",
                    str(data.get("prompt", ""))[:MAX_NAME * 2], bool(data.get("open_at_start", False)),
-                   read_tall(data.get("tall")), str(data.get("kind", ""))[:MAX_NAME])
+                   read_tall(data.get("tall")), str(data.get("kind", ""))[:MAX_NAME],
+                   max(0, int(data.get("floor", 0))) if isinstance(data.get("floor", 0), (int, float)) else 0,
+                   bool(data.get("all_floors", False)))
 
 
 MAX_TALL = 8.0                                  # the tallest a door or barricade can be made (0: to the ceiling)
@@ -2263,9 +2279,10 @@ class Level:
 
     def door_groups(self):
         """The doors that act as one: [[index, ...], ...], each group the doors whose rectangles touch (side by side
-        or corner to corner), in order of their first index, which is the one whose settings count."""
+        or corner to corner) on a floor they share, in order of their first index, which is the one whose settings
+        count."""
         def touch(a, b):
-            return (a.x - 1 <= b.x + b.width - 1 and b.x <= a.x + a.width
+            return (a.shares_floor(b) and a.x - 1 <= b.x + b.width - 1 and b.x <= a.x + a.width
                     and a.y - 1 <= b.y + b.height - 1 and b.y <= a.y + a.height)
         seen, groups = set(), []
         for i in range(len(self.doors)):
@@ -2287,10 +2304,17 @@ class Level:
         """The index of the door whose settings count for door `index` (the first of its group)."""
         return next((g[0] for g in self.door_groups() if index in g), index)
 
-    def door_at(self, x, y):
-        """The index of the door covering cell (x, y), or None."""
+    def door_at(self, x, y, floor=None):
+        """The index of the door covering cell (x, y) on `floor` (None: on any floor), or None."""
         return next((i for i, d in enumerate(self.doors)
-                     if d.x <= x < d.x + d.width and d.y <= y < d.y + d.height), None)
+                     if d.x <= x < d.x + d.width and d.y <= y < d.y + d.height
+                     and (floor is None or d.on_floor(floor))), None)
+
+    def door_overlaps(self, door, skip=None):
+        """True if another door (not `skip`) covers one of `door`'s cells on a floor they share."""
+        return any(other is not skip and other.shares_floor(door) and other.x < door.x + door.width
+                   and door.x < other.x + other.width and other.y < door.y + door.height
+                   and door.y < other.y + other.height for other in self.doors)
 
     def barricade_kind_named(self, name):
         return next((k for k in self.barricade_kinds if k.name == name), None)
@@ -2489,6 +2513,8 @@ class Level:
             self.start_span -= 1
         self.spawners = [replace(s, span=s.span - 1 if s.span > floor else s.span)
                          for s in self.spawners if s.span != floor]
+        self.doors = [replace(d, floor=d.floor - 1 if d.floor > floor else d.floor)
+                      for d in self.doors if d.all_floors or d.floor != floor]
 
     def rename_floor(self, floor, name):
         """Rename a floor; returns the name actually used (trimmed, and made unique)."""
@@ -3027,8 +3053,9 @@ def parse_level(data, label="level"):
             door = Door.from_dict(item)
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
+        door.floor = min(door.floor, level.floor_count - 1)
         if (len(level.doors) < MAX_DOORS and level.in_bounds(door.x, door.y) and level.door_named(door.name) is None
-                and not any(level.door_at(x, y) is not None for x, y in door.cells())):
+                and not level.door_overlaps(door)):
             door.width = min(door.width, level.width - door.x)
             door.height = min(door.height, level.height - door.y)
             level.doors.append(door)

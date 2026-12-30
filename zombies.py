@@ -17,7 +17,7 @@ Barricades (mapfile.Barricade) board up openings: players can never walk through
 are all torn off; bullets go through. Barricades that touch (side by side or corner to corner) are one
 (Level.barricade_groups), with one count of boards.
 
-Doors (mapfile.Door) are walls until they are opened, for good, by a player pressing the use key beside one and
+Doors (mapfile.Door) are walls (on their own floor) until they are opened, for good, by a player pressing the use key beside one and
 paying its cost, or by a trigger. Doors that touch are one (Level.door_groups): they open together. Enemy spawn points can wait for a door (Spawner.door), so the rooms behind it only
 fill with enemies once it is open. apply_doors keeps a world showing which doors are open.
 
@@ -248,9 +248,9 @@ def apply_boards(world, level, boards):
 
 def apply_doors(world, level, opened):
     """Make `world` show the doors of `level` open or closed as `opened` (one flag each) says: a closed door is a wall
-    of its tile filling every floor of its cells (World.close_cells), or with a height of its own (Door.tall) a panel
-    that high on the ground floor that stops walking and bullets below its top; an open one is what the level has
-    there. Only what changed is touched."""
+    of its tile on its floor of its cells, or on every floor of them (World.close_cells), or on the ground floor with
+    a height of its own (Door.tall) a panel that high that stops walking and bullets below its top; an open one is
+    what the level has there. Only what changed is touched."""
     shown = world.extras.setdefault("doors", {})
     for i, (door, is_open) in enumerate(zip(level.doors, opened)):
         if shown.get(i) == is_open:
@@ -258,11 +258,12 @@ def apply_doors(world, level, opened):
         first = i not in shown
         shown[i] = is_open
         cells = [(x, y) for x, y in door.cells() if 0 <= x < world.width and 0 <= y < world.height]
-        if door.tall <= 0:
+        if door.tall <= 0 or door.all_floors or door.floor:
+            floor = None if door.all_floors else door.floor
             if is_open:
-                world.open_cells(cells)
+                world.open_cells(cells, floor)
             else:
-                world.close_cells(cells, door.tile)
+                world.close_cells(cells, door.tile, floor)
             continue
         for x, y in cells:
             if is_open:
@@ -280,11 +281,12 @@ def door_gap(door, x, y):
     return math.hypot(dx, dy)
 
 
-def nearest_door(level, opened, x, y):
+def nearest_door(level, opened, x, y, floor=None):
     """The index of the closed door players can open (its group's first door says whether they can) nearest (x, y),
-    within DOOR_REACH; None for none."""
+    within DOOR_REACH, on `floor` (None: on any); None for none."""
     near = [(door_gap(d, x, y), i) for i, d in enumerate(level.doors)
-            if level.doors[level.door_leader(i)].buyable and i < len(opened) and not opened[i]]
+            if level.doors[level.door_leader(i)].buyable and i < len(opened) and not opened[i]
+            and (floor is None or d.on_floor(floor))]
     near = [(gap, i) for gap, i in near if gap <= DOOR_REACH]
     return min(near)[1] if near else None
 
@@ -625,7 +627,7 @@ class ZombieRound:
         """A player pressed the use key: open the door beside them (and those it touches) if they can pay its
         group's cost, else say what it needs."""
         state = self.game.players[pid]
-        index = nearest_door(self.game.level, self.doors, state.body.x, state.body.y)
+        index = nearest_door(self.game.level, self.doors, state.body.x, state.body.y, state.body.span)
         if index is None:
             return
         door = self.game.level.doors[self.game.level.door_leader(index)]       # (the group's settings)

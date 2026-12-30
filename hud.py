@@ -891,7 +891,7 @@ def draw_doors(picture, font, view, me_id, me, level):
     """Zombies: beside a door players can open, "Press E to open the door ($750)", in red when they cannot pay."""
     if not isinstance(view, ZombieView) or me_id not in view.alive or me_id in view.downed or view.repairs.get(me_id):
         return
-    index = nearest_door(level, view.doors, me.body.x, me.body.y)
+    index = nearest_door(level, view.doors, me.body.x, me.body.y, me.body.span)
     if index is None:
         return
     door = level.doors[level.door_leader(index)]                           # (the group's settings)

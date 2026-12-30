@@ -1311,6 +1311,23 @@ def test_the_door_tool_drags_out_doors_and_edits_them(ed):
     assert ed.level.doors[0].name == "Vault" and ed.level.spawners[0].door == "Vault"
 
 
+def test_the_door_tool_places_a_door_on_the_floor_being_edited(ed):
+    ed.do("tool:door")
+    ed.door_drag = ((2, 2), (3, 2))
+    ed.finish_door()
+    ed.add_floor()
+    assert ed.floor == 1 and ed.selected_door() is None             # (the ground floor's door is not on this one)
+    ed.map_click((2, 2), 1)
+    assert ed.door_drag == ((2, 2), (2, 2))                         # its cells are free to place another door
+    ed.door_drag = ((2, 2), (3, 2))
+    ed.finish_door()
+    assert [(d.floor, d.all_floors) for d in ed.level.doors] == [(0, False), (1, False)]
+    assert ed.level.door_groups() == [[0], [1]]
+    ed.set_door("all_floors", True)
+    assert not ed.level.doors[1].all_floors and "Another door" in ed.message
+    ed.draw(pygame.display.get_surface())
+
+
 def test_the_spawn_tool_gives_enemy_spawn_points_a_door_to_wait_for(ed):
     from mapfile import Door
     ed.level.doors = [Door("Gate", 1, 1)]

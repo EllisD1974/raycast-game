@@ -2630,7 +2630,8 @@ class Editor(LogicEditor, ThrowablesEditor):
     def selected_door(self):
         """The door being edited with the Door tool, or None."""
         i = self.door_selected
-        if self.tool == "door" and not self.section_open() and i is not None and 0 <= i < len(self.level.doors):
+        if (self.tool == "door" and not self.section_open() and i is not None and 0 <= i < len(self.level.doors)
+                and self.level.doors[i].on_floor(self.floor)):
             return self.level.doors[i]
         return None
 
@@ -3470,7 +3471,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             row2 += [None, ("txt", "Click an open cell to place an interact point (a button, a generator...), click one "
                                    "to edit it; right-click removes one. Triggers(Y) say what using it does", DIM)]
         if self.tool == "door":
-            row2 += [None, ("txt", "Drag across cells to make a door (a wall until it is opened), click one to edit it; "
+            row2 += [None, ("txt", "Drag across cells to make a door on this floor (a wall until it is opened), click one to edit it; "
                                    "right-click removes one", DIM)]
         if self.tool == "barricade":
             row2 += [None, ("txt", "Click an open ground floor cell (a gap in a wall) to board it up, or a barricade "
@@ -3960,7 +3961,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             (self.remove_interact if button == 3 else self.place_interact)(cell)
             return
         if self.tool == "door":
-            found = self.level.door_at(*cell) if self.level.in_bounds(*cell) else None
+            found = self.level.door_at(*cell, self.floor) if self.level.in_bounds(*cell) else None
             if button == 3:
                 if found is not None:
                     self.delete_door(found)
@@ -4212,13 +4213,13 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.say(f"Spawn point faces {math.degrees(found[0].angle):.0f} deg")
 
     def finish_door(self):
-        """The Door tool's drag let go: a new door over the cells dragged across (unless another door has one), plain
-        or of the saved type picked to place."""
+        """The Door tool's drag let go: a new door on the floor being edited over the cells dragged across (unless
+        another door has one there), plain or of the saved type picked to place."""
         x0, y0, x1, y1 = area_rect(self.level, *self.door_drag)
         self.door_drag = None
         level = self.level
-        cells = [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]
-        if any(level.door_at(x, y) is not None for x, y in cells):
+        door = Door("Door", x0, y0, x1 - x0 + 1, y1 - y0 + 1, floor=self.floor)
+        if level.door_overlaps(door):
             self.say("Doors cannot overlap")
             return
         if len(level.doors) >= MAX_DOORS:
@@ -4226,8 +4227,9 @@ class Editor(LogicEditor, ThrowablesEditor):
             return
         self.begin_edit()
         kind = self.place_door_kind if level.door_kind_named(self.place_door_kind) else ""
-        name = self.new_door_name(kind or "Door")
-        level.doors.append(Door(name, x0, y0, x1 - x0 + 1, y1 - y0 + 1, kind=kind))
+        door.name, door.kind = self.new_door_name(kind or "Door"), kind
+        name = door.name
+        level.doors.append(door)
         level.apply_door_kinds()
         self.door_selected = len(level.doors) - 1
         self.field_edit = self.menu_open = None
@@ -4276,7 +4278,9 @@ class Editor(LogicEditor, ThrowablesEditor):
                          (lambda v, n=name: self.set_door(n, v)), **options)
 
         fields = [field("name", "Name", "text"),
-                  Field("cells", "Cells", "info", (lambda: f"{door.x}, {door.y}: {door.width} x {door.height}"), None)]
+                  Field("cells", "Cells", "info", (lambda: f"{door.x}, {door.y}: {door.width} x {door.height}"), None),
+                  field("all_floors", "Fills", "enum", choices=(False, True),
+                        labels={False: f"Its floor ({self.level.names[door.floor]})", True: "Every floor"})]
         index = self.level.doors.index(door)
         group = next(g for g in self.level.door_groups() if index in g)
         if len(group) > 1:
@@ -4325,6 +4329,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         elif name == "prompt":
             value = str(value).strip()[:MAX_NAME * 2]
         if getattr(target, name) == value:
+            return
+        if name == "all_floors" and value and self.level.door_overlaps(replace(door, all_floors=True), skip=door):
+            self.say("Another door covers some of its cells on another floor")
             return
         self.begin_edit()
         if name == "name":
@@ -4401,10 +4408,13 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.say(f"Removed {door.name} ({len(self.level.doors)} left)")
 
     def draw_doors(self, screen):
-        """Doors: a blue box over their cells with their name and price (on every floor: a door fills them all)."""
+        """Doors on the floor being edited (their own, or every floor): a blue box over their cells with their name
+        and price."""
         z = self.zoom
         leaders = {g[0] for g in self.level.door_groups()}           # (one name and price per group)
         for i, door in enumerate(self.level.doors):
+            if not door.on_floor(self.floor):
+                continue
             box = self.area_screen_rect(door.x, door.y, door.x + door.width - 1, door.y + door.height - 1)
             shade = pygame.Surface(box.size, pygame.SRCALPHA)
             shade.fill((*DOOR_FILL, 140))
@@ -7578,8 +7588,8 @@ class Editor(LogicEditor, ThrowablesEditor):
                      "and blasts do not hurt (your own do).", "Knocking out an opponent earns the",
                      "Score / Money per kill. Score and money", "stay when a player is knocked out.")
         elif self.selected_door() is not None:
-            notes = ("Zombies: a door is a wall (on every", "floor of its cells) until it opens, for",
-                     "good: a player pressing E beside it",
+            notes = ("Zombies: a door is a wall (on its floor,", "or every floor if Fills says so) until",
+                     "it opens, for good: a player pressing E", "beside it on its floor",
                      "who can pay, or a trigger. Enemy spawn", "points can wait for it (Spawn tool:",
                      "Door), so rooms behind it fill only", "once it is open.")
         elif self.selected_barricade() is not None:

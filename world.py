@@ -22,9 +22,9 @@ class World:
     for_team(team) is the world as that team's players and bullets meet it; the World itself (team None) is how
     everything else meets it (blasts, the bomb, particles), which no barrier lets through.
 
-    Some cells change during a game (see close_cells, open_cells and set_blocks): a door closes a cell for
-    everyone as a wall, and player_block / enemy_block stop only players or only enemies on one floor of a cell
-    (a boarded-up window stops enemies until they break it, and never lets players through). for_enemies() is the
+    Some cells change during a game (see close_cells, open_cells and set_blocks): a door closes a cell (on its floor,
+    or on every floor) for everyone as a wall, and player_block / enemy_block stop only players or only enemies on
+    one floor of a cell (a boarded-up window stops enemies until they break it, and never lets players through). for_enemies() is the
     world as enemies meet it. Every view shares the arrays, so a change shows in all of them, and `revision` counts
     the changes (for whatever caches what it worked out from the cells, such as pathing)."""
 
@@ -91,7 +91,8 @@ class World:
         self.tile_count = tile_count
         self.extras = {}                                        # what a game mode keeps with the world (shared)
         self.revision = np.zeros(1, np.int64)                   # (an array so every view shares it)
-        self._opened = {}                                       # (x, y) -> what close_cells covered up there
+        self._opened = {}                                       # (x, y) -> (what close_cells covered up there,
+                                                                #   {floor (None: every floor): tile} closed there)
 
     def _add_barriers(self, level, tile_count):
         """Barriers on the ground floor: open cells that only their team gets through, drawn as a see-through pane
@@ -125,33 +126,85 @@ class World:
             self._teams["enemies"] = view
         return view
 
-    def close_cells(self, cells, tile):
-        """Close each (x, y) of `cells` with a wall of atlas tile `tile` filling every floor, as a door: nothing
-        walks, shoots or sees through it until open_cells opens it again."""
+    def close_cells(self, cells, tile, floor=None):
+        """Close each (x, y) of `cells` with a wall of atlas tile `tile` on `floor` (None: filling every floor), as a
+        door: nothing walks, shoots or sees through it there until open_cells opens it again. The floors above and
+        below stay open; one closed above the ground hangs into the rooms below it, as a wall painted there does. A
+        higher floor with no room in a cell has nothing there to close."""
         for x, y in cells:
-            if (x, y) in self._opened or not (0 <= x < self.width and 0 <= y < self.height):
+            if not (0 <= x < self.width and 0 <= y < self.height):
                 continue
-            self._opened[(x, y)] = (self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x].copy(),
-                                    self.wall_sides[y, x].copy(), self.pane_tex[y, x], self.light_occluder[y, x])
-            self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x] = 1, tile, 1, 1
+            if floor is not None and not (0 <= floor < self.floors and (floor == 0 or self.span_on[floor, y, x])):
+                continue
+            entry = self._opened.get((x, y))
+            if entry is None:
+                entry = self._opened[(x, y)] = (
+                    (self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x].copy(),
+                     self.wall_sides[y, x].copy(), self.pane_tex[y, x], self.light_occluder[y, x],
+                     self.ceil_plane[:, y, x].copy()), {})
+            if floor in entry[1]:
+                continue                    # (already closed there: keeps the tile it was closed with)
+            entry[1][floor] = tile
+            self._close_cell(x, y)
+        self.revision[0] += 1
+
+    def _close_cell(self, x, y):
+        """Make cell (x, y) what the level made it, closed on each floor close_cells closed it on. Where the level has
+        a wall of its own on another floor of the cell, that wall keeps its look: the door's tile shows on the sides
+        of the cell only across the heights of the floors it closes."""
+        saved, closed = self._opened[(x, y)]
+        (self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x], self.wall_sides[y, x],
+         self.pane_tex[y, x], self.light_occluder[y, x], self.ceil_plane[:, y, x]) = saved
+        own = self.wall_on[:, y, x].copy()              # (the level's walls in the cell, on the floors no door closes)
+        low, high, tile = math.inf, -math.inf, -1
+        for floor, tile in closed.items():
+            if floor is None:
+                own[:] = 0
+                low, high = -1e9, 1e9
+            else:
+                own[floor] = 0
+                low = min(low, self.floor_plane[floor, y, x, 0])
+                high = max(high, self.ceil_plane[floor, y, x, 0])
+        for floor in closed:
+            self.solid[y, x] = 1
+            if floor is None:
+                self.wall_on[:, y, x] = 1
+            else:
+                self.wall_on[floor, y, x] = 1
+            if not floor:                   # (every floor, or the ground floor: its glass and light go too)
+                self.pane_tex[y, x] = -1
+                self.light_occluder[y, x] = 1
+            if floor:                       # (on a higher floor: it hangs into the rooms below, down to its base)
+                base = self.floor_plane[floor, y, x, 0]
+                for s in range(floor):
+                    if self.span_on[s, y, x] and not self.wall_on[s, y, x]:
+                        bottom = self.floor_plane[s, y, x, 0] + 0.1
+                        self.ceil_plane[s, y, x, 0] = min(self.ceil_plane[s, y, x, 0], max(base, bottom))
+        if closed and own.any():            # a wall of the level's own above or below: the door's tile on its band
+            self.wall_sides[y, x, :, 0] = tile
+            self.wall_sides[y, x, :, 1], self.wall_sides[y, x, :, 2] = low, high
+        elif closed:                        # the door is all the wall there is: the whole cell looks like it
+            self.wall_tex[y, x] = tile
             self.wall_sides[y, x, :, 0] = -1
-            self.pane_tex[y, x] = -1
-            self.light_occluder[y, x] = 1
-        self.revision[0] += 1
+        self.blocked[y, x] = self.blocked[y, x] or self.wall_on[:, y, x].all()
 
-    def open_cells(self, cells):
-        """Open cells closed by close_cells: each is again what the level made it."""
+    def open_cells(self, cells, floor=None):
+        """Open cells close_cells closed on `floor` (None: those it closed on every floor): each is again what the
+        level made it, but for any other floor of it still closed."""
         for x, y in cells:
-            saved = self._opened.pop((x, y), None)
-            if saved is None:
+            entry = self._opened.get((x, y))
+            if entry is None or floor not in entry[1]:
                 continue
-            (self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x], self.wall_sides[y, x],
-             self.pane_tex[y, x], self.light_occluder[y, x]) = saved
+            del entry[1][floor]
+            self._close_cell(x, y)
+            if not entry[1]:
+                del self._opened[(x, y)]
         self.revision[0] += 1
 
-    def is_closed(self, x, y):
-        """True if close_cells closed cell (x, y)."""
-        return (x, y) in self._opened
+    def is_closed(self, x, y, floor=None):
+        """True if close_cells closed cell (x, y) (on `floor`, when given: on it alone or on every floor)."""
+        entry = self._opened.get((x, y))
+        return entry is not None and (floor is None or floor in entry[1] or None in entry[1])
 
     def set_blocks(self, cells, players=None, enemies=None, floor=0):
         """Stop (True) or let through (False) players and/or enemies on `floor` of each (x, y) of `cells`; None
