@@ -91,7 +91,8 @@ def _own_tile(wall_sides, x, y, face, z):
 
 @njit(cache=True, inline="always")
 def _trace_pixel(fb, zb, x, y, px, py, eye_z, eye_span, dx, dy, dz,
-                 floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex, ceil_tex,
+                 floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                 floor_tex, ceil_tex,
                  textures, max_dist, fog_dist, bg, blocks, pane_f, pane_i):
     nspans = span_on.shape[0]
     mh, mw = wall_on.shape[1], wall_on.shape[2]
@@ -237,8 +238,10 @@ def _trace_pixel(fb, zb, x, y, px, py, eye_z, eye_span, dx, dy, dz,
             red, green, blue = _fetch_over(textures, tex, own, wtx, _wall_ty(z1, tsize), shade)
             depth = t1
             break
-        inside_panes = s == 0 and pane_tex[cy, cx] >= 0 and z1 < pane_top[cy, cx]    # (the face between two is inside)
-        if found == 0 and pane_tex[ny, nx] >= 0 and z1 < pane_top[ny, nx] and not inside_panes and n_panes < MAX_PANES:
+        # (the face between two panes on one floor is inside them)
+        inside_panes = s == pane_floor[cy, cx] and pane_tex[cy, cx] >= 0 and z1 < pane_top[cy, cx]
+        if (found == pane_floor[ny, nx] and pane_tex[ny, nx] >= 0 and z1 < pane_top[ny, nx] and not inside_panes
+                and n_panes < MAX_PANES):
             pane_f[0, n_panes], pane_f[1, n_panes] = t1, shade
             pane_i[0, n_panes], pane_i[1, n_panes], pane_i[2, n_panes] = wtx, _wall_ty(z1, tsize), pane_tex[ny, nx]
             n_panes += 1
@@ -260,7 +263,8 @@ def _trace_pixel(fb, zb, x, y, px, py, eye_z, eye_span, dx, dy, dz,
 
 @njit(cache=True, parallel=True)
 def render_scene_pitch(fb, zb, px, py, eye_z, eye_span, dir_x, dir_y, pitch, focal,
-                       floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                       floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex,
+                       wall_sides, floor_tex,
                        ceil_tex, textures, max_dist, fog_dist, bg, blocks):
     """Fill `fb` (W, H, 3) and `zb` (W, H) for a camera looking along (dir_x, dir_y) tilted up by `pitch`
     radians (negative looks down), with `focal` the focal length in pixels. `blocks` is skip_blocks() of the same
@@ -278,5 +282,6 @@ def render_scene_pitch(fb, zb, px, py, eye_z, eye_span, dir_x, dir_y, pitch, foc
             v = (height * 0.5 - (y + 0.5)) / focal
             _trace_pixel(fb, zb, x, y, px, py, eye_z, eye_span,
                          fx + u * rx + v * ux, fy + u * ry + v * uy, fz + v * uz,
-                         floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                         floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex,
+                         wall_sides, floor_tex,
                          ceil_tex, textures, max_dist, fog_dist, bg, blocks, pane_f, pane_i)

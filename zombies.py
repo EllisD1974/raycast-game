@@ -13,8 +13,9 @@ so), and enemies leave them alone. A teammate holding the use key (E) beside the
 they bleed out and are out until the next round. When nobody is left standing, the game is over: after a moment a new
 game starts at round 1. (Alone, going down is the end.)
 
-Barricades (mapfile.Barricade) board up openings: players can never walk through one, enemies only once its boards
-are all torn off; bullets go through. Barricades that touch (side by side or corner to corner) are one
+Barricades (mapfile.Barricade) board up openings on their floor: players can never walk through one, enemies only
+once its boards are all torn off; bullets go through. Barricades that touch (side by side or corner to corner, on one
+floor) are one
 (Level.barricade_groups), with one count of boards.
 
 Doors (mapfile.Door) are walls (on their own floor) until they are opened, for good, by a player pressing the use key beside one and
@@ -223,6 +224,7 @@ def apply_boards(world, level, boards):
         before = shown.get(g)
         shown[g] = left
         total = level.barricades[group[0]].boards
+        on = level.barricades[group[0]].floor               # (a group is all on one floor)
         cells = []
         for i in group:
             barricade = level.barricades[i]
@@ -230,20 +232,20 @@ def apply_boards(world, level, boards):
             if not (0 <= x < world.width and 0 <= y < world.height):
                 continue
             cells.append((x, y))
-            floor, ceiling = world.floor_of(0, x + 0.5, y + 0.5), world.ceil_of(0, x + 0.5, y + 0.5)
+            floor, ceiling = world.floor_of(on, x + 0.5, y + 0.5), world.ceil_of(on, x + 0.5, y + 0.5)
             if barricade.tall > 0:
                 ceiling = floor + barricade.tall            # (its own height, under the room's ceiling or not)
             if left > 0 and barricade.stages:
-                world.set_pane(x, y, barricade.stage_tile(left, total), ceiling, shoot_through=True)
+                world.set_pane(x, y, barricade.stage_tile(left, total), ceiling, shoot_through=True, floor=on)
             elif left > 0:
                 world.set_pane(x, y, barricade.tile, floor + (ceiling - floor) * left / max(1, total),
-                               shoot_through=True)
+                               shoot_through=True, floor=on)
             else:
                 world.set_pane(x, y, -1, 1e9)
         if before is None:
-            world.set_cost(cells, BREAK_COST)
+            world.set_cost(cells, BREAK_COST, floor=on)
         if before is None or (before > 0) != (left > 0):
-            world.set_blocks(cells, players=True, enemies=left > 0)
+            world.set_blocks(cells, players=True, enemies=left > 0, floor=on)
 
 
 def apply_doors(world, level, opened):
@@ -342,12 +344,13 @@ def drop_sprites(level, drops, clock):
     return out
 
 
-def nearest_group(level, groups, boards, x, y):
-    """The index of the group of barricades missing boards with a cell within REPAIR_REACH of (x, y), the nearest
-    such cell's; None for none."""
+def nearest_group(level, groups, boards, x, y, floor=0):
+    """The index of the group of barricades on `floor` missing boards with a cell within REPAIR_REACH of (x, y), the
+    nearest such cell's; None for none."""
     best = None
     for g, group in enumerate(groups):
-        if g >= len(boards) or boards[g] >= level.barricades[group[0]].boards:
+        first = level.barricades[group[0]]
+        if g >= len(boards) or boards[g] >= first.boards or first.floor != floor:
             continue
         for i in group:
             b = level.barricades[i]
@@ -501,8 +504,8 @@ class ZombieRound:
         self.drops = []                         # power-ups lying in the map: [kind, x, y, z, seconds left] each
         self.powers = {}                        # power-up kind -> seconds left of it (insta-kill, double points)
         apply_doors(game.world, game.level, self.doors)
-        self.barricade_cells = {(game.level.barricades[i].x, game.level.barricades[i].y): g
-                                for g, group in enumerate(self.groups) for i in group}     # cell -> its group
+        self.barricade_cells = {(b.floor, b.x, b.y): g for g, group in enumerate(self.groups)
+                                for b in (game.level.barricades[i] for i in group)}    # (floor, x, y) -> its group
         apply_boards(game.world, game.level, self.boards)
 
     # ------------------------------------------------------------------ what Game asks of a round
@@ -718,10 +721,10 @@ class ZombieRound:
         some: a group of them is rebuilt as one) while they hold the use key. True while they are rebuilding."""
         body = self.game.players[pid].body
         level = self.game.level
-        if not use or body.span != 0:
+        if not use or body.span < 0:
             self.repairs.pop(pid, None)
             return False
-        index = nearest_group(level, self.groups, self.boards, body.x, body.y)
+        index = nearest_group(level, self.groups, self.boards, body.x, body.y, body.span)
         if index is None:
             self.repairs.pop(pid, None)
             return False
@@ -752,7 +755,7 @@ class ZombieRound:
         paths = self.pathing(kind.height)
         here = paths.place_of(enemy.body)
         to = paths.next_place(paths.field(paths.place_of(goal)), here)
-        index = self.barricade_cells.get((to[1], to[2])) if to is not None and to[0] == 0 else None
+        index = self.barricade_cells.get(tuple(int(v) for v in to)) if to is not None else None
         if index is None or self.boards[index] <= 0:
             enemy.tear = 0.0
             return False

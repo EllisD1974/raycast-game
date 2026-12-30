@@ -779,6 +779,85 @@ def test_the_downed_hud_draws_for_everyone():
                     game.level)
 
 
+def upstairs_barricade_game(**kwargs):
+    """The zombie room with a second floor over all of it (1.5 to 3.0) and a barricade at WINDOW on that floor."""
+    from mapfile import Barricade
+    level = zombie_level(spawners=(), **kwargs)
+    level.add_floor()
+    for y in range(12):
+        for x in range(20):
+            level.set("floor_h2", x, y, 1.5)
+            level.set("ceil_h2", x, y, 3.0)
+    level.barricades = [Barricade(*WINDOW, boards=3, repair_time=0.5, reward=10, floor=1)]
+    game = Game(level, World(level, 32), random.Random(1), character_tile=FIRST_CHARACTER)
+    game.add_player(0)
+    return game
+
+
+def test_a_barricade_on_the_floor_above_stops_that_floor_only():
+    game = upstairs_barricade_game()
+    world = game.world
+    x, y = WINDOW
+    assert world.span_at(x + 0.5, y + 0.5, 1.5, current=1) == -1                    # players upstairs
+    assert world.for_enemies().span_at(x + 0.5, y + 0.5, 1.5, current=1) == -1      # enemies upstairs, boarded
+    assert world.span_at(x + 0.5, y + 0.5, 0.0, current=0) == 0                     # the ground floor is open
+    assert world.for_enemies().span_at(x + 0.5, y + 0.5, 0.0, current=0) == 0
+    assert world.pane_floor[y, x] == 1 and world.pane_top[y, x] == pytest.approx(3.0)
+    assert world.enemy_cost[1, y, x] > 0 and world.enemy_cost[0, y, x] == 0
+
+
+def test_a_barricade_on_the_floor_above_is_rebuilt_from_that_floor():
+    game = upstairs_barricade_game()
+    game.round.start_round()
+    game.round.boards[0] = 0
+    me = game.players[0]
+    place(me.body, WINDOW[0] - 0.5, WINDOW[1] + 0.5)                # under it, on the ground floor
+    play(game, 1.0, {0: Inputs(use=True)})
+    assert game.round.boards[0] == 0
+    play(game, DT, {0: Inputs()})
+    place(me.body, WINDOW[0] - 0.5, WINDOW[1] + 0.5)
+    me.body.z, me.body.span = 1.5, 1                                # beside it, upstairs
+    play(game, 0.6, {0: Inputs(use=True)})
+    assert game.round.boards[0] == 1
+
+
+def test_an_opaque_pane_on_the_floor_above_stops_only_what_is_on_that_floor():
+    from world import point_open
+    level = Level.blank(10, 10, floors=2)
+    for y in range(10):
+        for x in range(10):
+            level.set("floor_h2", x, y, 1.5)
+            level.set("ceil_h2", x, y, 3.0)
+    world = World(level, 32)
+    world.set_pane(5, 5, 2, 2.5, floor=1)
+    for z, open_ in ((0.5, True), (1.7, False), (2.7, True)):       # below it, in it, over its top
+        assert world.point_open(5.5, 5.5, z) is open_
+        assert point_open(5.5, 5.5, z, *world.open_arrays()) is open_
+
+
+def test_the_barricade_tool_places_barricades_on_the_floor_being_edited(ed, tmp_path):
+    from mapfile import load_level, save_level
+    ed.do("tool:barricade")
+    ed.map_click((5, 4), 1)
+    ed.add_floor()
+    ed.map_click((5, 4), 1)
+    assert "open cell" in ed.message and len(ed.level.barricades) == 1      # (no room up here yet)
+    ed.level.set("floor_h2", 5, 4, 1.5)
+    ed.level.set("ceil_h2", 5, 4, 3.0)
+    ed.map_click((5, 4), 1)
+    assert [(b.x, b.y, b.floor) for b in ed.level.barricades] == [(5, 4, 0), (5, 4, 1)]
+    assert ed.selected_barricade() is ed.level.barricades[1]
+    assert ed.level.barricade_groups() == [[0], [1]]                        # (one floor apart: not one)
+    ed.draw(pygame.display.get_surface())
+    save_level(tmp_path / "upstairs.json", ed.level)
+    assert [b.floor for b in load_level(tmp_path / "upstairs.json").barricades] == [0, 1]
+    ed.map_click((5, 4), 3)
+    assert [b.floor for b in ed.level.barricades] == [0]
+    ed.do("undo")
+    ed.level.remove_floor(1)
+    assert [b.floor for b in ed.level.barricades] == [0]
+
+
 def test_the_barricade_tool_boards_up_gaps_and_edits_them(ed):
     from mapfile import Barricade
     ed.level.set("walls", 4, 4, 1)
@@ -814,6 +893,15 @@ def test_barricades_move_with_the_map_and_are_copied_with_an_area():
     assert sorted((b.x, b.y) for b in level.barricades) == [(5, 4), (8, 7)]
     level.resize(6, 6)
     assert [(b.x, b.y) for b in level.barricades] == [(5, 4)]
+
+
+def test_a_barricade_is_copied_with_an_area_of_its_own_floor():
+    from mapfile import Barricade, copy_area, paste_area
+    level = Level.blank(10, 10, floors=2)
+    level.barricades = [Barricade(3, 3), Barricade(4, 3, floor=1)]
+    assert [(b.x, b.floor) for b in copy_area(level, (2, 2), (5, 5), 0).barricades] == [(1, 0)]
+    paste_area(level, copy_area(level, (2, 2), (5, 5), 1), 6, 6, 1)
+    assert sorted((b.x, b.y, b.floor) for b in level.barricades) == [(3, 3, 0), (4, 3, 1), (8, 7, 1)]
 
 
 def test_a_barricade_with_stages_shows_the_one_for_how_torn_down_it_is():

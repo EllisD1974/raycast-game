@@ -865,9 +865,9 @@ def draw_rebuild(picture, font, view, me_id, me, level):
                  mine[1] / max(0.01, barricade.repair_time))
         return
     body = me.body
-    if body.span != 0:
+    if body.span < 0:
         return
-    g = nearest_group(level, groups, view.boards, body.x, body.y)
+    g = nearest_group(level, groups, view.boards, body.x, body.y, body.span)
     if g is not None:
         barricade = level.barricades[groups[g][0]]
         reward = (f" (+${barricade.reward:g})" if barricade.reward_kind == "money"

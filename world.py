@@ -62,6 +62,7 @@ class World:
             self.wall_sides[y, x, i, 1:] = side_band(level, x, y, SIDES[i])
         self.pane_tex = np.full((h, w), -1, np.int32)           # see-through wall tile per cell, or -1
         self.pane_top = np.full((h, w), 1e9, np.float32)        # how high that pane reaches (a short wall)
+        self.pane_floor = np.zeros((h, w), np.int32)            # the floor that pane stands on (set_pane)
         self.pane_open = np.zeros((h, w), np.uint8)             # 1: that pane lets bullets through (set_pane)
         # Which floors of each cell a wall fills: a wall painted on one floor leaves the others open. The renderer,
         # span_at and pathing read this.
@@ -228,13 +229,14 @@ class World:
         """The extra cost of pathing through floor s of (cx, cy) for this world's movers (only enemies have any)."""
         return int(self.enemy_cost[s, cy, cx]) if self.enemies else 0
 
-    def set_pane(self, x, y, tile, top, shoot_through=False):
-        """Show a see-through pane of atlas tile `tile` in open cell (x, y) of the ground floor up to height `top`,
-        or none (tile -1). It stops bullets (and sight, and blasts) below its top, like glass, unless shoot_through;
-        walking is up to set_blocks."""
+    def set_pane(self, x, y, tile, top, shoot_through=False, floor=0):
+        """Show a see-through pane of atlas tile `tile` in open cell (x, y) of `floor` (its room there), from that
+        floor up to height `top`, or none (tile -1). It stops bullets (and sight, and blasts) on that floor below its
+        top, like glass, unless shoot_through; walking is up to set_blocks."""
         self.pane_tex[y, x] = tile if 0 <= tile < self.tile_count else -1
         self.pane_top[y, x] = top
         self.pane_open[y, x] = shoot_through
+        self.pane_floor[y, x] = floor
 
     def mover_blocked(self, s, cx, cy):
         """True if set_blocks stops this world's movers (players, or enemies in the for_enemies view) on floor `s`
@@ -329,8 +331,9 @@ class World:
         if self.barrier[cy, cx]:
             if self.barred(cx, cy) and z < plane_z(self.ceil_plane, 0, cx, cy, x - cx, y - cy):
                 return False                    # (a barrier fills the ground floor's room, not the floors above)
-        elif self.pane_tex[cy, cx] >= 0 and z < self.pane_top[cy, cx] and not self.pane_open[cy, cx]:
-            return False
+        elif self.pane_tex[cy, cx] >= 0 and z < self.pane_top[cy, cx] and not self.pane_open[cy, cx] and (
+                not self.pane_floor[cy, cx] or z >= self.floor_of(int(self.pane_floor[cy, cx]), x, y)):
+            return False                        # (a pane above the ground floor fills its own floor's room only)
         fx, fy = x - cx, y - cy
         for s in range(self.floors):
             if self.span_on[s, cy, cx] and not self.wall_on[s, cy, cx] and plane_z(self.floor_plane, s, cx, cy, fx, fy) <= z \
@@ -344,7 +347,7 @@ class World:
         if "point_open" in vars(self):
             return None
         return (self.floor_plane, self.ceil_plane, self.span_on, self.wall_on, self.barrier, self.pane_tex,
-                self.pane_top, self.pane_open, NO_TEAM if self.team is None else int(self.team))
+                self.pane_top, self.pane_floor, self.pane_open, NO_TEAM if self.team is None else int(self.team))
 
     def line_clear(self, a, b, step=0.1):
         """True if nothing solid is between points a and b (x, y, z): every sample along the line, `step`
@@ -442,7 +445,8 @@ class World:
 
 
 @njit(cache=True)
-def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top, pane_open, team):
+def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top, pane_floor, pane_open,
+               team):
     """World.point_open, compiled: True if (x, y, z) is in open space. The rest are the world's arrays and its team
     (NO_TEAM for none: every barrier stops it), as World.open_arrays gives them."""
     floors, h, w = span_on.shape
@@ -453,7 +457,8 @@ def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane
     if barrier[cy, cx] != 0:
         if barrier[cy, cx] != team and z < plane_z(ceil_plane, 0, cx, cy, fx, fy):
             return False                    # (a barrier fills the ground floor's room, not the floors above)
-    elif pane_tex[cy, cx] >= 0 and z < pane_top[cy, cx] and pane_open[cy, cx] == 0:
+    elif pane_tex[cy, cx] >= 0 and z < pane_top[cy, cx] and pane_open[cy, cx] == 0 and (
+            pane_floor[cy, cx] == 0 or z >= plane_z(floor_plane, pane_floor[cy, cx], cx, cy, fx, fy)):
         return False
     for s in range(floors):
         if span_on[s, cy, cx] != 0 and wall_on[s, cy, cx] == 0 and plane_z(floor_plane, s, cx, cy, fx, fy) <= z \
@@ -464,13 +469,13 @@ def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane
 
 @njit(cache=True)
 def line_clear(ax, ay, az, bx, by, bz, step, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top,
-               pane_open, team):
+               pane_floor, pane_open, team):
     """World.line_clear, compiled (the same points looked at)."""
     dx, dy, dz = bx - ax, by - ay, bz - az
     steps = max(1, int(math.ceil(math.sqrt(dx * dx + dy * dy + dz * dz) / step)))
     for i in range(1, steps):
         if not point_open(ax + dx * i / steps, ay + dy * i / steps, az + dz * i / steps, floor_plane, ceil_plane,
-                          span_on, wall_on, barrier, pane_tex, pane_top, pane_open, team):
+                          span_on, wall_on, barrier, pane_tex, pane_top, pane_floor, pane_open, team):
             return False
     return True
 

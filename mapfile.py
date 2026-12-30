@@ -606,11 +606,13 @@ BARRICADE_NUMBERS = {"repair_time": (0.1, 30.0), "reward": (0.0, 1000000.0), "re
 
 @dataclass
 class Barricade:
-    """A boarded-up opening in zombies mode: an open ground floor cell (x, y) that players can never walk through
-    and enemies only once every board is torn off. Enemies coming that way stop to tear the boards off; players
+    """A boarded-up opening in zombies mode: an open cell (x, y) of a floor (`floor`: the ground floor, or a higher
+    one where it has a room) that players can never walk through on that floor and enemies only once every board is
+    torn off; the floors above and below it stay open. Enemies coming that way stop to tear the boards off; players
     rebuild them by holding the use key (E) beside it. Bullets and blasts go through it.
 
-    Barricades in cells that touch (side by side or corner to corner) are one barricade (Level.barricade_groups): torn down and rebuilt together,
+    Barricades in cells that touch (side by side or corner to corner) on the same floor are one barricade
+    (Level.barricade_groups): torn down and rebuilt together,
     with the boards, rebuild time and reward of the first of them in the map's list; each cell shows its own
     pictures for how far the whole is torn down.
 
@@ -636,6 +638,7 @@ class Barricade:
     stages: list = field(default_factory=list)
     kind: str = ""                              # the BarricadeKind it is placed from ("" for its own settings)
     tall: float = 0.0
+    floor: int = 0                              # the floor it stands on (its place, like x and y: not its type's)
 
     def stage_tile(self, left, boards=None):
         """The tile it shows with `left` of `boards` (its own, unless given: a group's) on, left above 0: with stages,
@@ -655,6 +658,7 @@ class Barricade:
                    tile=max(0, min(MAX_TILE, int(data.get("tile", BARRICADE_TILE)))),
                    stages=read_stages(data.get("stages")), kind=str(data.get("kind", ""))[:MAX_NAME],
                    tall=read_tall(data.get("tall")),
+                   floor=max(0, int(data.get("floor", 0))) if isinstance(data.get("floor", 0), (int, float)) else 0,
                    **clamped_numbers(cls, data, BARRICADE_NUMBERS))
 
 
@@ -2333,8 +2337,9 @@ class Level:
 
     def barricade_groups(self):
         """The barricades that act as one: [[index, ...], ...], each group the barricades joined cell to cell (side
-        by side or corner to corner), in order of their first index, which is the one whose settings count."""
-        at = {(b.x, b.y): i for i, b in enumerate(self.barricades)}
+        by side or corner to corner) on the same floor, in order of their first index, which is the one whose settings
+        count."""
+        at = {(b.x, b.y, b.floor): i for i, b in enumerate(self.barricades)}
         seen, groups = set(), []
         for i, b in enumerate(self.barricades):
             if i in seen:
@@ -2343,18 +2348,18 @@ class Level:
             seen.add(i)
             while todo:
                 x, y = todo.pop()
-                group.append(at[(x, y)])
+                group.append(at[(x, y, b.floor)])
                 for nx, ny in ((x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy):
-                    j = at.get((nx, ny))
+                    j = at.get((nx, ny, b.floor))
                     if j is not None and j not in seen:
                         seen.add(j)
                         todo.append((nx, ny))
             groups.append(sorted(group))
         return groups
 
-    def barricade_at(self, x, y):
-        """The index of the barricade in cell (x, y), or None."""
-        return next((i for i, b in enumerate(self.barricades) if (b.x, b.y) == (x, y)), None)
+    def barricade_at(self, x, y, floor=0):
+        """The index of the barricade in cell (x, y) of `floor`, or None."""
+        return next((i for i, b in enumerate(self.barricades) if (b.x, b.y, b.floor) == (x, y, floor)), None)
 
     def enemy_named(self, name):
         return next((e for e in self.enemies if e.name == name), None)
@@ -2515,6 +2520,8 @@ class Level:
                          for s in self.spawners if s.span != floor]
         self.doors = [replace(d, floor=d.floor - 1 if d.floor > floor else d.floor)
                       for d in self.doors if d.all_floors or d.floor != floor]
+        self.barricades = [replace(b, floor=b.floor - 1 if b.floor > floor else b.floor)
+                           for b in self.barricades if b.floor != floor]
 
     def rename_floor(self, floor, name):
         """Rename a floor; returns the name actually used (trimmed, and made unique)."""
@@ -2858,7 +2865,7 @@ class Level:
         found = []
         places = [("start position", self.start_x, self.start_y, self.start_span)]
         places += [(f"spawner {i + 1} (order {s.order})", s.x, s.y, s.span) for i, s in enumerate(self.spawners)]
-        places += [(f"barricade {i + 1}", b.x + 0.5, b.y + 0.5, 0) for i, b in enumerate(self.barricades)]
+        places += [(f"barricade {i + 1}", b.x + 0.5, b.y + 0.5, b.floor) for i, b in enumerate(self.barricades)]
         for what, x, y, span in places:
             sx, sy = int(x), int(y)
             if self.is_solid(sx, sy, span):
@@ -3069,7 +3076,9 @@ def parse_level(data, label="level"):
             barricade = Barricade.from_dict(item)
         except (KeyError, TypeError, ValueError):
             continue
-        if level.in_bounds(barricade.x, barricade.y) and level.barricade_at(barricade.x, barricade.y) is None:
+        barricade.floor = min(barricade.floor, level.floor_count - 1)
+        if (level.in_bounds(barricade.x, barricade.y)
+                and level.barricade_at(barricade.x, barricade.y, barricade.floor) is None):
             level.barricades.append(barricade)
     level.settings = MapSettings.from_dict(data.get("settings", {}))
     level.apply_prefabs()
@@ -3160,7 +3169,7 @@ class Area:
     walls: dict = field(default_factory=dict)   # (dx, dy) -> {wall layer: value} of the walls in it
     entities: list = field(default_factory=list)
     spawners: list = field(default_factory=list)
-    barricades: list = field(default_factory=list)      # (only ever on the ground floor)
+    barricades: list = field(default_factory=list)      # (of the floor it was copied from)
 
 
 def area_rect(level, a, b):
@@ -3191,7 +3200,7 @@ def _in(thing, x0, y0, x1, y1, floor):
 
 
 def _barricade_in(barricade, x0, y0, x1, y1, floor):
-    return floor == 0 and x0 <= barricade.x <= x1 and y0 <= barricade.y <= y1
+    return barricade.floor == floor and x0 <= barricade.x <= x1 and y0 <= barricade.y <= y1
 
 
 def copy_area(level, a, b, floor):
@@ -3257,9 +3266,8 @@ def paste_area(level, area, x, y, floor):
     inside = lambda t: x0 <= math.floor(t.x + x) <= x1 and y0 <= math.floor(t.y + y) <= y1
     level.entities += [e.clone(x=e.x + x, y=e.y + y, span=floor) for e in area.entities if inside(e)]
     level.spawners += [replace(s, x=s.x + x, y=s.y + y, span=floor) for s in area.spawners if inside(s)]
-    if floor == 0:                                      # (a barricade only stands on the ground floor)
-        level.barricades += [replace(b, x=b.x + x, y=b.y + y) for b in area.barricades
-                             if x0 <= b.x + x <= x1 and y0 <= b.y + y <= y1]
+    level.barricades += [replace(b, x=b.x + x, y=b.y + y, floor=floor) for b in area.barricades
+                         if x0 <= b.x + x <= x1 and y0 <= b.y + y <= y1]
     level.apply_prefabs()
 
 

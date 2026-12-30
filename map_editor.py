@@ -2638,7 +2638,8 @@ class Editor(LogicEditor, ThrowablesEditor):
     def selected_barricade(self):
         """The barricade being edited with the Barricade tool, or None."""
         i = self.barricade_selected
-        if self.tool == "barricade" and not self.section_open() and i is not None and 0 <= i < len(self.level.barricades):
+        if (self.tool == "barricade" and not self.section_open() and i is not None and 0 <= i < len(self.level.barricades)
+                and self.level.barricades[i].floor == self.floor):
             return self.level.barricades[i]
         return None
 
@@ -3474,7 +3475,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             row2 += [None, ("txt", "Drag across cells to make a door on this floor (a wall until it is opened), click one to edit it; "
                                    "right-click removes one", DIM)]
         if self.tool == "barricade":
-            row2 += [None, ("txt", "Click an open ground floor cell (a gap in a wall) to board it up, or a barricade "
+            row2 += [None, ("txt", "Click an open cell of this floor (a gap in a wall) to board it up, or a barricade "
                                    "to edit it; right-click removes one", DIM)]
         if self.tool == "entity":
             row2 += [None, ("txt", "Pick what to place in the list on the right, click a cell to place it, or click an item to edit it", DIM)]
@@ -4431,25 +4432,22 @@ class Editor(LogicEditor, ThrowablesEditor):
             pygame.draw.rect(screen, ACCENT, self.area_screen_rect(*area_rect(self.level, *self.door_drag)), 2)
 
     def place_barricade(self, cell):
-        """Barricade tool: board up an open ground floor cell with what is picked to place (a plain barricade, or one
-        of the saved types) and select it, or select the one there."""
+        """Barricade tool: board up an open cell of the floor being edited with what is picked to place (a plain
+        barricade, or one of the saved types) and select it, or select the one there."""
         level = self.level
         if not level.in_bounds(*cell):
             return
-        found = level.barricade_at(*cell)
+        found = level.barricade_at(*cell, self.floor)
         if found is not None:
             self.barricade_selected = found
             self.field_edit = self.menu_open = None
             return
-        if self.floor != 0:
-            self.say("Barricades go on the ground floor")
-            return
-        if level.is_solid(*cell) or not level.span_present(0, *cell):
-            self.say("A barricade goes in an open cell: the gap in a wall that enemies come through")
+        if level.is_solid(*cell, self.floor) or not level.span_present(self.floor, *cell):
+            self.say("A barricade goes in an open cell of this floor: the gap in a wall that enemies come through")
             return
         self.begin_edit()
         kind = self.place_barricade_kind if level.barricade_kind_named(self.place_barricade_kind) else ""
-        level.barricades.append(Barricade(*cell, kind=kind))
+        level.barricades.append(Barricade(*cell, kind=kind, floor=self.floor))
         level.apply_barricade_kinds()
         self.barricade_selected = len(level.barricades) - 1
         self.field_edit = self.menu_open = None
@@ -4459,8 +4457,8 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.say(f"{what}: set it up in the Details pane, or save it as a type to place more{note}")
 
     def remove_barricade(self, cell):
-        found = self.level.barricade_at(*cell)
-        if found is not None and self.floor == 0:
+        found = self.level.barricade_at(*cell, self.floor)
+        if found is not None:
             self.begin_edit()
             del self.level.barricades[found]
             self.barricade_selected = None
@@ -4504,7 +4502,8 @@ class Editor(LogicEditor, ThrowablesEditor):
                          (lambda v, n=name: self.set_barricade(n, v)), **options)
 
         names = ("",) + tuple(k.name for k in self.level.barricade_kinds)
-        fields = [Field("where", "Cell", "info", (lambda: f"{barricade.x}, {barricade.y} (ground floor)"), None)]
+        fields = [Field("where", "Cell", "info",
+                        (lambda: f"{barricade.x}, {barricade.y} ({self.level.names[barricade.floor]})"), None)]
         group = next(g for g in self.level.barricade_groups() if self.barricade_selected in g)
         if len(group) > 1:
             first = self.level.barricades[group[0]]
@@ -7678,7 +7677,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                                      "as a type to place more like it; Import", "brings types in from other maps.",
                                      "Right-click removes one.")
         if self.barricade_palette_active():
-            return "Barricade to place", ("Click an open ground floor cell (a gap", "in a wall) to board it up with what is",
+            return "Barricade to place", ("Click an open cell of this floor (a gap", "in a wall) to board it up with what is",
                                           "picked here. Select a barricade and", "Save as a type to place more like it;",
                                           "Import brings types in from other", "maps. Right-click removes one.")
         title = ("Game rules" if rules_row == RULES_ROW else "Buy menu" if rules_row == BUY_ROW
@@ -7735,12 +7734,12 @@ class Editor(LogicEditor, ThrowablesEditor):
                 screen.blit(label, (cx + size // 2 + 2, cy - size // 2 - label.get_height() // 2))
 
     def draw_barricades(self, screen):
-        """Barricades (ground floor only): a brown cell crossed by planks, with its number of boards."""
-        if self.floor != 0:
-            return
+        """Barricades on the floor being edited: a brown cell crossed by planks, with its number of boards."""
         z = self.zoom
         leaders = {g[0] for g in self.level.barricade_groups()}       # (one count of boards per group)
         for i, b in enumerate(self.level.barricades):
+            if b.floor != self.floor:
+                continue
             rect = self.cell_rect(b.x, b.y)
             inset = rect.inflate(-max(2, z // 8), -max(2, z // 8))
             pygame.draw.rect(screen, BARRICADE_FILL, inset)

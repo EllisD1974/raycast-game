@@ -203,7 +203,8 @@ def _composite_panes(fb, zb, x, n, pane_t, pane_tx, pane_id, pane_zlo, pane_zhi,
 
 @njit(cache=True)
 def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
-                   floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex, ceil_tex,
+                   floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                   floor_tex, ceil_tex,
                    textures, max_dist, fog_dist, bg):
     height = fb.shape[1]
     nspans = span_on.shape[0]
@@ -344,7 +345,7 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
                         break
                 hi = min(zcn, zc1)
                 if hi - cur > EPS:       # overlap: the ray continues into span k
-                    if k == 0 and pane_tex[ny, nx] >= 0 and n_panes < MAX_PANES:
+                    if k == pane_floor[ny, nx] and pane_tex[ny, nx] >= 0 and n_panes < MAX_PANES:
                         # The next cell is a see-through wall: remember its face, over the heights
                         # the ray can reach up to the wall's top (a short wall can be seen over),
                         # and keep going. It is blended in at the end. Coming from another see-through
@@ -352,7 +353,7 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
                         # cell's top (a short pane beside a taller one).
                         face_top = min(hi, pane_top[ny, nx])
                         face_low = cur
-                        if s == 0 and pane_tex[cy, cx] >= 0:
+                        if s == pane_floor[cy, cx] and pane_tex[cy, cx] >= 0:
                             face_low = max(cur, pane_top[cy, cx])
                         if face_top - face_low > EPS:
                             pane_t[n_panes], pane_tx[n_panes] = t1, wtx
@@ -391,31 +392,35 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
 
 @njit(cache=True, parallel=True)
 def render_scene_depth(fb, zb, px, py, eye_z, eye_span, dir_x, dir_y, plane_x, plane_y, horizon, focal,
-                       floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                       floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex,
+                       wall_sides, floor_tex,
                        ceil_tex, textures, max_dist, fog_dist, bg):
     """Fill `fb` (shape (W, H, 3) uint8) with the view from the given camera, and `zb` (W, H) with the
     perpendicular distance of what was drawn in each pixel (for sprites to hide behind it).
 
     `textures` is uint8 [tile, y, x, rgba]. pane_tex (H, W) is the tile index of a see-through
-    wall in a cell, or -1 for every other cell."""
+    wall in a cell, or -1 for every other cell; pane_top (H, W) the height it reaches, and pane_floor (H, W) the
+    floor (span) it stands in: it shows only across that floor's room."""
     width = fb.shape[0]
     for x in prange(width):
         zb[x, :] = 1e9
         camera_x = 2.0 * (x + 0.5) / width - 1.0
         _render_column(fb, zb, x, px, py, eye_z, eye_span,
                        dir_x + plane_x * camera_x, dir_y + plane_y * camera_x,
-                       horizon, focal, floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top,
+                       horizon, focal, floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor,
                        wall_tex, wall_sides, floor_tex, ceil_tex, textures, max_dist, fog_dist, bg)
 
 
 @njit(cache=True)
 def render_scene(fb, px, py, eye_z, eye_span, dir_x, dir_y, plane_x, plane_y, horizon, focal,
-                 floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex, ceil_tex,
+                 floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                 floor_tex, ceil_tex,
                  textures, max_dist, fog_dist, bg):
     """render_scene_depth without the depth picture, for callers that only want the walls."""
     zb = np.empty((fb.shape[0], fb.shape[1]), np.float32)
     render_scene_depth(fb, zb, px, py, eye_z, eye_span, dir_x, dir_y, plane_x, plane_y, horizon, focal,
-                       floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                       floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex,
+                       wall_sides, floor_tex,
                        ceil_tex, textures, max_dist, fog_dist, bg)
 
 

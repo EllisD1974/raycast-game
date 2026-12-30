@@ -193,7 +193,7 @@ FLEW, WALL, BODY = 0, 1, 2       # what _travel says a bullet did
 
 @njit(cache=True)
 def _travel(x, y, z, hx, hy, hz, distance, bodies, skip, max_step, floor_plane, ceil_plane, span_on, wall_on, barrier,
-            pane_tex, pane_top, pane_open, team):
+            pane_tex, pane_top, pane_floor, pane_open, team):
     """travel, compiled: the same steps and the same tests (point_open, then struck_player's). Returns (FLEW, WALL or
     BODY, x, y, z where it is, the index in `bodies` of the one it struck). Only the bodies the line can come near
     are looked at on each step."""
@@ -220,7 +220,7 @@ def _travel(x, y, z, hx, hy, hz, distance, bodies, skip, max_step, floor_plane, 
     for _ in range(steps):
         nx, ny, nz = x + hx * move, y + hy * move, z + hz * move
         if not point_open(nx, ny, nz, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top,
-                          pane_open, team):
+                          pane_floor, pane_open, team):
             return WALL, x, y, z, -1
         for k in range(count):
             i = near[k]

@@ -110,7 +110,8 @@ def _surface(cb, db, r0, r1, m_near, m_far, t0, t1, px, py, rdx, rdy, tex, line,
 
 @njit(cache=True)
 def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
-                 floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                 floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                 floor_tex,
                  ceil_tex, textures, max_dist, fog_dist, bg, branches, pane_f, pane_i):
     """Draw samples 0..n of one line into cb (n, 3) and db (n,): raykernel._render_column, walking the map along the
     unit direction (rdx, rdy), with the line's samples in place of a column's rows. branches (6, MAX_BRANCHES),
@@ -232,10 +233,10 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
                         break
                 hi = min(zcn, zc1)
                 if hi - cur > EPS:
-                    if k == 0 and pane_tex[ny, nx] >= 0 and n_panes < MAX_PANES:
+                    if k == pane_floor[ny, nx] and pane_tex[ny, nx] >= 0 and n_panes < MAX_PANES:
                         face_top = min(hi, pane_top[ny, nx])
                         face_low = cur          # (from another see-through cell: only above its top, as raykernel)
-                        if s == 0 and pane_tex[cy, cx] >= 0:
+                        if s == pane_floor[cy, cx] and pane_tex[cy, cx] >= 0:
                             face_low = max(cur, pane_top[cy, cx])
                         if face_top - face_low > EPS:
                             pane_f[0, n_panes], pane_f[1, n_panes] = t1, side_shade
@@ -423,7 +424,8 @@ def _plan(width, height, pitch, focal, dir_x, dir_y):
 
 @njit(cache=True, parallel=True)
 def _draw_lines(colors, depths, lines, offsets, px, py, eye_z, eye_span,
-                floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                floor_tex,
                 ceil_tex, textures, max_dist, fog_dist, bg):
     """Draw every line of the fan into its stretch of colors (samples, 3) and depths (samples,)."""
     n_lines = lines.shape[0]
@@ -438,7 +440,7 @@ def _draw_lines(colors, depths, lines, offsets, px, py, eye_z, eye_span,
                 continue
             o = offsets[j]
             _render_line(colors[o:o + n], depths[o:o + n], n, px, py, eye_z, eye_span, lines[j, 5], lines[j, 6],
-                         lines[j], floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex,
+                         lines[j], floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex,
                          wall_sides, floor_tex, ceil_tex, textures, max_dist, fog_dist, bg, branches, pane_f, pane_i)
 
 
@@ -491,7 +493,8 @@ class TiltScratch:
 
 
 def render_scene_tilt(fb, zb, px, py, eye_z, eye_span, dir_x, dir_y, pitch, focal,
-                      floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                      floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                      floor_tex,
                       ceil_tex, textures, max_dist, fog_dist, bg, scratch=None):
     """Fill `fb` (W, H, 3) and `zb` (W, H) for a camera looking along (dir_x, dir_y) tilted up by `pitch`
     radians (negative looks down; not level), with `focal` the focal length in pixels: the same picture as
@@ -501,6 +504,7 @@ def render_scene_tilt(fb, zb, px, py, eye_z, eye_span, dir_x, dir_y, pitch, foca
     fan, lines, offsets = _plan(width, height, pitch, focal, dir_x, dir_y)
     colors, depths = (scratch or TiltScratch()).ensure(int(offsets[-1]))
     _draw_lines(colors, depths, lines, offsets, px, py, eye_z, eye_span, floor_plane, ceil_plane, span_on, wall_on,
-                pane_tex, pane_top, wall_tex, wall_sides, floor_tex, ceil_tex, textures, max_dist, fog_dist, bg)
+                pane_tex, pane_top, pane_floor, wall_tex, wall_sides, floor_tex, ceil_tex, textures, max_dist,
+                fog_dist, bg)
     _gather(fb, zb, width * 0.5, height * 0.5 - focal * math.cos(pitch) / math.sin(pitch), fan, lines, offsets,
             colors, depths, bg)

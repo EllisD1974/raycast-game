@@ -415,11 +415,12 @@ class _NoWorld:
     barrier = np.zeros((1, 1), np.int32)
     pane_tex = np.full((1, 1), -1, np.int32)
     pane_top = np.zeros((1, 1), np.float32)
+    pane_floor = np.zeros((1, 1), np.int32)
     pane_open = np.zeros((1, 1), np.uint8)
 
     def open_arrays(self):
         return (self.floor_plane, self.ceil_plane, self.span_on, self.wall_on, self.barrier, self.pane_tex,
-                self.pane_top, self.pane_open, NO_TEAM)
+                self.pane_top, self.pane_floor, self.pane_open, NO_TEAM)
 
 
 _NO_WORLD = _NoWorld()
@@ -427,7 +428,7 @@ _NO_WORLD = _NoWorld()
 
 @njit(cache=True)
 def _step(n, pos, before, vel, life, age, kind, gravity, drag, collide, dt, floor_plane, ceil_plane, span_on, wall_on,
-          barrier, pane_tex, pane_top, pane_open, team):
+          barrier, pane_tex, pane_top, pane_floor, pane_open, team):
     """Move the first n particles on by dt seconds (see ParticleSystem.update), keeping those still alive at the
     front in the same order. Returns how many are left."""
     kept = 0
@@ -442,7 +443,7 @@ def _step(n, pos, before, vel, life, age, kind, gravity, drag, collide, dt, floo
             vx, vy, vz = vx * slow, vy * slow, vz * slow
         nx, ny, nz = pos[i, 0] + vx * dt, pos[i, 1] + vy * dt, pos[i, 2] + vz * dt
         if collide[k] and not point_open(nx, ny, nz, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex,
-                                         pane_top, pane_open, team):
+                                         pane_top, pane_floor, pane_open, team):
             continue
         before[kept, 0], before[kept, 1], before[kept, 2] = pos[i, 0], pos[i, 1], pos[i, 2]
         pos[kept, 0], pos[kept, 1], pos[kept, 2] = nx, ny, nz

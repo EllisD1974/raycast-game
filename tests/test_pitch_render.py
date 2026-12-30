@@ -317,6 +317,7 @@ def map_world(name):
 
 def scene_of(world):
     return (world.floor_plane, world.ceil_plane, world.span_on, world.wall_on, world.pane_tex, world.pane_top,
+            world.pane_floor,
             world.wall_tex, world.wall_sides, world.floor_tex, world.ceil_tex)
 
 
@@ -372,3 +373,44 @@ def test_drawing_a_line_at_a_time_matches_a_ray_per_pixel(name):
                 assert close.mean() > 0.96, f"{close.mean():.3f} of the pixels agree at ({x}, {y}, {pitch}, {angle})"
                 near = np.abs(exact_depth - lines_depth) <= 0.05 * np.minimum(exact_depth, lines_depth) + 1e-3
                 assert near.mean() > 0.96
+
+
+@pytest.mark.parametrize("which", ["level", "tilt", "pitch"])
+def test_a_pane_on_the_floor_above_shows_only_on_that_floor(which):
+    """A pane (a barricade's boards) on floor 2 is drawn in floor 2's room, not across the ground floor below it."""
+    import raykernel
+    import raypitch
+    import raytilt
+    from constants import FOG_DIST, MAX_DEPTH
+    from renderer import BACKGROUND
+    textures = flat_textures()
+    textures[7, ..., :3] = (255, 255, 0)                        # tile index 7: yellow boards
+    level = Level.blank(16, 16, floors=2)
+    for x in range(1, 15):
+        for y in range(1, 15):
+            level.set("floor_h2", x, y, 1.5)
+            level.set("ceil_h2", x, y, 3.0)
+    world = World(level, 16)
+    renderer = Renderer(textures)
+
+    def draw(eye_z, span):
+        fb, depth = np.zeros((WIDTH, HEIGHT, 3), np.uint8), np.zeros((WIDTH, HEIGHT), np.float32)
+        if which == "level":
+            raykernel.render_scene_depth(fb, depth, 4.5, 8.5, eye_z, span, 1.0, 0.0, 0.0, renderer.half_fov_tan,
+                                         HEIGHT / 2, renderer.focal, *scene_of(world), renderer.textures, MAX_DEPTH,
+                                         FOG_DIST, BACKGROUND)
+            return fb.astype(int)
+        args = (4.5, 8.5, eye_z, span, 1.0, 0.0, 0.2, renderer.focal, *scene_of(world), renderer.textures, MAX_DEPTH,
+                FOG_DIST, BACKGROUND)
+        if which == "tilt":
+            raytilt.render_scene_tilt(fb, depth, *args, raytilt.TiltScratch())
+        else:
+            raypitch.render_scene_pitch(fb, depth, *args, raypitch.skip_blocks(*scene_of(world)[:5]))
+        return fb.astype(int)
+
+    ground, upstairs = draw(0.5, 0), draw(2.0, 1)
+    world.set_pane(8, 8, 7, 3.0, shoot_through=True, floor=1)
+    assert np.array_equal(draw(0.5, 0), ground)                 # the ground floor looks the same
+    seen = draw(2.0, 1)
+    yellow = (seen[..., 0] > 100) & (seen[..., 1] > 100) & (seen[..., 2] < 60)     # (yellow, dimmed by fog)
+    assert yellow.any() and not np.array_equal(seen, upstairs)  # floor 2 sees the boards
