@@ -89,7 +89,7 @@ ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
 PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price", "use_key",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
                  "counter", "box_guns", "box_spin", "box_wait", "punch_levels", "punch_repeat", "glow",
-                 "color", "hue", "tint_r", "tint_g", "tint_b", "shootable", "target_health")
+                 "color", "hue", "tint_r", "tint_g", "tint_b", "shootable", "target_health", "target_weapons")
 ENTITY_EFFECTS = ("none", "score", "health", "money", "item", "gun", "ammo", "throwable", "counter", "next_round",
                   "box", "punch", "juggernaut", "quick_revive", "double_tap", "fast_hands")
 PERKS = ("juggernaut", "quick_revive", "double_tap", "fast_hands")     # the effects that give a perk (see Entity)
@@ -653,12 +653,19 @@ class Target:
     cells          [[x, y], ...] the cells it is made of, in any shape
     floor          the floor its cells are on (the one it was made on in the editor) ...
     all_floors     ... or every floor of them
-    health         what it takes to destroy it (0: it is never destroyed, every strike only fires "shot:<name>")"""
+    health         what it takes to destroy it (0: it is never destroyed, every strike only fires "shot:<name>")
+    weapons        the names of the guns (and melee weapons) that can strike it (empty: any); a strike of any other,
+                   or of no gun at all (a thrown thing), does nothing to it, not even its shot event"""
     name: str = "Target"
     cells: list = field(default_factory=list)
     floor: int = 0
     all_floors: bool = False
     health: float = 100.0
+    weapons: tuple = ()
+
+    def hurt_by(self, gun):
+        """Whether a strike of the gun called `gun` ("" for none) counts on it."""
+        return not self.weapons or gun in self.weapons
 
     def clone(self):
         return replace(self, cells=[list(c) for c in self.cells])
@@ -687,7 +694,17 @@ class Target:
         return cls(text_field(data, "name", "Target") or "Target", kept[:MAX_TARGET_CELLS],
                    max(0, int(floor)) if isinstance(floor, (int, float)) and not isinstance(floor, bool) else 0,
                    bool(data.get("all_floors", False)),
-                   number_field(data, "health", 100.0, 0.0, MAX_TARGET_HEALTH))
+                   number_field(data, "health", 100.0, 0.0, MAX_TARGET_HEALTH), weapon_names(data.get("weapons")))
+
+
+MAX_TARGET_WEAPONS = 16                         # weapons a target (or shootable item) may be limited to
+
+
+def weapon_names(value):
+    """A target's weapons from a file: gun names, at most MAX_TARGET_WEAPONS, each once."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(dict.fromkeys(str(n)[:MAX_NAME] for n in value if isinstance(n, str) and n))[:MAX_TARGET_WEAPONS]
 
 
 def pickup_name(entity):
@@ -1686,7 +1703,8 @@ class Entity:
              copy of a prefab on its own: every strike takes the damage off that copy's health and fires
              "shot:<name>" (shot_name: its prefab's name), and when that copy's health runs out (target_health; 0:
              never) "destroyed:<name>", as a Target's do. The triggers it sets off can act at that copy (Action.at
-             SHOT_ITEM) and remove it ("remove_item")
+             SHOT_ITEM) and remove it ("remove_item"). target_weapons: the guns that can strike it (empty: any; see
+             Target.weapons)
     effect "next_round" (zombies): picking it up (or buying it) ends the round under way at once, as survived (see
              zombies.ZombieRound.skip_round); between rounds, the coming one is skipped
     box_guns, box_spin, box_wait
@@ -1759,6 +1777,7 @@ class Entity:
     elevation: float = 0.0          # this placed item's own height above where its settings put it
     shootable: bool = False         # zombies: bullets strike it, setting off "shot:" and "destroyed:" (see above)
     target_health: float = 100.0    # ... the health each copy has (0: never destroyed)
+    target_weapons: tuple = ()      # ... and the guns that can strike it (empty: any)
 
     def clone(self, **changes):
         """A copy that shares nothing with this entity (its animations and punch levels are copied too)."""
@@ -1807,7 +1826,8 @@ class Entity:
                        wall=data.get("wall") if data.get("wall") in WALL_LABELS else "",
                        elevation=max(-MAX_ELEVATION, min(MAX_ELEVATION, float(data.get("elevation", 0.0)))),
                        shootable=data.get("shootable") is True,
-                       target_health=number_field(data, "target_health", 100.0, 0.0, MAX_TARGET_HEALTH))
+                       target_health=number_field(data, "target_health", 100.0, 0.0, MAX_TARGET_HEALTH),
+                       target_weapons=weapon_names(data.get("target_weapons")))
 
 
 def shot_name(entity):
@@ -2359,6 +2379,16 @@ class Level:
     def counter_named(self, name):
         return next((c for c in self.counters if c.name == name), None)
 
+    def rename_weapon(self, old, new):
+        """A gun was renamed `new` ("" deleted): the targets and shootable items it could strike follow (a deleted one
+        comes off their lists, which may leave them struck by any weapon)."""
+        def follow(names):
+            return tuple(dict.fromkeys(new if n == old else n for n in names if new or n != old))
+        for target in self.targets:
+            target.weapons = follow(target.weapons)
+        for thing in self.entities + self.prefabs:
+            thing.target_weapons = follow(thing.target_weapons)
+
     def target_named(self, name):
         return next((t for t in self.targets if t.name == name), None)
 
@@ -2397,6 +2427,8 @@ class Level:
                             "repair_target", "remove_target"),
                  "gun": ("player_has_gun", "give_gun", "take_gun"), "throwable": ("give_throwable", "take_throwable"),
                  "ammo": ("give_ammo",), "effect": ("effect",), "light": ("light",), "prefab": ()}
+        if kind == "gun" and not new:
+            self.rename_weapon(old, new)
         if kind in ("effect", "light"):                 # (an explosion's lists: a deleted one comes out of them)
             for action in (a for t in self.triggers for a in t.actions):
                 listed = "effects" if kind == "effect" else "lights"
@@ -2421,6 +2453,8 @@ class Level:
             for thing in self.entities + self.prefabs:
                 if thing.counter == old:
                     thing.counter = new
+        if kind == "gun":
+            self.rename_weapon(old, new)
 
     def door_kind_named(self, name):
         return next((k for k in self.door_kinds if k.name == name), None)

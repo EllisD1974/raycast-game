@@ -686,16 +686,17 @@ class ZombieRound:
         """Make the world show the targets the triggers removed (logic.Logic.remove) gone, and the rest there."""
         apply_removed(self.game.world, self.game.level, self.logic.removed)
 
-    def struck_item(self, index, damage, pid=None):
-        """A bullet or a swing (of player `pid`, for `damage`) struck shootable item `index` (logic.Logic.strike_item)."""
-        self.logic.strike_item(index, damage, pid)
+    def struck_item(self, index, damage, pid=None, gun=""):
+        """A bullet or a swing (of player `pid`'s gun `gun`, for `damage`) struck shootable item `index`
+        (logic.Logic.strike_item)."""
+        self.logic.strike_item(index, damage, pid, gun)
 
-    def struck(self, x, y, floor, damage, pid=None):
+    def struck(self, x, y, floor, damage, pid=None, gun=""):
         """A bullet or a swing (of player `pid`, for `damage`) struck something solid in cell (x, y) on `floor`: every
         target with that cell is shot (logic.Logic.strike)."""
         level = self.game.level
         for i in level.targets_struck(x, y, floor):
-            self.logic.strike(level.targets[i].name, damage, pid)
+            self.logic.strike(level.targets[i].name, damage, pid, gun)
 
     def killed(self, pid):
         """A player's health ran out: down, while anyone else is standing to revive them; else out until the next

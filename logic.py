@@ -186,12 +186,12 @@ class Logic:
 
     # ------------------------------------------------------------------ targets
 
-    def strike(self, name, damage, pid=None):
+    def strike(self, name, damage, pid=None, gun=""):
         """A bullet or a swing of player `pid` struck target `name`, for `damage`: fires "shot:<name>" after taking
         the damage off its health (so the triggers it sets off see what is left), and "destroyed:<name>" once the
         health runs out. A destroyed target is struck no more (until repaired)."""
         target = self.level.target_named(name)
-        if target is None or name in self.destroyed or name in self.removed:
+        if target is None or name in self.destroyed or name in self.removed or not target.hurt_by(gun):
             return
         if target.health > 0:
             self.health[name] = max(0.0, self.health.get(name, target.health) - max(0.0, damage))
@@ -200,13 +200,14 @@ class Logic:
             self.destroyed.add(name)
             self.fire(f"destroyed:{name}", pid)
 
-    def strike_item(self, index, damage, pid=None):
+    def strike_item(self, index, damage, pid=None, gun=""):
         """A bullet or a swing of player `pid` struck shootable item `index` (of Entities.items), for `damage`: as
         strike does for a target, that copy alone loses the health and is destroyed, firing "shot:<name>" and
         "destroyed:<name>" (mapfile.shot_name), with the triggers knowing which copy it was (shot_item)."""
         item = self.game.items.items[index]
         entity = item.entity
-        if index in self.items_destroyed or not item.present:
+        if (index in self.items_destroyed or not item.present
+                or (entity.target_weapons and gun not in entity.target_weapons)):
             return
         if entity.target_health > 0:
             health = self.item_health.get(index, entity.target_health) - max(0.0, damage)

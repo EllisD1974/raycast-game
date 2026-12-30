@@ -2129,6 +2129,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             settings.gun_list = [n for n in settings.gun_list if n != g.name]
             for e in self.level.entities + self.level.prefabs:  # (and no mystery box gives it)
                 e.box_guns = tuple(n for n in e.box_guns if n != g.name)
+            self.level.rename_reference("gun", g.name, "")      # (nor does it strike a target)
             self.gun_selected = None
 
     def add_animation(self, kind):

@@ -291,7 +291,9 @@ strikes the whole target:
 The Details pane's **+ Trigger when it is shot / destroyed** buttons add a trigger waiting for it, in the Triggers
 section (Y), to give it its actions. Triggers can also test a target (**Target destroyed**, **Target not
 destroyed**, **Target's health below**) and change one (**Damage a target**, **Repair a target**: a repair of 0 gives
-all its health back; **Remove a target**). Removing a target takes the walls in its cells out of the map (on its
+all its health back; **Remove a target**). A target's **Only hurt by** rows limit it to some weapons (guns or melee
+weapons): a strike of any other, or a thrown thing, does nothing to it, not even firing its shot event. With none
+listed, any weapon strikes it. Shootable items have the same rows. Removing a target takes the walls in its cells out of the map (on its
 floor, or every floor) for everyone, as the editor's eraser would: players walk and shoot through, enemies find their
 way through, and the target is struck no more. Its walls come back when a new game starts. Give a target's destroyed
 trigger **Remove a target** to have it fall apart when it runs out of health.

@@ -10,7 +10,7 @@ from details import Field
 from mapfile import (ACTION_KINDS, ACTION_LABELS, ACTION_WHO, ACTION_WHO_LABELS, BUY_COST_LABELS, BUY_COSTS,
                      EXPLODE_HURTS, EXPLODE_HURTS_LABELS, EXPLODE_NUMBERS, MAX_HIT_NAMES,
                      CONDITION_KINDS, CONDITION_LABELS, MAX_ACTIONS, MAX_CONDITIONS, MAX_COUNTERS, MAX_INTERACTS,
-                     MAX_NAME, MAX_TARGET_CELLS, MAX_TARGET_HEALTH, MAX_TARGETS, MAX_TEXT, MAX_TRIGGERS, Action,
+                     MAX_NAME, MAX_TARGET_CELLS, MAX_TARGET_HEALTH, MAX_TARGET_WEAPONS, MAX_TARGETS, MAX_TEXT, MAX_TRIGGERS, Action,
                      Condition, Counter, Interact, SHOT_ITEM, Target, Trigger, area_rect, shot_name,
                      unique_thing_name)
 
@@ -438,6 +438,7 @@ class LogicEditor:
                   field("all_floors", "Floors", "enum", choices=(False, True),
                         labels={False: f"Its floor ({floor_name})", True: "Every floor"}),
                   field("health", "Health (0: never destroyed)", "num", step=10.0, low=0.0, high=MAX_TARGET_HEALTH),
+                  *self.weapon_fields("weapons", target.weapons, lambda v: self.set_target("weapons", v)),
                   Field("target_triggers", "Triggers", "header", None, None),
                   Field("target_shot", "When shot", "info", (lambda: f"{shot} trigger{'s' if shot != 1 else ''}"),
                         None),
@@ -451,6 +452,32 @@ class LogicEditor:
                              action=lambda: self.add_target_trigger(target, "destroyed"),
                              text_override="+ Trigger when it is destroyed")]
         return fields
+
+    def weapon_fields(self, key, weapons, store):
+        """Rows for the weapons a target (or shootable item) is struck by: one per gun listed, then one more to add
+        another; (none) on a row takes that gun off. With none listed, any weapon strikes it. `store(names)` keeps
+        the new list."""
+        names = tuple(g.name for g in self.level.guns)
+        choices = ("",) + names + tuple(n for n in weapons if n not in names)
+
+        def put(i):
+            def set_(value):
+                listed = list(weapons)
+                if not value:
+                    if i < len(listed):
+                        del listed[i]
+                elif i < len(listed):
+                    listed[i] = value
+                elif len(listed) < MAX_TARGET_WEAPONS:
+                    listed.append(value)
+                store(tuple(dict.fromkeys(listed)))
+            return set_
+        rows = len(weapons) + (1 if len(weapons) < MAX_TARGET_WEAPONS else 0)
+        return [Field(f"{key}.{i}", "Only hurt by" if i == 0 else "... or", "enum",
+                      (lambda i=i: weapons[i] if i < len(weapons) else ""), put(i), choices=choices,
+                      labels={"": "(none)" if i < len(weapons) else
+                              ("(any weapon)" if not weapons else "(add a weapon)"), **{n: n for n in choices if n}})
+                for i in range(rows)]
 
     def set_target(self, name, value):
         target = self.selected_target()
@@ -516,6 +543,8 @@ class LogicEditor:
         name = shot_name(e)
         fields += [field("target_health", "Health (0: never destroyed)", "num", step=10.0, low=0.0,
                          high=MAX_TARGET_HEALTH),
+                   *self.weapon_fields("target_weapons", e.target_weapons,
+                                       lambda v: self.set_entity("target_weapons", v)),
                    Field("shot_events", "Its events", "info", (lambda: f"{name} is shot / destroyed"), None),
                    Field("add_item_shot", "Add shot trigger", "button", None, None,
                          action=lambda: self.add_shot_trigger(name, "shot"), text_override="+ Trigger when one is shot")]

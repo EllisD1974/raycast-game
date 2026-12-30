@@ -476,3 +476,80 @@ def test_the_editor_makes_a_prefab_shootable_and_adds_its_triggers(ed):
     ed.prefab_selected = 0
     ed.set_entity("name", "Keg")
     assert trigger.on == "destroyed:Keg"
+
+
+# ------------------------------------------------------------------ only hurt by some weapons
+
+def test_a_target_only_hurt_by_some_weapons_ignores_every_other():
+    game = target_game([wall(health=60.0, weapons=("Rail",))], [counting("shot:Wall")], [counted()])
+    shoot(game)
+    assert game.round.logic.counters["hits"] == 1.0 and game.round.logic.health["Wall"] == 35.0
+    state = game.players[0].inventory
+    state.give_gun(Gun("Pea", damage=25.0, ammo="Ray", raycast=True, mode="semi"))
+    state.equip(state.guns.index(state.find_gun("Pea")))
+    shoot(game)                                             # another gun: nothing at all
+    assert game.round.logic.counters["hits"] == 1.0 and game.round.logic.health["Wall"] == 35.0
+    game.strike(Hit(WALL_X - 0.02, 5.5, 0.5, 10.0, 0, None, dx=1.0))        # no gun (a thrown thing): nothing
+    assert game.round.logic.health["Wall"] == 35.0
+
+
+def test_every_kind_of_shot_says_which_gun_fired_it():
+    from projectiles import Projectiles, melee_strike
+    game = target_game([])
+    body = game.players[0].body
+    shots = Projectiles().raycast(game.world, body, Gun("Rail", raycast=True), AmmoType(range=50.0))
+    assert shots[0][2].gun == "Rail"
+    flying = Projectiles()
+    flying.fire(body, Gun("Slow"), AmmoType(speed=40.0, range=50.0), 0)
+    hits = []
+    for _ in range(60):
+        hits += flying.update(game.world, DT)
+    assert hits and hits[0].gun == "Slow"
+    body.x = WALL_X - 0.6
+    assert melee_strike(game.world, body, Gun("Knife", shot="melee", reach=1.0)).gun == "Knife"
+
+
+def test_a_shootable_item_only_hurt_by_some_weapons():
+    game = barrel_game([barrel(5.5, target_weapons=("Pea",))], [counting("shot:Barrel")], [counted()])
+    shoot(game)
+    assert game.round.logic.counters["hits"] == 0.0 and game.round.logic.item_health == {}
+
+
+def test_weapons_are_saved_and_follow_renamed_and_deleted_guns():
+    from mapfile import Entity
+    level = Level.blank(8, 8)
+    level.targets = [Target("Wall", [[1, 1]], weapons=("Rail", "Knife"))]
+    level.prefabs = [Entity(0, 0, name="Barrel", shootable=True, target_weapons=("Rail",))]
+    again = parse_level(json.loads(level_text(level)))
+    assert again.targets == level.targets and again.prefabs == level.prefabs
+    assert Target.from_dict({"cells": [[1, 1]], "weapons": ["A", "A", 3, ""]}).weapons == ("A",)
+    level.rename_reference("gun", "Rail", "Railgun")
+    assert level.targets[0].weapons == ("Railgun", "Knife") and level.prefabs[0].target_weapons == ("Railgun",)
+    level.rename_reference("gun", "Railgun", "")
+    assert level.targets[0].weapons == ("Knife",) and level.prefabs[0].target_weapons == ()
+
+
+def test_the_editor_limits_a_target_to_some_weapons(ed):
+    from mapfile import Entity
+    ed.level.guns = [Gun("Rail"), Gun("Knife", shot="melee")]
+    ed.do("tool:target")
+    drag(ed, (5, 5), (5, 5))
+    target = ed.selected_target()
+    row = next(r for r in ed.details_rows() if r.field.key == "weapons.0")
+    assert row.field.labels[""] == "(any weapon)" and {"Rail", "Knife"} <= set(row.field.choices)
+    row.field.set("Rail")
+    next(r for r in ed.details_rows() if r.field.key == "weapons.1").field.set("Knife")
+    assert target.weapons == ("Rail", "Knife")
+    next(r for r in ed.details_rows() if r.field.key == "weapons.0").field.set("")
+    assert target.weapons == ("Knife",)
+    ed.do("guns")
+    ed.gun_selected = 1
+    ed.set_gun("name", "Blade")
+    assert target.weapons == ("Blade",)
+    ed.delete_gun()
+    assert target.weapons == ()
+    ed.level.prefabs = [Entity(0, 0, name="Barrel", shootable=True)]
+    ed.do("prefabs")
+    ed.prefab_selected = 0
+    next(r for r in ed.details_rows() if r.field.key == "target_weapons.0").field.set("Rail")
+    assert ed.level.prefabs[0].target_weapons == ("Rail",)

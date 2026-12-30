@@ -780,7 +780,7 @@ class Game:
         elif hit.target is not None:
             self.dealt_hit(hit.owner, zone, bool(self.round.hurt_target(hit.target, damage, hit.owner, None, zone)))
         elif item is not None:
-            self.round.struck_item(item, hit.damage, hit.owner)
+            self.round.struck_item(item, hit.damage, hit.owner, hit.gun)
         else:
             self.struck_world(hit)
         if hit.blast is not None:
@@ -794,7 +794,7 @@ class Game:
             return
         cell = struck_cell(self.world, hit)
         if cell is not None:
-            hook(*cell, hit.damage, hit.owner)
+            hook(*cell, hit.damage, hit.owner, hit.gun)
 
     def dealt_hit(self, owner, zone, killed):
         """Player `owner`'s shot struck someone, in `zone` ("" if none counts), and `killed` them: for their hit

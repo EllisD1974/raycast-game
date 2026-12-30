@@ -72,6 +72,7 @@ class Projectile:
     struck: tuple = ()          # thrown: the ids of the players it has hit (each is hurt by it once)
     head_mult: float = 1.0      # its damage is multiplied by these striking a head or legs (the gun's, see Hit.zone)
     legs_mult: float = 1.0
+    gun: str = ""               # the name of the gun that fired it ("" for none)
 
 
 class Targets:
@@ -145,6 +146,8 @@ class Hit:
     zone: str = ""              # a bullet that struck a target: where on its body, "head", "body" or "legs" (hit_zone);
                                 # "" for anything else (a melee swing, a thrown thing, a wall)
     zone_mult: float = 1.0      # what the gun multiplies its damage by for that zone (Gun.head_mult, legs_mult)
+    gun: str = ""               # the name of the gun (or melee weapon) that fired it ("" for none: a thrown thing, a
+                                # trigger's explosion)
 
 
 def zone_mult(gun, zone):
@@ -267,14 +270,14 @@ def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
     if best is not None:
         _, pid, hx, hy, hz = best
         return Hit(hx, hy, hz, damage, owner, pid, ammo.player_hit_effects, ammo.player_hit_lights, dx, dy, dz, blast,
-                   ammo)
+                   ammo, gun=gun.name)
     steps = max(1, math.ceil(gun.reach / (MAX_STEP / 2)))
     px, py, pz = ex, ey, ez
     for i in range(1, steps + 1):
         nx, ny, nz = ex + dx * gun.reach * i / steps, ey + dy * gun.reach * i / steps, ez + dz * gun.reach * i / steps
         if not space.point_open(nx, ny, nz):
             return Hit(px, py, pz, damage, owner, None, ammo.world_hit_effects, ammo.world_hit_lights, dx, dy, dz,
-                       blast, ammo)
+                       blast, ammo, gun=gun.name)
         px, py, pz = nx, ny, nz
     return None
 
@@ -412,7 +415,7 @@ class Projectiles:
             ammo.tile, ammo.size, gun.damage * ammo.damage_mult, ammo.range, self.next_ident, ammo.trail, ammo.light,
             (ammo.trail_offset_x, ammo.trail_offset_y, ammo.trail_offset_z) if ammo.trail_override else None, owner,
             ammo.player_hit_effects, ammo.player_hit_lights, ammo.world_hit_effects, ammo.world_hit_lights,
-            blast_of(gun, ammo), team, ammo, head_mult=gun.head_mult, legs_mult=gun.legs_mult))
+            blast_of(gun, ammo), team, ammo, head_mult=gun.head_mult, legs_mult=gun.legs_mult, gun=gun.name))
         self.next_ident += 1
 
     def throw(self, player, thrown, owner=None, team=None):
@@ -447,7 +450,7 @@ class Projectiles:
                                    else (ammo.player_hit_effects, ammo.player_hit_lights))
                 zone = "" if target is None else targets.zone(target, hz)
                 hit = Hit(hx, hy, hz, gun.damage * ammo.damage_mult, owner, target, effects, lights, *heading,
-                          blast_of(gun, ammo), ammo, zone=zone, zone_mult=zone_mult(gun, zone))
+                          blast_of(gun, ammo), ammo, zone=zone, zone_mult=zone_mult(gun, zone), gun=gun.name)
             shots.append((start, end, hit))
         return shots
 
@@ -480,7 +483,7 @@ class Projectiles:
                 zone = "" if target is None else packed.zone(target, hz)
                 mult = b.head_mult if zone == "head" else b.legs_mult if zone == "legs" else 1.0
                 hits.append(Hit(hx, hy, hz, b.damage, b.owner, target, effects, lights, *heading, b.blast, b.ammo,
-                                zone=zone, zone_mult=mult))
+                                zone=zone, zone_mult=mult, gun=b.gun))
                 continue
             b.range_left -= distance
             if b.range_left > 1e-9:
