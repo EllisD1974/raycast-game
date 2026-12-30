@@ -3870,6 +3870,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             older = not level.grids["wall_floors"][cy][cx] and level.wall_floor(cx, cy) == self.floor
             if mask & ~(1 << self.floor) and not older:                 # it fills other floors too: only this one goes
                 level.set_wall_floors(cx, cy, mask & ~(1 << self.floor))
+                self.open_upper_like_neighbors(cx, cy, self.floor)
                 return
             self.open_like_neighbors(cx, cy)
             for side in SIDES:                                          # ... and its sides' own tiles
@@ -3880,6 +3881,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.level.set("wall_floor", cx, cy, DEFAULTS["wall_floor"])
             self.level.set("wall_floors", cx, cy, DEFAULTS["wall_floors"])
             self.level.set("walls", cx, cy, DEFAULTS["walls"])
+            self.open_upper_like_neighbors(cx, cy, self.floor)
         elif self.edits_wall_ceiling(cx, cy):
             self.level.set("wall_ceil", cx, cy, DEFAULTS["wall_ceil"])  # back to the automatic ceiling
         elif self.edits_upper_wall(cx, cy):
@@ -3905,6 +3907,28 @@ class Editor(LogicEditor, ThrowablesEditor):
         for name in ("floor_tex", "ceil_tex"):          # the most common texture beside it
             values = level._beside(x, y, name)
             level.set(name, x, y, max(set(values), key=values.count))
+
+    def open_upper_like_neighbors(self, x, y, floor):
+        """After a higher floor's wall is erased from a cell, give that floor the room beside it there. The wall kept
+        its top in the floor's ceil_h (0: full height), which with the wall gone would leave no room at all: a slab
+        where the gap was meant to be. The cell takes the floor height and textures most common in the rooms beside
+        it on that floor, and the highest of their ceilings; with no room beside it, it is left a hole."""
+        level = self.level
+        if floor < 1 or level.span_present(floor, x, y) or level.is_solid(x, y, floor):
+            return
+        for offsets in (((1, 0), (-1, 0), (0, 1), (0, -1)),
+                        ((1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1))):
+            beside = [(x + dx, y + dy) for dx, dy in offsets if level.span_present(floor, x + dx, y + dy)]
+            if beside:
+                break
+        else:
+            return
+        for layer in ("floor_h", "floor_tex", "ceil_tex"):
+            name = grid_name(layer, floor)
+            values = [level.get(name, *cell) for cell in beside]
+            level.set(name, x, y, max(set(values), key=values.count))
+        name = grid_name("ceil_h", floor)
+        level.set(name, x, y, max(level.get(name, *cell) for cell in beside))
 
     def stroke_cell(self, cell):
         (self.erase_at if self.stroke == "erase" else self.paint_at)(*cell)
