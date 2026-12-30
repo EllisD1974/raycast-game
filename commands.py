@@ -13,6 +13,7 @@
     /speed <times>          walk that many times as fast as usual (1 is usual)
     /pos                    where the player is, as /tp takes it
     /tp <x> <y> [floor]     move to that spot (floors count from 0; without one, the floor they are on)
+    /tp forward <cells>     move that far the way the player faces, on their floor (below 0: backward)
     /round <number>         zombies: start that round at once
     /spawn [count] <enemy>  zombies: that many enemies of that kind (1 without a count) in front of the player
     /powerup <power-up>     zombies: as if a power-up was picked up (max_ammo, insta_kill, ...)
@@ -41,7 +42,8 @@ COMMANDS = {                            # name -> (how it is typed, what it does
     "god": ("/god", "nothing hurts you (again: it does)"),
     "speed": ("/speed <times>", "walk that many times as fast (1 is usual)"),
     "pos": ("/pos", "where you are"),
-    "tp": ("/tp <x> <y> [floor]", "move there (floors count from 0)"),
+    "tp": ("/tp <x> <y> [floor] | /tp forward <cells>",
+           "move there (floors count from 0), or that far the way you face"),
     "round": ("/round <number>", "zombies: start that round now"),
     "spawn": ("/spawn [count] <enemy>", "zombies: enemies in front of you"),
     "powerup": ("/powerup <power-up>", "zombies: as if picked up"),
@@ -131,6 +133,10 @@ def suggestions(text, level, players=()):
         kinds = [kind.name for kind in enemy_kinds(level)] if level is not None else []
         return ([(f"/spawn {count}{kind}", kind) for kind in kinds if kind.lower().startswith(typed)]
                 or [(None, COMMANDS["spawn"][0])])
+    if name == "tp" and "forward".startswith(rest.lower()) and rest:
+        return [("/tp forward ", "/tp forward <cells>")]
+    if name == "tp" and rest.lower().startswith("forward"):
+        return [(None, "/tp forward <cells>")]
     if name == "powerup":
         return ([(f"/powerup {kind}", f"{kind}  ({POWER_UP_LABELS[kind]})") for kind in POWER_UPS
                  if kind.startswith(rest.lower())] or [(None, COMMANDS["powerup"][0])])
@@ -356,23 +362,35 @@ def command_pos(game, pid, state, rest):
 
 def command_tp(game, pid, state, rest):
     words = rest.split()
+    body = state.body
+    if words and words[0].lower() == "forward":
+        cells = number(words[1]) if len(words) == 2 else None
+        if cells is None:
+            return "Usage: /tp forward <cells>"
+        x, y = body.x + math.cos(body.angle) * cells, body.y + math.sin(body.angle) * cells
+        return teleport(game, state, x, y, body.span, f"{x:.2f}", f"{y:.2f}")
     spot = [number(word) for word in words]
     if len(words) not in (2, 3) or None in spot or (len(spot) == 3 and spot[2] != int(spot[2])):
         return f"Usage: {COMMANDS['tp'][0]}"
+    return teleport(game, state, spot[0], spot[1], int(spot[2]) if len(spot) == 3 else body.span,
+                    f"{spot[0]:g}", f"{spot[1]:g}")
+
+
+def teleport(game, state, x, y, floor, shown_x, shown_y):
+    """Move the player to (x, y) on `floor` (standing on its floor there), or say why not (`shown_x`, `shown_y`: the
+    spot as the answer writes it)."""
     world, body = game.world.for_team(state.team), state.body
-    x, y = spot[0], spot[1]
-    floor = int(spot[2]) if len(spot) == 3 else body.span
     if not (0 <= x < world.width and 0 <= y < world.height):
         return f"That is off the map (it is {world.width} by {world.height})"
     if not 0 <= floor < world.floors:
         return f"This map's floors are 0 to {world.floors - 1}"
     there = spawn_at(world, x, y, floor, body.angle)
     if not can_stand(world, there.x, there.y, there.z, there.span, height=body.height):
-        return f"Something is in the way at x {x:g} y {y:g}"
+        return f"Something is in the way at x {shown_x} y {shown_y}"
     body.x, body.y, body.z, body.span = there.x, there.y, there.z, there.span
     body.vx = body.vy = body.vz = 0.0
     body.on_ground = True
-    return f"Moved to x {x:g}  y {y:g}  floor {there.span}"
+    return f"Moved to x {shown_x}  y {shown_y}  floor {there.span}"
 
 
 def zombie_round(game):
