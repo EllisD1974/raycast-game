@@ -26,12 +26,7 @@ def arm(inventory, level, name, old=None):
     (unless it is also part of the map's starting loadout)."""
     start = {e.name for e in level.settings.start_items if e.kind == "gun"}
     if old and old != name and old not in start:
-        state = inventory.find_gun(old)
-        if state is not None:
-            index = inventory.guns.index(state)
-            del inventory.guns[index]
-            if inventory.equipped is not None and inventory.equipped >= index:
-                inventory.equipped = None if inventory.equipped == index else inventory.equipped - 1
+        inventory.take_gun(old)
     gun = next((g for g in level.guns if g.name == name), None)
     if gun is None:
         return

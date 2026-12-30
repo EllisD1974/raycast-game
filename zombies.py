@@ -138,6 +138,7 @@ class ZombieView:
     can_buy: bool = True
     drops: list = field(default_factory=list)       # power-ups lying in the map: [kind, x, y, z, seconds left] each
     powers: dict = field(default_factory=dict)      # power-up kind -> seconds left of it (insta-kill, double points)
+    removed: list = field(default_factory=list)     # whether each of the level's targets is taken out of the map
 
     def may_move(self, pid, body, use, level):
         """Whether a player may move this step: anyone not out (a downed player crawls: see restrict)."""
@@ -162,6 +163,7 @@ class ZombieView:
                 "boards": list(self.boards),
                 "repairs": [[pid, index, round(done, 2)] for pid, (index, done) in sorted(self.repairs.items())],
                 "doors": "".join("1" if opened else "0" for opened in self.doors),
+                "removed": "".join("1" if gone else "0" for gone in self.removed),
                 "counters": {name: round(value, 3) for name, value in self.counters.items()},
                 "used": "".join("1" if gone else "0" for gone in self.used),
                 "drops": [[kind, round(x, 3), round(y, 3), round(z, 3), round(left, 2)]
@@ -180,6 +182,7 @@ class ZombieView:
             boards = [max(0, int(n)) for n in data["boards"]]
             repairs = {int(pid): (int(index), float(done)) for pid, index, done in data["repairs"]}
             doors = [c == "1" for c in str(data["doors"])]
+            removed = [c == "1" for c in str(data.get("removed", ""))]
             counters = {str(name)[:40]: float(value) for name, value in data["counters"].items()}
             used = [c == "1" for c in str(data["used"])]
             phase = data["phase"] if data["phase"] in ("intermission", "live", "over") else "intermission"
@@ -189,7 +192,7 @@ class ZombieView:
             return cls({int(p) for p in data["alive"]}, dict(teams or {}), int(data["number"]), phase,
                        float(data["clock"]), int(data["left"]), str(data["msg"])[:80], float(data["msg_left"]),
                        enemies, downed, revives, boards, repairs, doors, counters, used,
-                       max(0.0, min(3.0, float(data["crawl"]))), drops=drops, powers=powers)
+                       max(0.0, min(3.0, float(data["crawl"]))), drops=drops, powers=powers, removed=removed)
         except (KeyError, IndexError, TypeError, ValueError):
             return None
 
@@ -274,6 +277,20 @@ def apply_doors(world, level, opened):
                 world.set_pane(x, y, door.tile, world.floor_of(0, x + 0.5, y + 0.5) + door.tall)
         if not (first and is_open):
             world.set_blocks(cells, players=not is_open, enemies=not is_open)
+
+
+def apply_removed(world, level, removed):
+    """Make `world` show the targets of `level` named in `removed` taken out of the map (their walls erased:
+    Level.without_targets) and the others' walls as the level has them. Only the cells of targets that changed are
+    rebuilt, and nothing when none did."""
+    removed = frozenset(removed)
+    shown = world.extras.get("removed", frozenset())
+    if removed == shown:
+        return
+    world.extras["removed"] = removed
+    changed = shown ^ removed
+    cells = sorted({tuple(c) for t in level.targets if t.name in changed for c in t.cells})
+    world.rebuild_cells(level.without_targets(removed), cells)
 
 
 def door_gap(door, x, y):
@@ -507,6 +524,7 @@ class ZombieRound:
         self.barricade_cells = {(b.floor, b.x, b.y): g for g, group in enumerate(self.groups)
                                 for b in (game.level.barricades[i] for i in group)}    # (floor, x, y) -> its group
         apply_boards(game.world, game.level, self.boards)
+        self.show_removed()
 
     # ------------------------------------------------------------------ what Game asks of a round
 
@@ -521,7 +539,8 @@ class ZombieRound:
                           {pid: tuple(entry) for pid, entry in self.revives.items()}, list(self.boards),
                           {pid: tuple(entry) for pid, entry in self.repairs.items()}, list(self.doors),
                           dict(self.logic.counters), used, self.game.level.settings.downed_speed,
-                          drops=[tuple(d) for d in self.drops], powers=dict(self.powers))
+                          drops=[tuple(d) for d in self.drops], powers=dict(self.powers),
+                          removed=[t.name in self.logic.removed for t in self.game.level.targets])
 
     def can_buy(self):
         return True
@@ -662,6 +681,21 @@ class ZombieRound:
 
     def speed_of(self, pid):
         return walking_speed(pid in self.downed, self.game.level.settings.downed_speed)
+
+    def show_removed(self):
+        """Make the world show the targets the triggers removed (logic.Logic.remove) gone, and the rest there."""
+        apply_removed(self.game.world, self.game.level, self.logic.removed)
+
+    def struck_item(self, index, damage, pid=None):
+        """A bullet or a swing (of player `pid`, for `damage`) struck shootable item `index` (logic.Logic.strike_item)."""
+        self.logic.strike_item(index, damage, pid)
+
+    def struck(self, x, y, floor, damage, pid=None):
+        """A bullet or a swing (of player `pid`, for `damage`) struck something solid in cell (x, y) on `floor`: every
+        target with that cell is shot (logic.Logic.strike)."""
+        level = self.game.level
+        for i in level.targets_struck(x, y, floor):
+            self.logic.strike(level.targets[i].name, damage, pid)
 
     def killed(self, pid):
         """A player's health ran out: down, while anyone else is standing to revive them; else out until the next
@@ -1003,6 +1037,7 @@ class ZombieRound:
         self.doors = [d.open_at_start for d in game.level.doors]
         apply_doors(game.world, game.level, self.doors)
         self.logic.reset()
+        self.show_removed()
         self.started, self.sent = False, []
         self.drops, self.powers = [], {}
         game.spawns.restart()

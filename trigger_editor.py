@@ -1,6 +1,6 @@
-"""The map editor's part for zombies' interact points, counters and triggers (see logic.py): the Interact tool, which
-places interact points on the map, and the Triggers section, which lists the map's triggers and counters to edit in
-the Details pane. LogicEditor is mixed into map_editor.Editor and works through the editor's own pieces (the Details
+"""The map editor's part for zombies' interact points, targets, counters and triggers (see logic.py): the Interact
+tool, which places interact points on the map, the Target tool, which groups cells into targets that can be shot, and
+the Triggers section, which lists the map's triggers and counters to edit in the Details pane. LogicEditor is mixed into map_editor.Editor and works through the editor's own pieces (the Details
 pane's Fields, begin_edit for undo, the section scrolling and drawing helpers)."""
 import math
 
@@ -8,21 +8,41 @@ import pygame
 
 from details import Field
 from mapfile import (ACTION_KINDS, ACTION_LABELS, ACTION_WHO, ACTION_WHO_LABELS, BUY_COST_LABELS, BUY_COSTS,
+                     EXPLODE_HURTS, EXPLODE_HURTS_LABELS, EXPLODE_NUMBERS, MAX_HIT_NAMES,
                      CONDITION_KINDS, CONDITION_LABELS, MAX_ACTIONS, MAX_CONDITIONS, MAX_COUNTERS, MAX_INTERACTS,
-                     MAX_NAME, MAX_TEXT, MAX_TRIGGERS, Action, Condition, Counter, Interact, Trigger, unique_thing_name)
+                     MAX_NAME, MAX_TARGET_CELLS, MAX_TARGET_HEALTH, MAX_TARGETS, MAX_TEXT, MAX_TRIGGERS, Action,
+                     Condition, Counter, Interact, SHOT_ITEM, Target, Trigger, area_rect, shot_name,
+                     unique_thing_name)
 
 INTERACT_FILL, INTERACT_EDGE = (170, 90, 220), (240, 210, 255)     # an interact point on the map
+TARGET_FILL, TARGET_EDGE = (255, 120, 60), (255, 190, 150)          # a target's cells on the map
+TARGET_REMOVE = (230, 60, 60)                                       # ... and the rectangle taking cells off one
 FIXED_EVENTS = (("game_start", "the game starts"), ("round_start", "a round starts"))
 # What each kind of condition or action names, for its row in the Details pane.
 CONDITION_NAMES = {"counter_at_least": "counter", "counter_below": "counter", "player_has": "item",
-                   "team_has": "item", "door_open": "door", "door_closed": "door", "round_at_least": None}
+                   "team_has": "item", "door_open": "door", "door_closed": "door", "round_at_least": None,
+                   "target_destroyed": "target", "target_intact": "target", "target_health_below": "target",
+                   "player_has_gun": "gun"}
 ACTION_NAMES = {"open_door": "door", "close_door": "door", "add_counter": "counter", "set_counter": "counter",
                 "give_item": "item", "take_item": "item", "effect": "effect", "light": "light",
                 "spawn_enemies": "enemy", "event": "event", "give_money": None, "give_score": None,
-                "message": None, "win": None, "next_round": None}
+                "message": None, "win": None, "next_round": None, "damage_target": "target",
+                "repair_target": "target", "remove_target": "target", "give_gun": "gun", "take_gun": "gun",
+                "give_throwable": "throwable", "take_throwable": "throwable", "give_ammo": "ammo",
+                "give_health": None, "explode": None, "remove_item": None}
 AMOUNT_ACTIONS = ("add_counter", "set_counter", "give_money", "give_score", "give_item", "take_item",
-                  "spawn_enemies")
-WHO_ACTIONS = ("give_money", "give_score", "give_item", "take_item", "message")
+                  "spawn_enemies", "damage_target", "repair_target", "give_throwable", "take_throwable", "give_ammo",
+                  "give_health", "explode")
+WHO_ACTIONS = ("give_money", "give_score", "give_item", "take_item", "message", "give_gun", "take_gun",
+               "give_throwable", "take_throwable", "give_ammo", "give_health")
+AMOUNT_LABELS = {"give_money": "Money", "damage_target": "Damage", "repair_target": "Health back (0: all)",
+                 "give_throwable": "How many (0: all that fit)", "take_throwable": "How many (0: all)",
+                 "give_ammo": "Spare rounds (0: fill up)", "give_health": "Health", "explode": "Damage at the center"}
+STEPS = {"give_money": 50.0, "damage_target": 10.0, "repair_target": 10.0, "give_ammo": 10.0, "give_health": 10.0,
+         "explode": 10.0}
+NEVER_NEGATIVE = ("damage_target", "repair_target", "give_throwable", "take_throwable", "give_ammo", "explode")
+PLACED_ACTIONS = ("effect", "light", "explode")                    # actions that play somewhere (their At row)
+ANY_NAME = {"enemy": "(any)", "ammo": "(every gun carried)"}       # what a blank name means, where it means one
 TEXT_ACTIONS = ("message", "win")
 
 
@@ -40,7 +60,15 @@ def event_label(event):
         return f"{name} opens"
     if name and kind == "counter":
         return f"{name} changes"
+    if name and kind == "shot":
+        return f"{name} is shot"
+    if name and kind == "destroyed":
+        return f"{name} is destroyed"
     return f'"{event}" is fired'
+
+
+def at_text(at):
+    return "" if not at else " at the item shot" if at == SHOT_ITEM else f" at {at}"
 
 
 def condition_text(c):
@@ -48,6 +76,12 @@ def condition_text(c):
         return f"round {c.amount:g} or later"
     if c.kind in ("counter_at_least", "counter_below"):
         return f"{c.name or '?'} {'>=' if c.kind == 'counter_at_least' else '<'} {c.amount:g}"
+    if c.kind == "target_health_below":
+        return f"{c.name or '?'}'s health < {c.amount:g}"
+    if c.kind in ("target_destroyed", "target_intact"):
+        return f"{c.name or '?'} is {'destroyed' if c.kind == 'target_destroyed' else 'not destroyed'}"
+    if c.kind == "player_has_gun":
+        return f"the player carries the {c.name or '?'}"
     if c.kind in ("player_has", "team_has"):
         return f"{'the player' if c.kind == 'player_has' else 'the team'} carries {c.amount:g} {c.name or '?'}"
     return f"{c.name or '?'} is {'open' if c.kind == 'door_open' else 'closed'}"
@@ -68,20 +102,47 @@ def action_text(a):
     if a.kind == "message":
         return f'say "{a.text}"'
     if a.kind in ("effect", "light"):
-        return f"{a.kind} {a.name or '?'}" + (f" at {a.at}" if a.at else "")
+        return f"{a.kind} {a.name or '?'}" + at_text(a.at)
     if a.kind == "spawn_enemies":
         return f"send {a.amount:g} {a.name or 'enemies'}"
     if a.kind == "event":
         return f'fire "{a.name}"'
     if a.kind == "next_round":
         return "skip to the next round"
+    if a.kind == "damage_target":
+        return f"damage {a.name or '?'} by {a.amount:g}"
+    everyone = " to everyone" if a.who == "everyone" else ""
+    if a.kind in ("give_gun", "take_gun"):
+        return f"{'give' if a.kind == 'give_gun' else 'take'} the {a.name or '?'}" + (
+            everyone if a.kind == "give_gun" else " from everyone" if everyone else "")
+    if a.kind in ("give_throwable", "take_throwable"):
+        many = f"{a.amount:g}" if a.amount > 0 else "all"
+        return f"{'give' if a.kind == 'give_throwable' else 'take'} {many} {a.name or '?'}" + (
+            everyone if a.kind == "give_throwable" else " from everyone" if everyone else "")
+    if a.kind == "give_ammo":
+        what = f"{a.amount:g} rounds of {a.name}" if a.amount > 0 and a.name else (
+            f"{a.amount:g} rounds" if a.amount > 0 else f"full {a.name}" if a.name else "full ammo")
+        return f"give {what}{everyone}"
+    if a.kind == "give_health":
+        return f"give {a.amount:g} health{everyone}"
+    if a.kind == "remove_target":
+        return f"remove {a.name or '?'}"
+    if a.kind == "remove_item":
+        return "remove the item shot"
+    if a.kind == "explode":
+        hurts = {"everyone": "", "enemies": ", enemies only", "players": ", players only", "nobody": ", harmless"}
+        return f"explode ({a.amount:g} damage, {a.radius:g} cells{hurts[a.hurts]})" + at_text(a.at)
+    if a.kind == "repair_target":
+        return f"repair {a.name or '?'}" + (f" by {a.amount:g}" if a.amount > 0 else "")
     return f'win ("{a.text}")' if a.text else "win"
 
 
 class LogicEditor:
-    """The Interact tool and the Triggers section (see the module's description)."""
+    """The Interact and Target tools and the Triggers section (see the module's description)."""
 
     def init_logic_editor(self):
+        self.target_selected = None             # index in level.targets of the one being edited (Target tool)
+        self.target_drag = None                 # (start cell, current cell, taking off) while cells are dragged over
         self.triggers_mode = False              # the Triggers section is showing instead of the map
         self.triggers_scroll = 0
         self.triggers_selected = None           # ("trigger", index) or ("counter", index) being edited
@@ -107,11 +168,21 @@ class LogicEditor:
             return self.level.interacts[i]
         return None
 
+    def selected_target(self):
+        i = self.target_selected
+        if (self.tool == "target" and not self.section_open() and i is not None and 0 <= i < len(self.level.targets)
+                and self.level.targets[i].on_floor(self.floor)):
+            return self.level.targets[i]
+        return None
+
     def logic_chosen(self):
-        """What of the Interact tool or the Triggers section the Details pane edits, or None."""
-        return self.selected_trigger() or self.selected_counter() or self.selected_interact()
+        """What of the Interact or Target tool or the Triggers section the Details pane edits, or None."""
+        return self.selected_trigger() or self.selected_counter() or self.selected_interact() or self.selected_target()
 
     def logic_fields(self):
+        target = self.selected_target()
+        if target is not None:
+            return self.target_fields(target)
         trigger, counter, interact = self.selected_trigger(), self.selected_counter(), self.selected_interact()
         if trigger is not None:
             return self.trigger_fields(trigger)
@@ -130,6 +201,11 @@ class LogicEditor:
         if self.selected_counter() is not None:
             return "Counter", ("A number kept through a game, that", "triggers add to, set and test. The",
                                "HUD shows it (with its goal) when", "Show is on.")
+        if self.selected_target() is not None:
+            return "Target", ("Zombies: a bullet or a swing striking", "anything solid in its cells (a wall,",
+                              "a closed door, the floor) takes its", "damage off the target's health and",
+                              "fires \"<name> is shot\"; when the health", "runs out, \"<name> is destroyed\".",
+                              "Drag over cells to add them, right-", "drag to take them off; Esc lets go.")
         if self.selected_interact() is not None:
             return "Interact point", ("Zombies: pressing E beside it, a", "player who has what it asks for uses",
                                       "it, which fires \"<name> is used\" for", "the triggers. Once: it can be used",
@@ -137,8 +213,11 @@ class LogicEditor:
         return None
 
     def delete_logic(self):
-        """Delete the selected trigger, counter or interact point (True), or nothing is selected (False)."""
+        """Delete the selected trigger, counter, interact point or target (True), or nothing is selected (False)."""
         level = self.level
+        if self.selected_target() is not None:
+            self.delete_target(self.target_selected)
+            return True
         if self.selected_trigger() is not None:
             self.begin_edit()
             del level.triggers[self.triggers_selected[1]]
@@ -162,6 +241,8 @@ class LogicEditor:
             return "Delete counter"
         if self.selected_interact() is not None:
             return "Delete interact point"
+        if self.selected_target() is not None:
+            return "Delete target"
         return None
 
     # ---------------------------------------------------------------- the Interact tool
@@ -264,6 +345,220 @@ class LogicEditor:
                 label = self.small.render(i.name, True, (255, 255, 255))
                 screen.blit(label, label.get_rect(midtop=(cx, cy + radius + 1)))
 
+    # ---------------------------------------------------------------- the Target tool
+
+    def target_press(self, cell, button):
+        """Target tool: a press on the map starts dragging over cells, adding them (left) or taking them off (right)."""
+        if self.level.in_bounds(*cell):
+            self.target_drag = (cell, cell, button == 3)
+            self.field_edit = self.menu_open = None
+
+    def finish_target_drag(self):
+        """The Target tool's drag let go. Left: a click on another target's cell selects it; otherwise the cells
+        dragged over join the selected target, or make a new one on this floor when none is selected (cells of
+        another target on the same floor are left to it). Right: the cells come off the selected target (none
+        selected: off every target on this floor); a target left with no cells is gone."""
+        a, b, taking = self.target_drag
+        self.target_drag = None
+        level = self.level
+        x0, y0, x1, y1 = area_rect(level, a, b)
+        cells = [[x, y] for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]
+        chosen = self.selected_target()
+        if taking:
+            touched = [chosen] if chosen is not None else [t for t in level.targets if t.on_floor(self.floor)]
+            touched = [level.targets.index(t) for t in touched if any(c in t.cells for c in cells)]
+            if not touched:
+                return
+            self.begin_edit()
+            gone = []
+            for i in touched:
+                target = level.targets[i]
+                target.cells = [c for c in target.cells if c not in cells]
+                if not target.cells:
+                    gone.append(target.name)
+            level.targets = [t for t in level.targets if t.cells]
+            if chosen is not None and chosen.name in gone:
+                self.target_selected = None
+            self.say(f"Removed {', '.join(gone)}: no cells left" if gone else "Took the cells off")
+            return
+        if a == b:
+            found = level.target_at(*a, self.floor)
+            if found is not None and level.targets[found] is not chosen:
+                self.target_selected = found
+                return
+        if chosen is not None:
+            taken = [c for c in cells if any(t is not chosen and t.shares_floor(chosen) and c in t.cells
+                                             for t in level.targets)]
+            new = [c for c in cells if c not in chosen.cells and c not in taken]
+            if not new:
+                if taken:
+                    self.say("Those cells belong to another target")
+                return
+            if len(chosen.cells) + len(new) > MAX_TARGET_CELLS:
+                self.say(f"A target has at most {MAX_TARGET_CELLS} cells")
+                return
+            self.begin_edit()
+            target = self.selected_target()
+            target.cells += new
+            self.say(f"{target.name}: {len(target.cells)} cells" + (" (cells of another target left out)" if taken
+                                                                     else ""))
+            return
+        new = [c for c in cells if level.target_at(*c, self.floor) is None][:MAX_TARGET_CELLS]
+        if not new:
+            self.say("Those cells belong to another target")
+            return
+        if len(level.targets) >= MAX_TARGETS:
+            self.say(f"A map has at most {MAX_TARGETS} targets")
+            return
+        self.begin_edit()
+        name = self.new_logic_name("Target", [t.name for t in level.targets])
+        level.targets.append(Target(name, new, self.floor))
+        self.target_selected = len(level.targets) - 1
+        note = "" if level.settings.mode == "zombies" else " (targets are only used in Zombies)"
+        self.say(f"{name}: drag to add cells, right-drag to take them off; its health and triggers in the Details "
+                 f"pane{note}")
+
+    def delete_target(self, index):
+        target = self.level.targets[index]
+        self.begin_edit()
+        del self.level.targets[index]
+        self.target_selected = None
+        self.say(f"Removed {target.name} (its triggers stay, waiting for a target of that name)")
+
+    def target_fields(self, target):
+        def field(name, label, kind, **options):
+            return Field(name, label, kind, (lambda n=name: getattr(target, n)),
+                         (lambda v, n=name: self.set_target(n, v)), **options)
+
+        shot = sum(1 for t in self.level.triggers if t.on == f"shot:{target.name}")
+        destroyed = sum(1 for t in self.level.triggers if t.on == f"destroyed:{target.name}")
+        floor_name = self.level.names[min(target.floor, len(self.level.names) - 1)]
+        fields = [field("name", "Name", "text"),
+                  Field("target_cells", "Cells", "info", (lambda: f"{len(target.cells)}"), None),
+                  field("all_floors", "Floors", "enum", choices=(False, True),
+                        labels={False: f"Its floor ({floor_name})", True: "Every floor"}),
+                  field("health", "Health (0: never destroyed)", "num", step=10.0, low=0.0, high=MAX_TARGET_HEALTH),
+                  Field("target_triggers", "Triggers", "header", None, None),
+                  Field("target_shot", "When shot", "info", (lambda: f"{shot} trigger{'s' if shot != 1 else ''}"),
+                        None),
+                  Field("add_shot", "Add shot trigger", "button", None, None,
+                        action=lambda: self.add_target_trigger(target, "shot"),
+                        text_override="+ Trigger when it is shot")]
+        if target.health > 0:
+            fields += [Field("target_destroyed", "When destroyed", "info",
+                             (lambda: f"{destroyed} trigger{'s' if destroyed != 1 else ''}"), None),
+                       Field("add_destroyed", "Add destroyed trigger", "button", None, None,
+                             action=lambda: self.add_target_trigger(target, "destroyed"),
+                             text_override="+ Trigger when it is destroyed")]
+        return fields
+
+    def set_target(self, name, value):
+        target = self.selected_target()
+        if target is None:
+            return
+        if name == "name":
+            value = self.new_logic_name(str(value).strip()[:MAX_NAME] or "Target",
+                                        [t.name for t in self.level.targets], skip=target.name)
+        elif name == "health":
+            value = max(0.0, min(MAX_TARGET_HEALTH, float(value)))
+        if getattr(target, name) == value:
+            return
+        if name == "all_floors" and value and any(t is not target and c in t.cells for t in self.level.targets
+                                                  for c in target.cells):
+            self.say("Another target has some of its cells on another floor")
+            return
+        self.begin_edit()
+        if name == "name":
+            self.level.rename_reference("target", target.name, value)
+        setattr(self.selected_target(), name, value)
+
+    def add_target_trigger(self, target, event):
+        """A new trigger waiting for `target` to be shot or destroyed, shown in the Triggers section to set up."""
+        self.add_shot_trigger(target.name, event)
+
+    def add_shot_trigger(self, name, event):
+        """A new trigger waiting for the target or shootable items called `name` to be shot or destroyed, shown in the
+        Triggers section to set up."""
+        if len(self.level.triggers) >= MAX_TRIGGERS:
+            self.say(f"A map has at most {MAX_TRIGGERS} triggers")
+            return
+        self.begin_edit()
+        self.triggers_mode = False
+        self.toggle_triggers()
+        trigger = Trigger(self.new_logic_name(f"{name} {event}", [t.name for t in self.level.triggers]),
+                          f"{event}:{name}", actions=[Action("message", text=f"{name} is {event}!")])
+        self.level.triggers.append(trigger)
+        self.triggers_selected = ("trigger", len(self.level.triggers) - 1)
+        self.say(f"{trigger.name}: runs when {name} is {event}; add its conditions and actions in the Details pane")
+
+    # ---------------------------------------------------------------- shootable items
+
+    def shootable_items(self):
+        """{name: health} of the shootable items' events (mapfile.shot_name): the shootable prefabs, and "Item" for
+        shootable items of no prefab."""
+        names = {}
+        for e in self.level.prefabs + [e for e in self.level.entities if not e.prefab]:
+            if e.shootable:
+                names[shot_name(e)] = max(names.get(shot_name(e), 0.0), e.target_health)
+        return names
+
+    def shootable_fields(self, e, field):
+        """An item's (or prefab's) rows for being shot: whether it can be, its health, and buttons adding triggers
+        for it (one set of triggers covers every copy of a prefab). Only on zombies maps (where triggers run), or
+        for an item that is shootable already."""
+        if self.level.settings.mode != "zombies" and not e.shootable:
+            return []
+        fields = [Field("shootable_header", "Target (zombies)", "header", None, None),
+                  field("shootable", "Can be shot", "enum", choices=(False, True),
+                        labels={False: "No", True: "Yes (each copy)"})]
+        if not e.shootable:
+            return fields
+        name = shot_name(e)
+        fields += [field("target_health", "Health (0: never destroyed)", "num", step=10.0, low=0.0,
+                         high=MAX_TARGET_HEALTH),
+                   Field("shot_events", "Its events", "info", (lambda: f"{name} is shot / destroyed"), None),
+                   Field("add_item_shot", "Add shot trigger", "button", None, None,
+                         action=lambda: self.add_shot_trigger(name, "shot"), text_override="+ Trigger when one is shot")]
+        if e.target_health > 0:
+            fields.append(Field("add_item_destroyed", "Add destroyed trigger", "button", None, None,
+                                action=lambda: self.add_shot_trigger(name, "destroyed"),
+                                text_override="+ Trigger when one is destroyed"))
+        return fields
+
+    def draw_targets(self, screen):
+        """Targets on the floor being edited: their cells tinted orange, the selected one's outline, each one's name
+        and health; and the rectangle being dragged."""
+        z = self.zoom
+        chosen = self.selected_target()
+        for target in sorted(self.level.targets, key=lambda t: t is chosen):      # (the selected one on top)
+            if not target.on_floor(self.floor) or not target.cells:
+                continue
+            selected = target is chosen
+            cells = {tuple(c) for c in target.cells}
+            edge = (255, 205, 60) if selected else TARGET_EDGE
+            for x, y in cells:
+                box = self.cell_rect(x, y)
+                shade = pygame.Surface(box.size, pygame.SRCALPHA)
+                shade.fill((*TARGET_FILL, 150 if selected else 90))
+                screen.blit(shade, box)
+                for (dx, dy), (a, b) in (((0, -1), (box.topleft, box.topright)),
+                                         ((1, 0), (box.topright, box.bottomright)),
+                                         ((0, 1), (box.bottomleft, box.bottomright)),
+                                         ((-1, 0), (box.topleft, box.bottomleft))):
+                    if (x + dx, y + dy) not in cells:
+                        pygame.draw.line(screen, edge, a, b, 2)
+            if z >= 14:
+                x, y = min(cells, key=lambda c: (c[1], c[0]))
+                box = self.cell_rect(x, y)
+                text = target.name + (f" {target.health:g}" if target.health > 0 else "")
+                label = self.small.render(text, True, (255, 255, 255))
+                pygame.draw.rect(screen, (20, 20, 26), label.get_rect(topleft=(box.x + 3, box.y + 2)).inflate(4, 2))
+                screen.blit(label, (box.x + 3, box.y + 2))
+        if self.target_drag:
+            a, b, taking = self.target_drag
+            pygame.draw.rect(screen, TARGET_REMOVE if taking else (255, 205, 60),
+                             self.area_screen_rect(*area_rect(self.level, a, b)), 2)
+
     # ---------------------------------------------------------------- the Triggers section
 
     def toggle_triggers(self):
@@ -282,7 +577,12 @@ class LogicEditor:
         fired = {a.name for t in level.triggers for a in t.actions if a.kind == "event" and a.name}
         return ([e for e, _label in FIXED_EVENTS] + [f"used:{i.name}" for i in level.interacts]
                 + [f"picked:{n}" for n in sorted(items)] + [f"door:{d.name}" for d in level.doors]
-                + [f"counter:{c.name}" for c in level.counters] + sorted(fired))
+                + [f"counter:{c.name}" for c in level.counters]
+                + [f"{event}:{t.name}" for t in level.targets for event in ("shot", "destroyed")
+                   if event == "shot" or t.health > 0]
+                + [f"{event}:{name}" for name, health in self.shootable_items().items()
+                   for event in ("shot", "destroyed") if event == "shot" or health > 0]
+                + sorted(fired))
 
     def trigger_summary(self, trigger):
         text = f"When {event_label(trigger.on)}"
@@ -385,8 +685,11 @@ class LogicEditor:
         """The names a condition's or action's name can be picked from, for what it is about (None: typed)."""
         level = self.level
         return {"door": [d.name for d in level.doors], "counter": [c.name for c in level.counters],
+                "target": [t.name for t in level.targets],
                 "effect": [e.name for e in level.effects], "light": [light.name for light in level.lights],
-                "enemy": [""] + [e.name for e in level.enemies]}.get(what)
+                "enemy": [""] + [e.name for e in level.enemies], "gun": [g.name for g in level.guns],
+                "throwable": [t.name for t in level.throwables],
+                "ammo": [""] + [a.name for a in level.ammo_types if a.name]}.get(what)
 
     def name_field(self, key, label, what, get, set_):
         """A row for the name a condition or action is about: picked from the map's things of that kind, or typed."""
@@ -395,8 +698,8 @@ class LogicEditor:
             return Field(key, label, "text", get, set_)
         current = get()
         choices = tuple(choices) + ((current,) if current not in choices else ())
-        labels = {n: n or ("(any)" if what == "enemy" else "(none)") for n in choices}
-        if what != "enemy" and "" in labels and "" not in self.name_choices(what):
+        labels = {n: n or ANY_NAME.get(what, "(none)") for n in choices}
+        if what not in ANY_NAME and "" in labels and "" not in self.name_choices(what):
             labels[""] = "(pick one)"
         return Field(key, label, "enum", get, set_, choices=choices, labels=labels)
 
@@ -442,9 +745,9 @@ class LogicEditor:
         what = CONDITION_NAMES[condition.kind]
         if what is not None:
             fields.append(self.name_field(f"c{j}_name", what.capitalize(), what, get("name"), put("name")))
-        label = {"round_at_least": "Round", "player_has": "How many", "team_has": "How many"}.get(condition.kind,
-                                                                                                 "Number")
-        if condition.kind not in ("door_open", "door_closed"):
+        label = {"round_at_least": "Round", "player_has": "How many", "team_has": "How many",
+                 "target_health_below": "Health"}.get(condition.kind, "Number")
+        if condition.kind not in ("door_open", "door_closed", "target_destroyed", "target_intact", "player_has_gun"):
             fields.append(Field(f"c{j}_amount", label, "num", get("amount"), put("amount"), step=1.0, low=-1e6,
                                 high=1e6))
         return fields
@@ -461,24 +764,67 @@ class LogicEditor:
                         labels=ACTION_LABELS)]
         what = ACTION_NAMES[action.kind]
         if what is not None:
-            label = {"enemy": "Kind of enemy", "event": "Event name"}.get(what, what.capitalize())
+            label = {"enemy": "Kind of enemy", "event": "Event name", "ammo": "Ammo type"}.get(what, what.capitalize())
             fields.append(self.name_field(f"a{j}_name", label, what, get("name"), put("name")))
         if action.kind in AMOUNT_ACTIONS:
-            fields.append(Field(f"a{j}_amount", "How many" if action.kind != "give_money" else "Money", "num",
-                                get("amount"), put("amount"), step=1.0 if action.kind != "give_money" else 50.0,
-                                low=-1e6, high=1e6))
+            fields.append(Field(f"a{j}_amount", AMOUNT_LABELS.get(action.kind, "How many"), "num", get("amount"),
+                                put("amount"), step=STEPS.get(action.kind, 1.0),
+                                low=0.0 if action.kind in NEVER_NEGATIVE else -1e6, high=1e6))
         if action.kind in TEXT_ACTIONS:
             fields.append(Field(f"a{j}_text", "Text", "text", get("text"), put("text")))
         if action.kind in WHO_ACTIONS:
             fields.append(Field(f"a{j}_who", "For", "enum", get("who"), put("who"), choices=ACTION_WHO,
                                 labels=ACTION_WHO_LABELS))
-        if action.kind in ("effect", "light"):
-            places = ("",) + tuple(i.name for i in self.level.interacts)
+        if action.kind == "explode":
+            fields += self.blast_action_fields(j, action, get, put)
+        if action.kind in PLACED_ACTIONS:
+            places = ("", SHOT_ITEM) + tuple(i.name for i in self.level.interacts) + tuple(
+                t.name for t in self.level.targets)
             if action.at not in places:
                 places += (action.at,)
-            fields.append(Field(f"a{j}_at", "At", "enum", get("at"), put("at"), choices=places,
-                                labels={p: p or "the player who set it off" for p in places}))
+            targets = {t.name for t in self.level.targets}
+            labels = {p: f"{p} (target)" if p in targets else p or "the player who set it off" for p in places}
+            labels[SHOT_ITEM] = "the item shot (shootable items)"
+            fields.append(Field(f"a{j}_at", "At", "enum", get("at"), put("at"), choices=places, labels=labels))
         return fields
+
+    def blast_action_fields(self, j, action, get, put):
+        """An explosion action's own rows: how far it reaches and throws, who it hurts, and what it looks and sounds
+        like (one row per effect and light, and one more to add another)."""
+        fields = [Field(f"a{j}_radius", "Radius (cells)", "num", get("radius"), put("radius"), step=0.25,
+                        low=EXPLODE_NUMBERS["radius"][0], high=EXPLODE_NUMBERS["radius"][1]),
+                  Field(f"a{j}_knockback", "Knockback", "num", get("knockback"), put("knockback"), step=1.0,
+                        low=EXPLODE_NUMBERS["knockback"][0], high=EXPLODE_NUMBERS["knockback"][1]),
+                  Field(f"a{j}_hurts", "Hurts", "enum", get("hurts"), put("hurts"), choices=EXPLODE_HURTS,
+                        labels=EXPLODE_HURTS_LABELS)]
+        for key, label, choices, labels in (("effects", "Effect", self.effect_choices(), self.effect_labels()),
+                                            ("lights", "Light", self.light_choices(), self.light_labels())):
+            names = getattr(action, key)
+            for i in range(len(names) + (len(names) < MAX_HIT_NAMES)):
+                fields.append(Field(f"a{j}_{key}.{i}", f"{label} {i + 1}", "enum",
+                                    (lambda key=key, i=i: getattr(action, key)[i] if i < len(getattr(action, key))
+                                     else ""),
+                                    (lambda v, key=key, i=i: self.set_action_name(j, key, i, v)),
+                                    choices=choices, labels=labels))
+        fields.append(self.sound_field(lambda key, label, kind, **options: Field(
+            f"a{j}_{key}", label, kind, get(key), put(key), **options), action.sound, "sound", "Sound", "explosion"))
+        return fields
+
+    def set_action_name(self, j, key, index, value):
+        """Set entry `index` of action j's list `key` (an explosion's effects or lights): one past the end adds one,
+        "" takes it out."""
+        trigger = self.selected_trigger()
+        if trigger is None or not 0 <= j < len(trigger.actions):
+            return
+        names = list(getattr(trigger.actions[j], key))
+        if not value:
+            if index < len(names):
+                del names[index]
+        elif index < len(names):
+            names[index] = value
+        elif len(names) < MAX_HIT_NAMES:
+            names.append(value)
+        self.set_part("actions", j, key, tuple(names))
 
     def set_trigger(self, name, value):
         trigger = self.selected_trigger()
@@ -509,6 +855,8 @@ class LogicEditor:
         setattr(part, name, value)
         if name == "kind":                              # (what it names belongs to the old kind)
             part.name = ""
+            if value == "explode":
+                part.amount = 50.0                      # (a blast that hurts, to start from)
 
     def add_condition(self):
         trigger = self.selected_trigger()

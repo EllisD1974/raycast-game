@@ -444,11 +444,11 @@ SPAWN_FILL, SPAWN_EDGE = (90, 170, 255), (15, 40, 90)   # a spawn point on the m
 MOUNT_ZONE = 0.3                                # an item clicked this close (in cells) to a walled side hangs on it
 TOOLS = {"paint": "B", "erase": "E", "fill": "F", "pick": "I", "start": "S", "spawn": "O", "stairs": "T",
          "shape": "H", "select": "M", "camera": "C", "entity": "N", "barricade": "U", "door": "D",
-         "interact": "Q"}
+         "interact": "Q", "target": "W"}
 TOOL_KEYS = {pygame.K_b: "paint", pygame.K_e: "erase", pygame.K_f: "fill",
              pygame.K_i: "pick", pygame.K_s: "start", pygame.K_o: "spawn", pygame.K_t: "stairs", pygame.K_h: "shape",
              pygame.K_m: "select", pygame.K_c: "camera", pygame.K_n: "entity", pygame.K_u: "barricade",
-             pygame.K_d: "door", pygame.K_q: "interact"}
+             pygame.K_d: "door", pygame.K_q: "interact", pygame.K_w: "target"}
 SHAPES = {"line": "Line", "box": "Box", "filled_box": "Filled box", "ellipse": "Ellipse",
           "filled_ellipse": "Filled ellipse"}           # what the Shape tool draws, and its button
 ENTITY_MODE_COLORS = {"once": (255, 255, 255), "respawn": (90, 210, 255), "persistent": (110, 230, 120),
@@ -1633,6 +1633,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                    *(self.offset_fields(field, "emits", ("Offset x (east)", "Offset y (south)", "Offset up")) if e.emits else []),
                    field("light", "Light", "enum", choices=self.light_choices(), labels=self.light_labels()),
                    *self.picture_color_fields(e, self.set_entity), self.own_glow_field(field, e)]
+        fields += self.shootable_fields(e, field)
         fields.append(Field("animations", "Animations (none)" if not e.animations else "Animations",
                             "header", None, None))
         for i, a in enumerate(e.animations):
@@ -2012,6 +2013,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                 for inst in self.level.entities:
                     if inst.prefab == old_name:
                         inst.prefab = value
+                self.level.rename_reference("prefab", old_name, value)      # (its shot and destroyed events)
             self.level.apply_prefabs()                                   # every item made from it follows
 
     def gun_names(self):
@@ -2056,6 +2058,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                     entry.name = value
             settings = self.level.settings
             settings.gun_list = [value if n == g.name else n for n in settings.gun_list]
+            self.level.rename_reference("gun", g.name, value)
         setattr(g, name, value)
 
     def new_ammo_name(self, base="Ammo", skip=None):
@@ -2097,6 +2100,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             for entry in self.level.settings.start_items:
                 if entry.kind == "ammo" and entry.name == a.name:
                     entry.name = value
+            self.level.rename_reference("ammo", a.name, value)
         setattr(a, name, value)
 
     def delete_ammo_type(self):
@@ -2321,6 +2325,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                 t.explosion_effects = tuple(value if n == f.name else n for n in t.explosion_effects)
             for k in self.level.enemies:
                 k.death_effects = tuple(value if n == f.name else n for n in k.death_effects)
+            self.level.rename_reference("effect", f.name, value)
         setattr(f, name, value)
 
     def delete_effect(self):
@@ -2345,6 +2350,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             t.explosion_effects = tuple(n for n in t.explosion_effects if n != f.name)
         for k in self.level.enemies:
             k.death_effects = tuple(n for n in k.death_effects if n != f.name)
+        self.level.rename_reference("effect", f.name, "")
         self.level.effects.remove(f)
         self.effect_selected = None
 
@@ -2593,6 +2599,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             for e in self.level.entities + self.level.prefabs:
                 if e.light == light.name:
                     e.light = value
+            self.level.rename_reference("light", light.name, value)
         setattr(light, name, value)
 
     def delete_light(self):
@@ -2620,6 +2627,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         for e in self.level.entities + self.level.prefabs:
             if e.light == light.name:
                 e.light = ""
+        self.level.rename_reference("light", light.name, "")
         self.level.lights.remove(light)
         self.light_selected = None
 
@@ -3168,7 +3176,7 @@ class Editor(LogicEditor, ThrowablesEditor):
 
     def deselect(self):
         self.selected, self.field_edit, self.menu_open = None, None, None
-        self.barricade_selected = self.door_selected = self.interact_selected = None
+        self.barricade_selected = self.door_selected = self.interact_selected = self.target_selected = None
         self.triggers_selected = None
         self.gun_selected = self.ammo_selected = self.prefab_selected = self.effect_selected = None
         self.glow_selected = None
@@ -3482,6 +3490,10 @@ class Editor(LogicEditor, ThrowablesEditor):
         if self.tool == "door":
             row2 += [None, ("txt", "Drag across cells to make a door on this floor (a wall until it is opened), click one to edit it; "
                                    "right-click removes one", DIM)]
+        if self.tool == "target":
+            row2 += [None, ("txt", "Drag across cells (walls, doors...) to make a target that can be shot, or to add "
+                                   "them to the selected one; right-drag takes cells off; click one to edit it. Esc "
+                                   "lets go of it", DIM)]
         if self.tool == "barricade":
             row2 += [None, ("txt", "Click an open cell of this floor (a gap in a wall) to board it up, or a barricade "
                                    "to edit it; right-click removes one", DIM)]
@@ -3876,25 +3888,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         if self.layer == "sides":
             self.set_side(cx, cy, self.painted_side(), 0)
         elif self.layer == "walls":
-            level = self.level
-            if not level.is_solid(cx, cy, self.floor):
-                return                                                  # (another floor's wall stays)
-            mask = level.wall_mask(cx, cy)
-            older = not level.grids["wall_floors"][cy][cx] and level.wall_floor(cx, cy) == self.floor
-            if mask & ~(1 << self.floor) and not older:                 # it fills other floors too: only this one goes
-                level.set_wall_floors(cx, cy, mask & ~(1 << self.floor))
-                self.open_upper_like_neighbors(cx, cy, self.floor)
-                return
-            self.open_like_neighbors(cx, cy)
-            for side in SIDES:                                          # ... and its sides' own tiles
-                for name in (f"side_{side}", f"side_{side}_from", f"side_{side}_to"):
-                    self.level.set(name, cx, cy, DEFAULTS[name])
-            self.level.set("wall_h", cx, cy, DEFAULTS["wall_h"])       # an erased wall forgets its height
-            self.level.set("wall_ceil", cx, cy, DEFAULTS["wall_ceil"])  # ... and its ceiling
-            self.level.set("wall_floor", cx, cy, DEFAULTS["wall_floor"])
-            self.level.set("wall_floors", cx, cy, DEFAULTS["wall_floors"])
-            self.level.set("walls", cx, cy, DEFAULTS["walls"])
-            self.open_upper_like_neighbors(cx, cy, self.floor)
+            self.level.erase_wall(cx, cy, self.floor)                  # (another floor's wall stays)
         elif self.edits_wall_ceiling(cx, cy):
             self.level.set("wall_ceil", cx, cy, DEFAULTS["wall_ceil"])  # back to the automatic ceiling
         elif self.edits_upper_wall(cx, cy):
@@ -3903,45 +3897,6 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.remove_room(cx, cy)                    # erasing a higher floor's height removes the room
         else:
             self.level.set(self.gname(), cx, cy, DEFAULTS[self.gname()])   # (wall height: back to full)
-
-    def open_like_neighbors(self, x, y):
-        """Before a ground wall is erased, give its cell the room around it: the floor and ceiling
-        stored under a wall are never seen, so left as they are they could leave a sunken pocket
-        (say floor 0, ceiling 1 beside a floor at 2) that still looks and blocks like a wall. A wall
-        with its own ceiling (a short wall's, say a step's) leaves that ceiling, which is the one
-        you could see over it, not the lower one of a room beside it."""
-        level = self.level
-        if not level.in_bounds(x, y) or not level.walls[y][x] or level.wall_floor(x, y):
-            return
-        if not level._beside(x, y, "floor_h"):          # boxed in by walls: nothing to match
-            return
-        level.set("floor_h", x, y, level.wall_base(x, y))
-        level.set("ceil_h", x, y, level.wall_ceiling(x, y))
-        for name in ("floor_tex", "ceil_tex"):          # the most common texture beside it
-            values = level._beside(x, y, name)
-            level.set(name, x, y, max(set(values), key=values.count))
-
-    def open_upper_like_neighbors(self, x, y, floor):
-        """After a higher floor's wall is erased from a cell, give that floor the room beside it there. The wall kept
-        its top in the floor's ceil_h (0: full height), which with the wall gone would leave no room at all: a slab
-        where the gap was meant to be. The cell takes the floor height and textures most common in the rooms beside
-        it on that floor, and the highest of their ceilings; with no room beside it, it is left a hole."""
-        level = self.level
-        if floor < 1 or level.span_present(floor, x, y) or level.is_solid(x, y, floor):
-            return
-        for offsets in (((1, 0), (-1, 0), (0, 1), (0, -1)),
-                        ((1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1))):
-            beside = [(x + dx, y + dy) for dx, dy in offsets if level.span_present(floor, x + dx, y + dy)]
-            if beside:
-                break
-        else:
-            return
-        for layer in ("floor_h", "floor_tex", "ceil_tex"):
-            name = grid_name(layer, floor)
-            values = [level.get(name, *cell) for cell in beside]
-            level.set(name, x, y, max(set(values), key=values.count))
-        name = grid_name("ceil_h", floor)
-        level.set(name, x, y, max(level.get(name, *cell) for cell in beside))
 
     def stroke_cell(self, cell):
         (self.erase_at if self.stroke == "erase" else self.paint_at)(*cell)
@@ -3997,6 +3952,9 @@ class Editor(LogicEditor, ThrowablesEditor):
             return
         if self.tool == "interact":
             (self.remove_interact if button == 3 else self.place_interact)(cell)
+            return
+        if self.tool == "target":
+            self.target_press(cell, button)
             return
         if self.tool == "door":
             found = self.level.door_at(*cell, self.floor) if self.level.in_bounds(*cell) else None
@@ -5706,6 +5664,8 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.finish_shape()
         if self.door_drag and e.button == 1:
             self.finish_door()
+        if self.target_drag and e.button == (3 if self.target_drag[2] else 1):
+            self.finish_target_drag()
         if self.area_drag and e.button == 1:
             self.area = area_rect(self.level, *self.area_drag)
             self.area_drag = None
@@ -5750,6 +5710,8 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.area_drag = (self.area_drag[0], self.cell_at(e.pos))
         elif self.door_drag:
             self.door_drag = (self.door_drag[0], self.cell_at(e.pos))
+        elif self.target_drag:
+            self.target_drag = (self.target_drag[0], self.cell_at(e.pos), self.target_drag[2])
         elif self.pan_drag:
             self.pan[0] += e.rel[0]
             self.pan[1] += e.rel[1]
@@ -5999,6 +5961,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.draw_barricades(screen)
         self.draw_doors(screen)
         self.draw_interacts(screen)
+        self.draw_targets(screen)
         self.draw_start(screen)
         self.draw_camera(screen)
         self.draw_cursor(screen, area)

@@ -89,7 +89,7 @@ ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
 PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price", "use_key",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
                  "counter", "box_guns", "box_spin", "box_wait", "punch_levels", "punch_repeat", "glow",
-                 "color", "hue", "tint_r", "tint_g", "tint_b")
+                 "color", "hue", "tint_r", "tint_g", "tint_b", "shootable", "target_health")
 ENTITY_EFFECTS = ("none", "score", "health", "money", "item", "gun", "ammo", "throwable", "counter", "next_round",
                   "box", "punch", "juggernaut", "quick_revive", "double_tap", "fast_hands")
 PERKS = ("juggernaut", "quick_revive", "double_tap", "fast_hands")     # the effects that give a perk (see Entity)
@@ -514,16 +514,18 @@ class Counter:
 
 
 CONDITION_KINDS = ("counter_at_least", "counter_below", "round_at_least", "player_has", "team_has", "door_open",
-                   "door_closed")
+                   "door_closed", "target_destroyed", "target_intact", "target_health_below", "player_has_gun")
 CONDITION_LABELS = {"counter_at_least": "Counter at least", "counter_below": "Counter below",
                     "round_at_least": "Round at least", "player_has": "The player carries",
-                    "team_has": "The team carries", "door_open": "Door open", "door_closed": "Door closed"}
+                    "team_has": "The team carries", "door_open": "Door open", "door_closed": "Door closed",
+                    "target_destroyed": "Target destroyed", "target_intact": "Target not destroyed",
+                    "target_health_below": "Target's health below", "player_has_gun": "The player carries a gun"}
 
 
 @dataclass
 class Condition:
-    """One of a trigger's conditions: kind (CONDITION_KINDS) about `name` (a counter, an inventory item or a door)
-    and `amount` (the number reached, round, or how many of the item)."""
+    """One of a trigger's conditions: kind (CONDITION_KINDS) about `name` (a counter, an inventory item, a door, a
+    target or a gun) and `amount` (the number reached, round, how many of the item, or a target's health)."""
     kind: str = "counter_at_least"
     name: str = ""
     amount: float = 1.0
@@ -535,42 +537,83 @@ class Condition:
 
 
 ACTION_KINDS = ("open_door", "close_door", "add_counter", "set_counter", "give_money", "give_score", "give_item",
-                "take_item", "message", "effect", "light", "spawn_enemies", "next_round", "event", "win")
+                "take_item", "message", "effect", "light", "spawn_enemies", "next_round", "event", "win",
+                "damage_target", "repair_target", "remove_target", "give_gun", "take_gun", "give_throwable",
+                "take_throwable", "give_ammo", "give_health", "explode", "remove_item")
 ACTION_LABELS = {"open_door": "Open a door", "close_door": "Close a door", "add_counter": "Add to a counter",
                  "set_counter": "Set a counter", "give_money": "Give money", "give_score": "Give score",
                  "give_item": "Give an item", "take_item": "Take an item", "message": "Show a message",
                  "effect": "Play an effect", "light": "Flash a light", "spawn_enemies": "Send enemies now",
                  "next_round": "Skip to the next round",
-                 "event": "Fire an event", "win": "Win the game"}
+                 "event": "Fire an event", "win": "Win the game", "damage_target": "Damage a target",
+                 "repair_target": "Repair a target", "remove_target": "Remove a target", "give_gun": "Give a gun",
+                 "take_gun": "Take a gun", "give_throwable": "Give throwables", "take_throwable": "Take throwables",
+                 "give_ammo": "Give ammo", "give_health": "Give health", "explode": "Make an explosion",
+                 "remove_item": "Remove the item shot"}
+SHOT_ITEM = "@shot"                             # Action.at: the shootable item whose strike set the trigger off
 ACTION_WHO = ("player", "everyone")
+EXPLODE_HURTS = ("everyone", "enemies", "players", "nobody")       # who an explosion action hurts and throws
+EXPLODE_HURTS_LABELS = {"everyone": "Everyone in reach", "enemies": "Only enemies", "players": "Only players",
+                        "nobody": "Nobody (only looks)"}
+EXPLODE_NUMBERS = {"radius": (0.1, 20.0), "knockback": (0.0, 50.0)}
 ACTION_WHO_LABELS = {"player": "The player who set it off", "everyone": "Everyone"}
 
 
 @dataclass
 class Action:
     """One of a trigger's actions (ACTION_KINDS): `name` is the door, counter, item, effect, light, kind of enemy
-    ("" any) or event it is about; `amount` how much (negative takes away); `text` a message (or the winning one);
-    `who` gets it: the player who set the trigger off, or everyone; `at` is the interact point an effect or light
-    plays at ("" for where the player is)."""
+    ("" any), target, gun, throwable, ammo type ("" for every gun carried) or event it is about; `amount` how much
+    (negative takes away; for a target, the damage, or the health a repair gives back, 0 for all of it; for
+    throwables, 0 for as many as can be carried, or all of them taken; for ammo, spare rounds, 0 to fill every gun
+    of that ammo type); `text` a message (or the winning one);
+    `who` gets it: the player who set the trigger off, or everyone; `at` is the interact point or target an effect,
+    light or explosion plays at ("" for where the player is; SHOT_ITEM for the shootable item that set the trigger
+    off, see Entity.shootable). "remove_item" takes that item out of the map until a new game.
+
+    An explosion ("explode") does `amount` damage at its center, fading to nothing at `radius` cells, and throws
+    what it reaches at `knockback` cells a second at the center, as an exploding bullet does (walls shield); `hurts`
+    says who it hurts (EXPLODE_HURTS); it plays the `effects` and flashes the `lights` (names) and plays `sound`
+    ("" for the stock explosion)."""
     kind: str = "message"
     name: str = ""
     amount: float = 1.0
     text: str = ""
     who: str = "player"
     at: str = ""
+    radius: float = 3.0
+    knockback: float = 5.0
+    hurts: str = "everyone"
+    effects: tuple = ()
+    lights: tuple = ()
+    sound: str = ""
+
+    def blast(self):
+        """The explosion of an "explode" action, as the AmmoType an exploding bullet has (explosions.blast_results)."""
+        return AmmoType(explodes=True, blast_radius=self.radius, blast_damage=max(0.0, self.amount),
+                        knockback=self.knockback, explosion_effects=self.effects, explosion_lights=self.lights,
+                        explosion_sound=self.sound)
 
     @classmethod
     def from_dict(cls, data):
+        def names(key):
+            value = data.get(key)
+            return tuple(str(n)[:MAX_NAME] for n in value if isinstance(n, str) and n)[:MAX_HIT_NAMES] \
+                if isinstance(value, list) else ()
         return cls(data.get("kind") if data.get("kind") in ACTION_KINDS else "message", text_field(data, "name"),
                    number_field(data, "amount", 1.0, -1e6, 1e6), text_field(data, "text", "", MAX_TEXT),
-                   data.get("who") if data.get("who") in ACTION_WHO else "player", text_field(data, "at"))
+                   data.get("who") if data.get("who") in ACTION_WHO else "player", text_field(data, "at"),
+                   *(number_field(data, key, getattr(cls, key), low, high)
+                     for key, (low, high) in EXPLODE_NUMBERS.items()),
+                   data.get("hurts") if data.get("hurts") in EXPLODE_HURTS else "everyone",
+                   names("effects"), names("lights"), sound_from(data.get("sound")))
 
 
 @dataclass
 class Trigger:
     """When the event `on` happens and every condition holds, run the actions in order (zombies mode). Events:
     "game_start", "round_start", "used:<interact>", "picked:<item>", "door:<door>" (opened), "counter:<counter>"
-    (changed), or any name an "event" action fires. `once`: only the first time in a game."""
+    (changed), "shot:<target>" (struck by a bullet or a swing), "destroyed:<target>" (its health ran out), or any
+    name an "event" action fires. `once`: only the first time in a game."""
     name: str = "Trigger"
     on: str = "game_start"
     conditions: list = field(default_factory=list)
@@ -590,6 +633,61 @@ class Trigger:
                    [Action.from_dict(a) for a in actions if isinstance(a, dict)][:MAX_ACTIONS]
                    if isinstance(actions, list) else [],
                    bool(data.get("once", False)))
+
+
+MAX_TARGETS = 64
+MAX_TARGET_CELLS = 1024                         # cells one target may have
+MAX_TARGET_HEALTH = 1000000.0
+
+
+@dataclass
+class Target:
+    """A group of cells in zombies mode that can be shot (a target): anything solid in one of its cells (a wall, a
+    closed door, the floor or ceiling) struck by a bullet or a melee swing strikes the whole group. Each strike takes
+    the bullet's damage off the group's health and fires "shot:<name>" for the triggers; when the health runs out the
+    target is destroyed, which fires "destroyed:<name>" (once: a destroyed target is not struck again until a trigger
+    repairs it or a new game starts). What being destroyed does is up to the triggers: their "remove_target" action
+    takes its walls out of the map (Level.without_targets) until a new game, opening a door over its cells, a
+    message...
+
+    cells          [[x, y], ...] the cells it is made of, in any shape
+    floor          the floor its cells are on (the one it was made on in the editor) ...
+    all_floors     ... or every floor of them
+    health         what it takes to destroy it (0: it is never destroyed, every strike only fires "shot:<name>")"""
+    name: str = "Target"
+    cells: list = field(default_factory=list)
+    floor: int = 0
+    all_floors: bool = False
+    health: float = 100.0
+
+    def clone(self):
+        return replace(self, cells=[list(c) for c in self.cells])
+
+    def has(self, x, y, floor=None):
+        """True if cell (x, y) is one of its cells, on `floor` (None: on any)."""
+        return [x, y] in self.cells and (floor is None or self.on_floor(floor))
+
+    def on_floor(self, floor):
+        return self.all_floors or self.floor == floor
+
+    def shares_floor(self, other):
+        return self.all_floors or other.all_floors or self.floor == other.floor
+
+    @classmethod
+    def from_dict(cls, data):
+        cells = data.get("cells")
+        kept = []
+        for cell in cells if isinstance(cells, list) else []:
+            if (isinstance(cell, (list, tuple)) and len(cell) == 2
+                    and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in cell)):
+                cell = [max(0, int(cell[0])), max(0, int(cell[1]))]
+                if cell not in kept:
+                    kept.append(cell)
+        floor = data.get("floor", 0)
+        return cls(text_field(data, "name", "Target") or "Target", kept[:MAX_TARGET_CELLS],
+                   max(0, int(floor)) if isinstance(floor, (int, float)) and not isinstance(floor, bool) else 0,
+                   bool(data.get("all_floors", False)),
+                   number_field(data, "health", 100.0, 0.0, MAX_TARGET_HEALTH))
 
 
 def pickup_name(entity):
@@ -1583,6 +1681,12 @@ class Entity:
              wall: see mounted_position), at `lift` above the floor
     elevation  how much higher (or, below 0, lower) this placed item is than its settings put it. It belongs to
              the place, like x and y: a prefab never sets it, so each copy of a prefab can sit at its own height
+    shootable, target_health
+             zombies: bullets and melee swings strike the item (its picture, as an upright body `size` high), each
+             copy of a prefab on its own: every strike takes the damage off that copy's health and fires
+             "shot:<name>" (shot_name: its prefab's name), and when that copy's health runs out (target_health; 0:
+             never) "destroyed:<name>", as a Target's do. The triggers it sets off can act at that copy (Action.at
+             SHOT_ITEM) and remove it ("remove_item")
     effect "next_round" (zombies): picking it up (or buying it) ends the round under way at once, as survived (see
              zombies.ZombieRound.skip_round); between rounds, the coming one is skipped
     box_guns, box_spin, box_wait
@@ -1653,6 +1757,8 @@ class Entity:
     prefab: str = ""                # the prefab this item is an instance of ("" for a plain item)
     wall: str = ""                  # the side of its cell whose wall it hangs on ("" for none)
     elevation: float = 0.0          # this placed item's own height above where its settings put it
+    shootable: bool = False         # zombies: bullets strike it, setting off "shot:" and "destroyed:" (see above)
+    target_health: float = 100.0    # ... the health each copy has (0: never destroyed)
 
     def clone(self, **changes):
         """A copy that shares nothing with this entity (its animations and punch levels are copied too)."""
@@ -1699,7 +1805,15 @@ class Entity:
                        **picture_color_from(data),
                        name=str(data.get("name", ""))[:MAX_NAME], prefab=str(data.get("prefab", ""))[:MAX_NAME],
                        wall=data.get("wall") if data.get("wall") in WALL_LABELS else "",
-                       elevation=max(-MAX_ELEVATION, min(MAX_ELEVATION, float(data.get("elevation", 0.0)))))
+                       elevation=max(-MAX_ELEVATION, min(MAX_ELEVATION, float(data.get("elevation", 0.0)))),
+                       shootable=data.get("shootable") is True,
+                       target_health=number_field(data, "target_health", 100.0, 0.0, MAX_TARGET_HEALTH))
+
+
+def shot_name(entity):
+    """The name a shootable item's events are about ("shot:<name>", "destroyed:<name>"): its prefab's, so one set
+    of triggers covers every copy; "Item" for an item of no prefab."""
+    return entity.prefab or entity.name or "Item"
 
 
 GAME_MODES = ("ffa", "teams", "coop", "bomb", "koth", "zombies", "gungame")
@@ -2178,8 +2292,10 @@ class Level:
     def __init__(self, grids, start_x=1.5, start_y=1.5, start_angle=0.0, start_span=0, names=None,
                  entities=None, guns=None, ammo_types=None, prefabs=None, effects=None, lights=None, ambient=1.0,
                  spawners=None, settings=None, enemies=None, barricades=None, barricade_kinds=None, doors=None,
-                 door_kinds=None, interacts=None, counters=None, triggers=None, glows=None, throwables=None):
+                 door_kinds=None, interacts=None, counters=None, triggers=None, glows=None, throwables=None,
+                 targets=None):
         self.grids = grids
+        self.targets = list(targets or [])          # groups of cells that can be shot (see Target; zombies mode)
         self.throwables = list(throwables or [])    # what players throw: grenades and the like (see Throwable)
         self.glows = list(glows or [])              # glow effects defined for this map (see Glow)
         self.interacts = list(interacts or [])      # places players use with E (see Interact; zombies mode)
@@ -2231,7 +2347,8 @@ class Level:
                      [k.clone() for k in self.barricade_kinds], [replace(d) for d in self.doors],
                      [k.clone() for k in self.door_kinds], [replace(i) for i in self.interacts],
                      [replace(c) for c in self.counters], [t.clone() for t in self.triggers],
-                     [replace(g) for g in self.glows], [replace(t) for t in self.throwables])
+                     [replace(g) for g in self.glows], [replace(t) for t in self.throwables],
+                     [t.clone() for t in self.targets])
 
     def door_named(self, name):
         return next((d for d in self.doors if d.name == name), None)
@@ -2242,24 +2359,59 @@ class Level:
     def counter_named(self, name):
         return next((c for c in self.counters if c.name == name), None)
 
+    def target_named(self, name):
+        return next((t for t in self.targets if t.name == name), None)
+
+    def target_at(self, x, y, floor=None):
+        """The index of the first target with cell (x, y) on `floor` (None: on any floor), or None."""
+        return next((i for i, t in enumerate(self.targets) if t.has(x, y, floor)), None)
+
+    def without_targets(self, names):
+        """A copy of the level with the walls of the targets named in `names` erased (erase_wall) from their cells,
+        on their floor or every floor: what a game looks like once triggers have removed those targets."""
+        level = self.copy()
+        for target in level.targets:
+            if target.name not in names:
+                continue
+            for x, y in target.cells:
+                for floor in range(level.floor_count) if target.all_floors else (target.floor,):
+                    level.erase_wall(x, y, floor)
+        return level
+
+    def targets_struck(self, x, y, floor):
+        """The indices of every target that something struck in cell (x, y) on `floor` strikes."""
+        return [i for i, t in enumerate(self.targets) if t.has(x, y, floor)]
+
     def rename_reference(self, kind, old, new):
-        """Something a trigger can name was renamed: "door", "interact", "counter", "item" or "event". Every
+        """Something a trigger can name was renamed: "door", "interact", "counter", "item", "target", "gun",
+        "throwable", "ammo" or "event". Every
         trigger's event, conditions and actions that named it name the new one ("" for deleted: those keep the old
         name, which no longer matches anything)."""
-        events = {"door": "door:", "interact": "used:", "counter": "counter:", "item": "picked:", "event": ""}
+        events = {"door": ("door:",), "interact": ("used:",), "counter": ("counter:",), "item": ("picked:",),
+                  "event": ("",), "target": ("shot:", "destroyed:"), "gun": (), "throwable": (), "ammo": (),
+                  "effect": (), "light": (), "prefab": ("shot:", "destroyed:")}
         about = {"door": ("door_open", "door_closed", "open_door", "close_door"),
                  "counter": ("counter_at_least", "counter_below", "add_counter", "set_counter"),
-                 "item": ("player_has", "team_has", "give_item", "take_item"), "event": ("event",), "interact": ()}
+                 "item": ("player_has", "team_has", "give_item", "take_item"), "event": ("event",), "interact": (),
+                 "target": ("target_destroyed", "target_intact", "target_health_below", "damage_target",
+                            "repair_target", "remove_target"),
+                 "gun": ("player_has_gun", "give_gun", "take_gun"), "throwable": ("give_throwable", "take_throwable"),
+                 "ammo": ("give_ammo",), "effect": ("effect",), "light": ("light",), "prefab": ()}
+        if kind in ("effect", "light"):                 # (an explosion's lists: a deleted one comes out of them)
+            for action in (a for t in self.triggers for a in t.actions):
+                listed = "effects" if kind == "effect" else "lights"
+                setattr(action, listed, tuple(new if n == old else n for n in getattr(action, listed) if new or n != old))
         if not new:
             return
         for trigger in self.triggers:
-            if trigger.on == events[kind] + old:
-                trigger.on = events[kind] + new
+            for prefix in events[kind]:
+                if trigger.on == prefix + old:
+                    trigger.on = prefix + new
             for thing in trigger.conditions + trigger.actions:
                 if thing.kind in about[kind] and thing.name == old:
                     thing.name = new
             for action in trigger.actions:
-                if kind == "interact" and action.at == old:
+                if kind in ("interact", "target") and action.at == old:
                     action.at = new
         if kind == "item":
             for interact in self.interacts:
@@ -2525,6 +2677,8 @@ class Level:
                       for d in self.doors if d.all_floors or d.floor != floor]
         self.barricades = [replace(b, floor=b.floor - 1 if b.floor > floor else b.floor)
                            for b in self.barricades if b.floor != floor]
+        self.targets = [replace(t, floor=t.floor - 1 if t.floor > floor else t.floor)
+                        for t in self.targets if t.all_floors or t.floor != floor]
 
     def rename_floor(self, floor, name):
         """Rename a floor; returns the name actually used (trimmed, and made unique)."""
@@ -2604,6 +2758,64 @@ class Level:
             cells.append((cx, cy))
             stack.extend(((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)))
         return cells
+
+    def erase_wall(self, x, y, floor):
+        """Take the wall out of floor `floor` of cell (x, y), as the editor's eraser does: a wall that fills other
+        floors too keeps those; one that goes altogether takes its sides' tiles, height and ceiling with it, and its
+        cell gets the room beside it (open_like_neighbors). False if there was no wall on that floor there."""
+        if not self.in_bounds(x, y) or not self.is_solid(x, y, floor):
+            return False
+        mask = self.wall_mask(x, y)
+        older = not self.grids["wall_floors"][y][x] and self.wall_floor(x, y) == floor
+        if mask & ~(1 << floor) and not older:                 # it fills other floors too: only this one goes
+            self.set_wall_floors(x, y, mask & ~(1 << floor))
+            self.open_upper_like_neighbors(x, y, floor)
+            return True
+        self.open_like_neighbors(x, y)
+        for side in SIDES:                                      # ... and its sides' own tiles
+            for name in (f"side_{side}", f"side_{side}_from", f"side_{side}_to"):
+                self.set(name, x, y, default_for(name))
+        for name in ("wall_h", "wall_ceil", "wall_floor", "wall_floors", "walls"):
+            self.set(name, x, y, default_for(name))            # (an erased wall forgets its height and ceiling)
+        self.open_upper_like_neighbors(x, y, floor)
+        return True
+
+    def open_like_neighbors(self, x, y):
+        """Before a ground wall is erased, give its cell the room around it: the floor and ceiling
+        stored under a wall are never seen, so left as they are they could leave a sunken pocket
+        (say floor 0, ceiling 1 beside a floor at 2) that still looks and blocks like a wall. A wall
+        with its own ceiling (a short wall's, say a step's) leaves that ceiling, which is the one
+        you could see over it, not the lower one of a room beside it."""
+        if not self.in_bounds(x, y) or not self.walls[y][x] or self.wall_floor(x, y):
+            return
+        if not self._beside(x, y, "floor_h"):           # boxed in by walls: nothing to match
+            return
+        self.set("floor_h", x, y, self.wall_base(x, y))
+        self.set("ceil_h", x, y, self.wall_ceiling(x, y))
+        for name in ("floor_tex", "ceil_tex"):          # the most common texture beside it
+            values = self._beside(x, y, name)
+            self.set(name, x, y, max(set(values), key=values.count))
+
+    def open_upper_like_neighbors(self, x, y, floor):
+        """After a higher floor's wall is erased from a cell, give that floor the room beside it there. The wall kept
+        its top in the floor's ceil_h (0: full height), which with the wall gone would leave no room at all: a slab
+        where the gap was meant to be. The cell takes the floor height and textures most common in the rooms beside
+        it on that floor, and the highest of their ceilings; with no room beside it, it is left a hole."""
+        if floor < 1 or self.span_present(floor, x, y) or self.is_solid(x, y, floor):
+            return
+        for offsets in (((1, 0), (-1, 0), (0, 1), (0, -1)),
+                        ((1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1))):
+            beside = [(x + dx, y + dy) for dx, dy in offsets if self.span_present(floor, x + dx, y + dy)]
+            if beside:
+                break
+        else:
+            return
+        for layer in ("floor_h", "floor_tex", "ceil_tex"):
+            name = grid_name(layer, floor)
+            values = [self.get(name, *cell) for cell in beside]
+            self.set(name, x, y, max(set(values), key=values.count))
+        name = grid_name("ceil_h", floor)
+        self.set(name, x, y, max(self.get(name, *cell) for cell in beside))
 
     def _beside(self, x, y, layer):
         """Values of a ground-floor grid in the open cells beside a wall cell: the four next to it,
@@ -2732,6 +2944,8 @@ class Level:
         self.doors = [replace(d, width=min(d.width, width - d.x), height=min(d.height, height - d.y))
                       for d in self.doors if d.x < width and d.y < height]
         self.interacts = [i for i in self.interacts if i.x < width and i.y < height]
+        self.targets = [t for t in (replace(t, cells=[c for c in t.cells if c[0] < width and c[1] < height])
+                                    for t in self.targets) if t.cells]
 
     def resize_edges(self, left=0, right=0, top=0, bottom=0):
         """Add (positive) or remove (negative) columns and rows along each side, keeping the cells
@@ -2762,6 +2976,9 @@ class Level:
         self.doors = [replace(d, x=d.x + left, y=d.y + top) for d in self.doors
                       if 0 <= d.x + left and d.x + left + d.width <= width
                       and 0 <= d.y + top and d.y + top + d.height <= height]
+        self.targets = [t for t in (replace(t, cells=[[x + left, y + top] for x, y in t.cells
+                                                      if 0 <= x + left < width and 0 <= y + top < height])
+                                    for t in self.targets) if t.cells]
         return left, top
 
     @staticmethod
@@ -3053,6 +3270,14 @@ def parse_level(data, label="level"):
     for item in data.get("triggers", []):
         if isinstance(item, dict) and len(level.triggers) < MAX_TRIGGERS:
             level.triggers.append(Trigger.from_dict(item))
+    for item in data.get("targets", []):
+        if not isinstance(item, dict):
+            continue
+        target = Target.from_dict(item)
+        target.floor = min(target.floor, level.floor_count - 1)
+        target.cells = [c for c in target.cells if level.in_bounds(*c)]
+        if len(level.targets) < MAX_TARGETS and target.cells and level.target_named(target.name) is None:
+            level.targets.append(target)
     for item in data.get("door_kinds", []):
         if isinstance(item, dict):
             kind = DoorKind.from_dict(item)
@@ -3139,6 +3364,8 @@ def level_text(level):
            if level.counters else "")
         + ('  "triggers": [\n' + ",\n".join("    " + json.dumps(asdict(t)) for t in level.triggers) + "\n  ],\n"
            if level.triggers else "")
+        + ('  "targets": [\n' + ",\n".join("    " + json.dumps(asdict(t)) for t in level.targets) + "\n  ],\n"
+           if level.targets else "")
         + ('  "door_kinds": [\n' + ",\n".join("    " + json.dumps(asdict(k)) for k in level.door_kinds)
            + "\n  ],\n" if level.door_kinds else "")
         + ('  "doors": [\n' + ",\n".join("    " + json.dumps(asdict(d)) for d in level.doors) + "\n  ],\n"

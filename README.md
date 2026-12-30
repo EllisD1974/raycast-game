@@ -274,6 +274,52 @@ An item's **Color** recolors its picture: **Original**, **Hue shift** or **RGB t
 Glow effects).
 `maps/tests/items.json` is a small example.
 
+## Targets (Zombies)
+
+A target is a group of cells that can be shot as one. Pick the editor's **Target tool (W)** and drag across cells
+(walls, doors, any cells) to make one on the floor being edited; with a target selected, dragging adds more cells
+to it (any shape), right-dragging takes cells off, and Esc lets go of it so the next drag makes a new one. A bullet
+or a melee swing striking anything solid in one of its cells (a wall, a closed door, the floor or ceiling there)
+strikes the whole target:
+
+- every strike takes the shot's damage off the target's **Health** and fires the trigger event **"<name> is shot"**
+  (`shot:<name>`);
+- when the health runs out the target is **destroyed**, firing **"<name> is destroyed"** (`destroyed:<name>`) once.
+  A destroyed target is not struck again until a trigger repairs it or a new game starts. A health of 0 makes a
+  target that is never destroyed (only shot).
+
+The Details pane's **+ Trigger when it is shot / destroyed** buttons add a trigger waiting for it, in the Triggers
+section (Y), to give it its actions. Triggers can also test a target (**Target destroyed**, **Target not
+destroyed**, **Target's health below**) and change one (**Damage a target**, **Repair a target**: a repair of 0 gives
+all its health back; **Remove a target**). Removing a target takes the walls in its cells out of the map (on its
+floor, or every floor) for everyone, as the editor's eraser would: players walk and shoot through, enemies find their
+way through, and the target is struck no more. Its walls come back when a new game starts. Give a target's destroyed
+trigger **Remove a target** to have it fall apart when it runs out of health.
+
+Triggers (any of them, not only a target's) can also arm players, the one who set the trigger off or everyone:
+**Give a gun** / **Take a gun** (one of the map's guns), **Give throwables** / **Take throwables** (that many, up to
+the most that can be carried; 0 gives as many as fit, or takes them all), **Give ammo** (that many spare rounds of an
+ammo type, or of every gun's type; 0 fills those guns, magazine and spare rounds) and **Give health** (a minus takes
+it away, never below 1). The condition **The player carries a gun** tests for one. Renaming a gun, throwable or ammo
+type keeps the triggers naming it right.
+
+**Make an explosion** sets off a blast like an exploding bullet's, at an interact point, in the middle of a target's
+cells, or at the player who set the trigger off (**At**): its **Damage at the center** fades to nothing at its
+**Radius**, it throws what it reaches (**Knockback**), walls shield from it, and **Hurts** says who it hurts
+(everyone in reach, only enemies, only players, or nobody, for one that only looks). It plays any number of
+particle **Effects** and **Lights** and its **Sound** (the stock explosion unless picked). It is nobody's blast, so
+enemies it kills earn no one money. Targets are only used in Zombies
+(where triggers run).
+
+**Shootable items.** An item or prefab can be a target itself: set its **Can be shot** (under *Target*, in the
+Details pane) and its **Health**. Every copy of the prefab placed in the map can then be shot (bullets and swings
+strike its picture, and stop there), each copy with its own health, and they all fire the prefab's events: **"<prefab>
+is shot"** and **"<prefab> is destroyed"** (an item of no prefab is called "Item"), so one set of triggers covers
+every copy. In those triggers, **At: the item shot** makes an effect, light or explosion play at the copy that was
+hit, and **Remove the item shot** takes that copy out of the map (until a new game). For example, an exploding
+barrel: a shootable Barrel prefab whose destroyed trigger is *Make an explosion* at the item shot, then *Remove the
+item shot*.
+
 ## Prefabs
 
 A prefab is an item you design once and reuse: its icon (the sprite the player sees in the world),

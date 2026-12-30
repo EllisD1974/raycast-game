@@ -78,7 +78,7 @@ def test_interacts_counters_and_triggers_are_saved_and_loaded():
 
 def test_unusable_trigger_values_fall_back():
     trigger = Trigger.from_dict({"name": 5, "on": ["x"], "conditions": [{"kind": "magic", "amount": "lots"}, 3],
-                                 "actions": [{"kind": "explode", "who": "nobody"}] * 40, "once": 1})
+                                 "actions": [{"kind": "fly_to_the_moon", "who": "nobody"}] * 40, "once": 1})
     assert trigger.name == "5" and trigger.on == "game_start" and trigger.once
     assert trigger.conditions == [Condition()] and len(trigger.actions) == 16
     assert trigger.actions[0] == Action()
@@ -579,3 +579,205 @@ def test_next_round_is_saved_and_described_and_the_editor_offers_it_in_zombies()
     assert "next_round" not in effect().choices
     ed.level.settings.mode = "zombies"
     assert "next_round" in effect().choices
+
+
+# ------------------------------------------------------------------ guns, throwables, ammo and health
+
+def armed_game():
+    from mapfile import AmmoType, Gun, Throwable
+    game = logic_game(players=(0, 1))
+    game.level.ammo_types = [AmmoType("Shells"), AmmoType("Cells")]
+    game.level.guns = [Gun("Shotgun", ammo="Shells", mode="semi", mag_size=6, start_ammo=12),
+                       Gun("Zapper", ammo="Cells", mode="semi", mag_size=20, start_ammo=40), Gun("Knife", shot="melee")]
+    game.level.throwables = [Throwable("Frag", max_carry=4)]
+    return game
+
+
+def act(game, *actions, pid=0):
+    game.level.triggers = [Trigger("go", "go", [], list(actions))]
+    game.round.logic.fire("go", pid)
+
+
+def test_a_trigger_gives_and_takes_guns():
+    game = armed_game()
+    zero, one = game.players[0].inventory, game.players[1].inventory
+    act(game, Action("give_gun", "Shotgun"), Action("give_gun", "Zapper", who="everyone"),
+        Action("give_gun", "Nothing like it"))
+    assert [s.gun.name for s in zero.guns][-2:] == ["Shotgun", "Zapper"] and one.find_gun("Shotgun") is None
+    assert one.find_gun("Zapper") is not None and zero.ammo["Shells"] >= 12
+    zero.equip(zero.guns.index(zero.find_gun("Zapper")))
+    act(game, Action("take_gun", "Zapper", who="everyone"))
+    assert zero.find_gun("Zapper") is None and one.find_gun("Zapper") is None
+    assert zero.current() is None and zero.find_gun("Shotgun") is not None
+    game.level.triggers = [Trigger("t", "go", [Condition("player_has_gun", "Shotgun")], [Action("give_score", amount=1)])]
+    game.round.logic.fire("go", 0)
+    game.round.logic.fire("go", 1)
+    assert (game.players[0].stats.score, game.players[1].stats.score) == (1, 0)
+
+
+def test_a_trigger_gives_and_takes_throwables():
+    game = armed_game()
+    carried = game.players[0].inventory.throwables
+    act(game, Action("give_throwable", "Frag", 3))
+    assert carried == {"Frag": 3}
+    act(game, Action("give_throwable", "Frag", 3))
+    assert carried == {"Frag": 4}                           # (no more than can be carried)
+    act(game, Action("take_throwable", "Frag", 1))
+    assert carried == {"Frag": 3}
+    act(game, Action("take_throwable", "Frag", 0))          # 0: every one
+    assert carried == {}
+    act(game, Action("give_throwable", "Frag", 0, who="everyone"))     # 0: as many as fit
+    assert carried == {"Frag": 4} and game.players[1].inventory.throwables == {"Frag": 4}
+
+
+def test_a_trigger_gives_ammo():
+    game = armed_game()
+    inventory = game.players[0].inventory
+    act(game, Action("give_gun", "Shotgun"), Action("give_gun", "Zapper"), Action("give_gun", "Knife"))
+    shotgun, zapper = inventory.find_gun("Shotgun"), inventory.find_gun("Zapper")
+    shotgun.mag, zapper.mag, inventory.ammo["Shells"], inventory.ammo["Cells"] = 1, 2, 0, 5
+    act(game, Action("give_ammo", "Shells", 10))
+    assert (inventory.ammo["Shells"], inventory.ammo["Cells"]) == (10, 5) and shotgun.mag == 1
+    act(game, Action("give_ammo", "", 3))                   # every gun carried: 3 more of each type
+    assert (inventory.ammo["Shells"], inventory.ammo["Cells"]) == (13, 8)
+    act(game, Action("give_ammo", "Cells", 0))              # 0: fill that type's guns
+    assert (zapper.mag, inventory.ammo["Cells"], shotgun.mag) == (20, 40, 1)
+    act(game, Action("give_ammo", "", 0))                   # and every gun
+    assert (shotgun.mag, inventory.ammo["Shells"]) == (6, 13)
+
+
+def test_a_trigger_gives_and_takes_health_never_knocking_anyone_out():
+    game = armed_game()
+    zero, one = game.players[0].stats, game.players[1].stats
+    zero.health = one.health = 50.0
+    act(game, Action("give_health", amount=30), Action("give_health", amount=100, who="everyone"))
+    assert (zero.health, one.health) == (zero.max_health, one.max_health)
+    act(game, Action("give_health", amount=-1000))
+    assert zero.health == 1.0
+
+
+def test_gun_throwable_and_ammo_actions_in_the_editor(ed):
+    from mapfile import AmmoType, Gun, Throwable
+    ed.level.ammo_types = [AmmoType("Shells")]
+    ed.level.guns = [Gun("Shotgun", ammo="Shells")]
+    ed.level.throwables = [Throwable("Frag")]
+    ed.do("triggers")
+    ed.add_trigger()
+    trigger = ed.level.triggers[0]
+    for kind, name, keys_ in (("give_gun", "Shotgun", {"a0_name", "a0_who"}),
+                              ("give_throwable", "Frag", {"a0_name", "a0_amount", "a0_who"}),
+                              ("give_ammo", "", {"a0_name", "a0_amount", "a0_who"}),
+                              ("give_health", None, {"a0_amount", "a0_who"})):
+        ed.set_part("actions", 0, "kind", kind)
+        assert keys_ <= set(keys(ed)), kind
+        if name is not None:
+            row = next(r for r in ed.details_rows() if r.field.key == "a0_name")
+            assert name in row.field.choices
+    ed.set_part("actions", 0, "kind", "give_ammo")
+    ed.set_part("actions", 0, "amount", 0)
+    assert ed.trigger_summary(trigger).endswith("then give full ammo")
+    ed.set_part("actions", 0, "kind", "give_gun")
+    ed.set_part("actions", 0, "name", "Shotgun")
+    ed.add_condition()
+    ed.set_part("conditions", 0, "kind", "player_has_gun")
+    ed.set_part("conditions", 0, "name", "Shotgun")
+    assert "c0_amount" not in keys(ed)
+    assert ed.trigger_summary(trigger) == "When the game starts   if the player carries the Shotgun   then give the Shotgun"
+    ed.do("guns")
+    ed.gun_selected = 0
+    ed.set_gun("name", "Boomstick")
+    assert trigger.actions[0].name == "Boomstick" and trigger.conditions[0].name == "Boomstick"
+
+
+# ------------------------------------------------------------------ explosions
+
+def boom(**kwargs):
+    settings = dict(amount=60.0, radius=3.0, knockback=5.0, at="Generator")
+    settings.update(kwargs)
+    return Action("explode", **settings)
+
+
+def blast_game(*actions):
+    game = logic_game(players=(0, 1), interacts=[generator()], triggers=[Trigger("go", "go", [], list(actions))])
+    place(game.players[0].body, GEN[0] + 1.0, GEN[1])               # in reach
+    place(game.players[1].body, GEN[0] + 8.0, GEN[1])               # out of reach
+    game.round.number = 1
+    enemy = game.round.add_enemy(0, GEN[0] - 1.0, GEN[1], 0, 0.0)
+    return game, enemy
+
+
+def test_a_trigger_makes_an_explosion_that_hurts_throws_and_plays_its_effects():
+    game, enemy = blast_game(boom(effects=("Fire", "Smoke"), lights=("Flash",), sound="boom"))
+    health = enemy.health
+    game.take_fx(), game.take_flashes(), game.take_sounds()
+    game.round.logic.fire("go", 1)
+    zero, one = game.players[0], game.players[1]
+    assert 0 < zero.stats.health < 100 and one.stats.health == 100
+    assert zero.body.vx > 0 and not zero.body.on_ground                 # (thrown away from it)
+    assert enemy.health < health or enemy.ident not in game.round.enemies
+    fx = game.take_fx()
+    assert [e[0] for e in fx] == ["Fire", "Smoke"] and fx[0][1:4] == pytest.approx((*GEN, 0.25))
+    assert fx[0][4:] == (0.0, 0.0, 1.0)                                  # (sprayed up)
+    assert [f[0] for f in game.take_flashes()] == ["Flash"]
+    assert any(s[0] == "boom" for s in game.take_sounds())
+
+
+@pytest.mark.parametrize("hurts, player_hurt, enemy_hurt", [("enemies", False, True), ("players", True, False),
+                                                            ("nobody", False, False)])
+def test_who_an_explosion_hurts(hurts, player_hurt, enemy_hurt):
+    game, enemy = blast_game(boom(hurts=hurts, amount=10.0))
+    health = enemy.health
+    game.round.logic.fire("go", 1)
+    assert (game.players[0].stats.health < 100) == player_hurt and (enemy.health < health) == enemy_hurt
+
+
+def test_an_explosion_at_a_target_goes_off_in_the_middle_of_its_cells():
+    from mapfile import Target
+    game, _enemy = blast_game(boom(at="Wall", hurts="nobody", effects=("Fire",)))
+    game.level.targets = [Target("Wall", [[10, 4], [10, 5], [10, 6]])]
+    game.take_fx()
+    game.round.logic.fire("go", 1)
+    (name, x, y, z, *_), = game.take_fx()
+    assert (x, y) == pytest.approx((10.5, 5.5)) and 0 < z < 1
+
+
+def test_explosion_actions_are_saved_and_follow_renamed_and_deleted_effects():
+    action = boom(effects=("Fire", "Smoke"), lights=("Flash",), sound="boom", hurts="enemies", knockback=2.5)
+    level = Level.blank(10, 10)
+    level.triggers = [Trigger("t", "go", [], [action, Action("effect", "Fire")])]
+    again = parse_level(json.loads(level_text(level)))
+    assert again.triggers == level.triggers
+    assert Action.from_dict({"kind": "explode", "radius": 99, "hurts": "cats", "effects": ["A", 3, ""]}) == Action(
+        "explode", radius=20.0, effects=("A",))
+    level.rename_reference("effect", "Fire", "Blaze")
+    level.rename_reference("effect", "Smoke", "")
+    level.rename_reference("light", "Flash", "Glare")
+    first, second = level.triggers[0].actions
+    assert (first.effects, first.lights, second.name) == (("Blaze",), ("Glare",), "Blaze")
+
+
+def test_an_explosion_is_set_up_in_the_editor(ed):
+    from mapfile import Effect, Light, Target
+    ed.level.effects = [Effect("Fire"), Effect("Smoke")]
+    ed.level.lights = [Light("Flash")]
+    ed.level.targets = [Target("Wall", [[2, 2]])]
+    ed.do("triggers")
+    ed.add_trigger()
+    ed.set_part("actions", 0, "kind", "explode")
+    action = ed.level.triggers[0].actions[0]
+    assert action.amount == 50.0
+    assert {"a0_amount", "a0_radius", "a0_knockback", "a0_hurts", "a0_effects.0", "a0_lights.0", "a0_sound",
+            "a0_at"} <= set(keys(ed)) and "a0_who" not in keys(ed)
+    ed.set_action_name(0, "effects", 0, "Fire")
+    ed.set_action_name(0, "effects", 1, "Smoke")
+    ed.set_action_name(0, "lights", 0, "Flash")
+    assert "a0_effects.2" in keys(ed)
+    ed.set_action_name(0, "effects", 0, "")
+    at = next(r for r in ed.details_rows() if r.field.key == "a0_at")
+    assert "Wall" in at.field.choices
+    ed.set_part("actions", 0, "at", "Wall")
+    assert (action.effects, action.lights) == (("Smoke",), ("Flash",))
+    assert ed.trigger_summary(ed.level.triggers[0]).endswith("then explode (50 damage, 3 cells) at Wall")
+    ed.draw(pygame.display.get_surface())
+    ed.do("undo")
+    assert ed.level.triggers[0].actions[0].at == ""

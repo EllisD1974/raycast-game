@@ -6,7 +6,7 @@ only reads the keyboard into an Inputs and draws what the Game holds.
 """
 import math
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from bomb import Round
 from character import (SHIRTS, VIEWS, character_view, frame_row, player_actions, player_look_row, player_pictures,
@@ -24,9 +24,9 @@ from sound import REACH, fire_sound, hit_sound, steps_taken
 from throwables import BURN_TICK, age as age_clouds, blinding, burning, cloud_from, in_fire, smoke_between
 from throwables import sprites as cloud_sprites
 from zombies import ZombieRound
-from mapfile import ENEMY_SPAWN, MAX_BUY_ITEMS, MAX_MONEY
+from mapfile import ENEMY_SPAWN, MAX_BUY_ITEMS, MAX_MONEY, AmmoType
 from physics import look, spawn, spawn_at, step
-from projectiles import MUZZLE, Projectiles, melee_strike, muzzle_shift
+from projectiles import MAX_STEP, MUZZLE, Hit, Projectiles, melee_strike, muzzle_shift
 from tracers import tracer_event
 
 
@@ -132,6 +132,19 @@ def muzzle_event(effect, body, offset=None, shift=(0.0, 0.0, 0.0)):
     event = (effect, body.x + dx * MUZZLE + shift[0], body.y + dy * MUZZLE + shift[1],
              body.eye_z - 0.03 + dz * MUZZLE + shift[2], dx, dy, dz)
     return event + tuple(offset) if offset is not None else event
+
+
+def struck_cell(world, hit):
+    """(x, y, floor) of the cell whose wall, floor or ceiling a bullet or swing struck at `hit` (the last open point
+    before it, heading dx, dy, dz), the floor being the one whose room it was flying through; None if nothing solid
+    is just ahead of it."""
+    floor = max(0, world.span_at(hit.x, hit.y, hit.z, grounded=False))
+    for i in range(1, 9):
+        ahead = MAX_STEP * i / 4
+        x, y, z = hit.x + hit.dx * ahead, hit.y + hit.dy * ahead, hit.z + hit.dz * ahead
+        if not world.point_open(x, y, z):
+            return math.floor(x), math.floor(y), floor
+    return None
 
 
 def eye(body):
@@ -673,11 +686,19 @@ class Game:
             if (seconds > state.blind and self.world.line_clear(at, (x, y, z))
                     and not smoke_between(self.clouds, at, (x, y, z))):
                 state.blind = seconds
-    def explode(self, hit):
-        """A bullet that explodes struck at `hit`: play its explosion, then hurt and throw every player it reaches.
-        A player thrown into the air loses the ground under them, so their own momentum takes over."""
+    def explode_at(self, blast, x, y, z, owner=None, hurts="everyone"):
+        """An explosion of `blast` (an AmmoType) at (x, y, z) that no bullet set off (a trigger's): see explode. Its
+        effects spray up."""
+        self.explode(Hit(x, y, z, 0.0, owner, None, dz=-1.0, blast=blast), hurts)
+
+    def explode(self, hit, hurts="everyone"):
+        """A bullet that explodes struck at `hit`: play its explosion, then hurt and throw every player it reaches
+        (`hurts`: everyone, only "enemies", only "players", or "nobody"). A player thrown into the air loses the
+        ground under them, so their own momentum takes over."""
         self.burst(hit.blast, hit)
-        bodies = [(pid, state.body) for pid, state in self.players.items() if state.alive] + self.other_targets()
+        bodies = ([(pid, state.body) for pid, state in self.players.items() if state.alive]
+                  if hurts in ("everyone", "players") else [])
+        bodies += self.other_targets() if hurts in ("everyone", "enemies") else []
         for pid, damage, (vx, vy, vz) in blast_results(self.world, hit.blast, hit.x, hit.y, hit.z, hit.owner, bodies):
             if pid not in self.players:
                 self.round.hurt_target(pid, damage, hit.owner, (vx, vy, vz))
@@ -704,15 +725,32 @@ class Game:
 
     def targets(self):
         """What a bullet or a swing can strike: (id, x, y, z of the feet, height[, radius]) of every player in the
-        game and of the round's other targets (see projectiles.struck_player)."""
+        game, of the round's other targets (see projectiles.struck_player) and of the shootable items."""
         targets = [(pid, state.body.x, state.body.y, state.body.z, state.body.height)
                    for pid, state in self.players.items() if state.alive]
-        return targets + [(tid, body.x, body.y, body.z, body.height, body.radius) for tid, body in self.other_targets()]
+        return (targets + [(tid, body.x, body.y, body.z, body.height, body.radius) for tid, body in self.other_targets()]
+                + self.item_targets())
+
+    def item_targets(self):
+        """(("item", index), x, y, z, height, radius) of each shootable item there (mapfile.Entity.shootable), as an
+        upright body as tall as its picture and half as wide, in a mode whose round has a use for them (zombies)."""
+        if getattr(self.round, "struck_item", None) is None:
+            return []
+        out = []
+        for i, item in enumerate(self.items.items):
+            e = item.entity
+            if item.present and e.shootable:
+                width = e.size * e.tiles_across / max(1, e.tiles_down)
+                out.append((("item", i), e.x, e.y, item.z, e.size, max(0.05, min(0.5, width / 2))))
+        return out
 
     def strike(self, hit):
         """A bullet or a melee swing struck something: play its effects and lights, and hurt whoever it struck. A thrown
         thing hurts a player it hits by its damage (and plays its hit sound), or goes off (see go_off)."""
+        item = hit.target[1] if isinstance(hit.target, tuple) and hit.target[0] == "item" else None
         if hit.thrown is not None:
+            if item is not None:
+                hit = replace(hit, target=None)         # (a thrown thing only bounces off an item)
             if hit.went_off:
                 self.go_off(hit)
                 return
@@ -725,6 +763,9 @@ class Game:
             else:
                 self.round.hurt_target(hit.target, hit.damage, hit.owner, None)
             return
+        if item is not None:                            # (an item is struck as a wall is, but tells its round)
+            ammo = hit.ammo or AmmoType()
+            hit = replace(hit, target=None, effects=ammo.world_hit_effects, lights=ammo.world_hit_lights, zone="")
         for effect in hit.effects:                      # sprays back the way the bullet came
             self.fx.append((effect, hit.x, hit.y, hit.z, -hit.dx, -hit.dy, -hit.dz))
         for light in hit.lights:
@@ -738,8 +779,22 @@ class Game:
                 self.dealt_hit(hit.owner, zone, self.hurt(hit.target, damage, hit.owner))
         elif hit.target is not None:
             self.dealt_hit(hit.owner, zone, bool(self.round.hurt_target(hit.target, damage, hit.owner, None, zone)))
+        elif item is not None:
+            self.round.struck_item(item, hit.damage, hit.owner)
+        else:
+            self.struck_world(hit)
         if hit.blast is not None:
             self.explode(hit)
+
+    def struck_world(self, hit):
+        """A bullet or a swing struck a wall, floor or ceiling at `hit`: the round (zombies: whose targets it may be)
+        is told which cell, on which floor, for how much damage and by whom."""
+        hook = getattr(self.round, "struck", None)
+        if hook is None or not self.level.targets:
+            return
+        cell = struck_cell(self.world, hit)
+        if cell is not None:
+            hook(*cell, hit.damage, hit.owner)
 
     def dealt_hit(self, owner, zone, killed):
         """Player `owner`'s shot struck someone, in `zone` ("" if none counts), and `killed` them: for their hit

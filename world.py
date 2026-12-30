@@ -75,6 +75,7 @@ class World:
                         ).astype(np.uint8)
         self.blocked = self.wall_on.all(axis=0)                 # what the player cannot enter on any floor
         self.pane_block = np.zeros((h, w), np.uint8)            # 1: a see-through wall the player cannot walk through
+        self.transparent_tiles = transparent_tiles
         transparent = np.zeros(tile_count, bool) if transparent_tiles is None else np.asarray(transparent_tiles, bool)
         self._add_transparent_walls(level, transparent)
         self._add_short_walls(level, transparent)
@@ -201,6 +202,30 @@ class World:
             self._close_cell(x, y)
             if not entry[1]:
                 del self._opened[(x, y)]
+        self.revision[0] += 1
+
+    def rebuild_cells(self, level, cells):
+        """Make each (x, y) of `cells` what `level` makes it (this world's level, changed: say with walls erased,
+        Level.without_targets), as a World built from it would have it. A door closed over one of them stays closed
+        over what the cell now is; a pane a game mode put there (set_pane: boards, a short door) stays."""
+        fresh = World(level, self.tile_count, self.transparent_tiles)
+        for x, y in cells:
+            if not (0 <= x < self.width and 0 <= y < self.height):
+                continue
+            for name in ("floor_plane", "ceil_plane", "span_on", "floor_tex", "ceil_tex", "wall_on"):
+                getattr(self, name)[:, y, x] = getattr(fresh, name)[:, y, x]
+            for name in ("solid", "wall_tex", "wall_sides", "blocked", "pane_block", "barrier", "light_occluder"):
+                getattr(self, name)[y, x] = getattr(fresh, name)[y, x]
+            if self.pane_block[y, x] or fresh.pane_tex[y, x] >= 0 or self.pane_tex[y, x] < 0:
+                self.pane_tex[y, x], self.pane_top[y, x] = fresh.pane_tex[y, x], fresh.pane_top[y, x]
+            entry = self._opened.get((x, y))
+            if entry is not None:                       # (closed by a door: closed over the new cell)
+                self._opened[(x, y)] = (
+                    (self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x].copy(),
+                     self.wall_sides[y, x].copy(), self.pane_tex[y, x], self.light_occluder[y, x],
+                     self.ceil_plane[:, y, x].copy()), entry[1])
+                self._close_cell(x, y)
+        self.has_barriers = bool(self.barrier.any())
         self.revision[0] += 1
 
     def is_closed(self, x, y, floor=None):

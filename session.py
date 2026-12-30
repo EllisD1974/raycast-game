@@ -43,7 +43,7 @@ from lobby import LobbyRound, LobbyView
 from respawn import RespawnView
 from sound import MAX_FILE, MAX_FILES, VARIANT, fire_sound, level_sounds, sound_files, steps_taken
 from sound import valid_event as valid_sound
-from zombies import (ZombieView, apply_boards, apply_doors, drop_sprites, enemy_arrays, enemy_sprites,
+from zombies import (ZombieView, apply_boards, apply_doors, apply_removed, drop_sprites, enemy_arrays, enemy_sprites,
                      interact_sprites)
 from character import Strides
 from constants import CROUCH_HEIGHT, PLAYER_HEIGHT
@@ -779,6 +779,8 @@ class ClientSession:
             if isinstance(self.round, ZombieView):
                 apply_boards(self.world, self.level, self.round.boards)     # (the boards the host says are left)
                 apply_doors(self.world, self.level, self.round.doors)       # (and which doors are open)
+                apply_removed(self.world, self.level, {t.name for t, gone in zip(self.level.targets, self.round.removed)
+                                                       if gone})            # (and which targets are gone)
         else:
             self.round, self.me.alive = None, True
         self.watched_state = watched_from(message.get("watched"), self.level, self.names)
