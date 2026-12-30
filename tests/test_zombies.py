@@ -1052,6 +1052,41 @@ def test_the_import_dialog_lists_and_pictures_barricade_types(ed):
     dialog.draw(pygame.display.get_surface(), pygame.display.get_surface().get_size(), (0, 0))
 
 
+def test_enemies_can_be_imported_from_another_map_with_their_death_effects_and_lights():
+    from mapfile import MAX_ENEMIES, Effect, Light, import_things
+    source = Level.blank(8, 8)
+    source.effects = [Effect(name="Gore")]
+    source.lights = [Light(name="Flash")]
+    source.enemies = [Enemy(name="Brute", health=400, attacks=[Attack(damage=50)], death_effects=("Gore",),
+                            death_lights=("Flash",)), Enemy(name="Walker")]
+    level = Level.blank(8, 8)
+    level.enemies = [Enemy(name="Walker", speed=1.0)]
+    result = import_things(level, source, {("enemies", "Brute"), ("enemies", "Walker")}, taken="copy")
+    assert [e.name for e in level.enemies] == ["Walker", "Brute", "Walker 2"]
+    brute = level.enemies[1]
+    assert brute.health == 400 and brute.attacks[0].damage == 50 and brute.death_effects == ("Gore",)
+    assert [e.name for e in level.effects] == ["Gore"] and [li.name for li in level.lights] == ["Flash"]
+    assert result.needed == 2
+    source.enemies[0].attacks[0].damage = 1                         # (a copy, not the source's own)
+    assert brute.attacks[0].damage == 50
+    level.enemies += [Enemy(name=f"E{i}") for i in range(MAX_ENEMIES - len(level.enemies))]
+    source.enemies.append(Enemy(name="One more"))
+    result = import_things(level, source, {("enemies", "One more")})
+    assert len(level.enemies) == MAX_ENEMIES and result.full == [("enemies", "One more")]
+    assert "left out" in result.summary()
+
+
+def test_the_import_dialog_lists_and_pictures_enemies(ed):
+    import map_editor
+    dialog = map_editor.ImportDialog("", [], ed.level, ed.font, ed.small, ed.tiles)
+    dialog.source = Level.blank(6, 6)
+    dialog.source.enemies = [Enemy(name="Brute", color=[200, 40, 40])]
+    dialog.source_name = "other"
+    assert dialog.rows() == [("kind", "enemies"), ("thing", ("enemies", "Brute"))]
+    assert dialog.icon("enemies", "Brute").get_at((8, 8))[:3] == (200, 40, 40)     # (a swatch of its shirt)
+    dialog.draw(pygame.display.get_surface(), pygame.display.get_surface().get_size(), (0, 0))
+
+
 # ------------------------------------------------------------------ barricades side by side, and shooting through
 
 def wide_window_game(**kwargs):

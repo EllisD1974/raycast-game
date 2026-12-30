@@ -96,11 +96,13 @@ New asks for the new map's name and saves a blank map as <name>.json in the fold
 edited, so every new map is its own file (an existing file is never overwritten). Open (Ctrl+O) lists
 the maps in that folder to switch to another one: click one and Open, double-click it, or pick with the
 arrow keys and Enter. Save, Reload and Play work on the map that was made or opened last.
-Import brings prefabs, lights, effects, guns and ammo types in from another map in that folder: pick the map,
-tick what to bring (a group's heading ticks it all), and choose what happens when a name is already used here:
-keep this map's, replace it, or add the imported one as a copy with a new name. Whatever the picked things use
-comes too (a prefab's light and effect, a gun's ammo type and its effects), and anything this map already has
-exactly the same is left alone. One undo step takes the whole import back.
+Import brings prefabs, lights, effects, glows, guns, ammo types, throwables, barricade and door types and enemies
+in from another map in that folder: pick the map, tick what to bring (a group's heading ticks it all), and choose
+what happens when a name is already used here: keep this map's, replace it, or add the imported one as a copy with
+a new name. Whatever the picked things use comes too (a prefab's light and effect, a gun's ammo type and its
+effects, an enemy's death effects and lights), and anything this map already has exactly the same is left alone.
+A map keeps to its most enemies (the rest are left out, and the message says so). One undo step takes the whole
+import back.
 
 Items hang on a wall when added with a click near the side of the cell that has the wall (the edge lights
 up): they are then a flat picture against the wall, facing into the cell, at their Lift above the floor.
@@ -8482,7 +8484,7 @@ class ImportDialog:
     def icon(self, kind, name):
         """The small picture of a thing in the map imported from: its tile (a prefab's icon, a gun's picture, an
         ammo type's bullet, an effect's particle) cropped to what is drawn in it and made to fit, or for a light a
-        swatch of its color at full strength. None when there is nothing to show."""
+        swatch of its color at full strength (for an enemy, of its shirt). None when there is nothing to show."""
         key = (kind, name)
         if key not in self._icons:
             thing = things_named(self.source, kind)[name]
@@ -8491,6 +8493,10 @@ class ImportDialog:
                 bright = max(thing.r, thing.g, thing.b, 1)
                 picture = pygame.Surface((IMPORT_ICON, IMPORT_ICON))
                 picture.fill(tuple(round(c * 255 / bright) for c in (thing.r, thing.g, thing.b)))
+                pygame.draw.rect(picture, GRID, picture.get_rect(), 1)
+            elif kind == "enemies":
+                picture = pygame.Surface((IMPORT_ICON, IMPORT_ICON))
+                picture.fill(tuple(max(0, min(255, int(c))) for c in thing.color[:3]))
                 pygame.draw.rect(picture, GRID, picture.get_rect(), 1)
             elif self.tiles:
                 icon = barricade_icon(thing) if kind == "barricade_kinds" else thing.tile   # (a door type: its tile)

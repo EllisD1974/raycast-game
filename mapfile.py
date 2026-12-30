@@ -3281,9 +3281,11 @@ IMPORT_KINDS = {"prefabs": "Prefabs", "lights": "Lights", "effects": "Effects", 
                 "ammo_types": "Ammo types",
                 "throwables": "Throwables",
                 "barricade_kinds": "Barricade types",
-                "door_kinds": "Door types"}                 # what can be brought in from another map, and its label
+                "door_kinds": "Door types",
+                "enemies": "Enemies"}                       # what can be brought in from another map, and its label
 IMPORT_ORDER = ("lights", "effects", "glows", "ammo_types", "guns", "throwables", "prefabs",
-                "barricade_kinds", "door_kinds")            # each kind only names kinds before it
+                "barricade_kinds", "door_kinds", "enemies")     # each kind only names kinds before it
+IMPORT_LIMITS = {"enemies": MAX_ENEMIES}                    # the most of a kind a map may have
 REFERENCES = {                                              # the fields of each kind that name another thing
     "lights": (),
     "effects": (("light", "lights"),),
@@ -3299,6 +3301,7 @@ REFERENCES = {                                              # the fields of each
                 ("box_guns", "guns"), ("glow", "glows")),
     "barricade_kinds": (),
     "door_kinds": (),
+    "enemies": (("death_effects", "effects"), ("death_lights", "lights")),
 }
 TAKEN_CHOICES = ("keep", "replace", "copy")                 # what to do when an imported name is already used
 
@@ -3339,6 +3342,7 @@ class ImportResult:
     kept: list = field(default_factory=list)        # (kind, name) left out: this map's thing of that name is used
     same: list = field(default_factory=list)        # (kind, name) this map already has, just the same
     renamed: dict = field(default_factory=dict)     # (kind, old name) -> new name, for copies of taken names
+    full: list = field(default_factory=list)        # (kind, name) left out: this map has the most of that kind
     needed: int = 0                                 # how many came in only because a picked thing names them
 
     def summary(self):
@@ -3354,6 +3358,8 @@ class ImportResult:
             parts.append(f"{len(self.renamed)} added as copies")
         if self.kept:
             parts.append(f"{len(self.kept)} kept as they were")
+        if self.full:
+            parts.append(f"{len(self.full)} left out (this map has as many as it may)")
         return ", ".join(parts)
 
 
@@ -3383,7 +3389,7 @@ def import_things(level, source, picks, taken="copy"):
         mine = getattr(level, kind)
         for name in sorted(n for k, n in wanted if k == kind):
             thing = things_named(source, kind)[name]
-            thing = thing.clone() if kind in ("prefabs", "barricade_kinds", "door_kinds") else replace(thing)
+            thing = thing.clone() if kind in ("prefabs", "barricade_kinds", "door_kinds", "enemies")                 else replace(thing)
             existing = things_named(level, kind)
             if name in existing and taken == "keep":
                 result.kept.append((kind, name))
@@ -3406,10 +3412,15 @@ def import_things(level, source, picks, taken="copy"):
                     copies[(kind, name)] = twin.name
                     result.same.append((kind, name))
                     continue
+                if len(mine) >= IMPORT_LIMITS.get(kind, math.inf):
+                    result.full.append((kind, name))
+                    continue
                 thing.name = unique_thing_name(name, set(existing))
                 copies[(kind, name)] = thing.name
                 result.renamed[(kind, name)] = thing.name
                 mine.append(thing)
+            elif len(mine) >= IMPORT_LIMITS.get(kind, math.inf):
+                result.full.append((kind, name))                    # (no room for another of this kind)
             else:
                 mine.append(thing)
                 result.added.append((kind, name))
