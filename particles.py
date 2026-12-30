@@ -23,6 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 from numba import njit
 
+from mapfile import MAX_DAMAGE_STACK
 from world import NO_TEAM, point_open
 
 MAX_PARTICLES = 600             # the most alive at once; new ones are dropped beyond it
@@ -405,6 +406,59 @@ def emitters_in_view(system, items, viewer, dt):
         keys.append(key)
         offset = (e.emits_offset_x, e.emits_offset_y, e.emits_offset_z) if e.emits_override else None
         system.attach(key, e.emits, e.x, e.y, item.z + e.size / 2, UP, dt, offset)
+    return keys
+
+
+def stack_shift(n):
+    """Where the nth copy (0 first) of a stacking While damaged effect starts, from the first: a little way round a
+    widening spiral, so the copies read as separate puffs."""
+    if n == 0:
+        return 0.0, 0.0
+    angle, reach = n * 2.4, STACK_SPREAD * math.sqrt(n)
+    return math.cos(angle) * reach, math.sin(angle) * reach
+
+
+STACK_SPREAD = 0.12                             # cells between the copies of a stacking While damaged effect
+
+
+def damaged_emitters(system, key, thing, hits, x, y, z, dt, keys):
+    """Attach `thing`'s While damaged effects (damaged_effects) at (x, y, z): once, or for a stacking one once for
+    each of its `hits` (up to MAX_DAMAGE_STACK)."""
+    copies = max(1, min(MAX_DAMAGE_STACK, int(hits))) if thing.damaged_stack else 1
+    for n in range(copies):
+        sx, sy = stack_shift(n)
+        for name in thing.damaged_effects:
+            keys.append(key + (n, name))
+            system.attach(keys[-1], name, x + sx, y + sy, z, UP, dt)
+
+
+def damaged_in_view(system, level, world, items, targets, item_hits, viewer, dt):
+    """Attach the While damaged effects (Target.damaged_effects, Entity.damaged_effects) of the targets in `targets`
+    ({name: strikes}: from the middle of their cells, half way up their floor's room there) and of the shootable
+    items in `item_hits` ({index in `items`: strikes}: as an item's own emits, from its middle), near enough the
+    viewer (x, y) to be seen: once each, or once for every strike for those that stack. Returns their keys."""
+    keys = []
+    for name, hits in targets.items():
+        target = level.target_named(name)
+        if target is None or not target.damaged_effects or not target.cells:
+            continue
+        x = sum(c[0] for c in target.cells) / len(target.cells) + 0.5
+        y = sum(c[1] for c in target.cells) / len(target.cells) + 0.5
+        if viewer is not None and math.hypot(x - viewer[0], y - viewer[1]) > EMIT_RANGE:
+            continue
+        floor = min(target.floor, world.floors - 1)
+        low, high = world.floor_of(floor, x, y), world.ceil_of(floor, x, y)
+        damaged_emitters(system, ("damaged", name), target, hits, x, y, low + max(0.0, high - low) / 2, dt, keys)
+    for index, hits in item_hits.items():
+        if not 0 <= index < len(items.items):
+            continue
+        item = items.items[index]
+        e = item.entity
+        if not e.damaged_effects or not item.present:
+            continue
+        if viewer is not None and math.hypot(e.x - viewer[0], e.y - viewer[1]) > EMIT_RANGE:
+            continue
+        damaged_emitters(system, ("damaged_item", index), e, hits, e.x, e.y, item.z + e.size / 2, dt, keys)
     return keys
 
 

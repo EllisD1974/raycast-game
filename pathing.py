@@ -85,6 +85,9 @@ class Pathing:
             w.span_on, w.wall_on, w.blocked, w.pane_block, w.enemy_block if enemies else w.player_block,
             w.enemy_cost if enemies else np.zeros_like(w.enemy_cost), w.barrier, team, bool(w.has_barriers),
             w.floor_plane, w.ceil_plane, float(self.height), MOVE_ARRAY)
+        rails = getattr(w, "rails", None)
+        if rails is not None and rails.count:
+            rails.block_moves(self.dest, self.height)       # (no way across a railing)
 
     @property
     def moves(self):

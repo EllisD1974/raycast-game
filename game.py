@@ -17,6 +17,7 @@ from explosions import blast_results
 from inventory import Inventory
 from gungame import GunGameRound
 from koth import HillRound
+from logic import Logic
 from lobby import LobbyRound
 from mopowa import glow_sprites, held_glow, picture_color, powa_sprites
 from respawn import RESPAWN_MODES, Respawns
@@ -401,6 +402,8 @@ class Game:
         self.clouds = []            # smoke and fire left where thrown things went off (throwables.Cloud)
         self.next_cloud = 1
         self.lobby = lobby          # waiting in a lobby map (round is then a LobbyRound)
+        self.round = None
+        self.logic = Logic(self)            # the map's triggers, counters, doors and targets (every mode)
         self.round = make_round(self)       # bomb defusal's or King of the Hill's rounds (None in the other modes)
 
     def load_level(self, level, world, character_tile=None, lobby=False):
@@ -422,6 +425,8 @@ class Game:
         for pid, state in sorted(self.players.items()):
             state.team = self.team_for(pid)
             self.respawn(state)
+        self.round = None
+        self.logic = Logic(self)                        # (the new map's triggers, from the start)
         self.round = make_round(self)                   # a new match
 
     def add_player(self, player_id):
@@ -546,6 +551,9 @@ class Game:
             bought = self.items.buy(body, state.stats, inventory, who=player_id)
             if bought is not None:
                 self.notes.setdefault(player_id, []).append(bought)
+            may_use = getattr(self.round, "may_use", None)
+            if may_use is None or may_use(player_id):       # (an interact point, else a door: see logic.Logic.use)
+                self.logic.use(player_id)
         (self.using.add if wish.use else self.using.discard)(player_id)
         for slot in wish.equip:
             inventory.equip(slot)
@@ -733,9 +741,7 @@ class Game:
 
     def item_targets(self):
         """(("item", index), x, y, z, height, radius) of each shootable item there (mapfile.Entity.shootable), as an
-        upright body as tall as its picture and half as wide, in a mode whose round has a use for them (zombies)."""
-        if getattr(self.round, "struck_item", None) is None:
-            return []
+        upright body as tall as its picture and half as wide."""
         out = []
         for i, item in enumerate(self.items.items):
             e = item.entity
@@ -780,21 +786,22 @@ class Game:
         elif hit.target is not None:
             self.dealt_hit(hit.owner, zone, bool(self.round.hurt_target(hit.target, damage, hit.owner, None, zone)))
         elif item is not None:
-            self.round.struck_item(item, hit.damage, hit.owner, hit.gun)
+            self.logic.strike_item(item, hit.damage, hit.owner, hit.gun)
         else:
             self.struck_world(hit)
         if hit.blast is not None:
             self.explode(hit)
 
     def struck_world(self, hit):
-        """A bullet or a swing struck a wall, floor or ceiling at `hit`: the round (zombies: whose targets it may be)
-        is told which cell, on which floor, for how much damage and by whom."""
-        hook = getattr(self.round, "struck", None)
-        if hook is None or not self.level.targets:
+        """A bullet or a swing struck a wall, floor or ceiling at `hit`: every target with the cell it struck (on the
+        floor it struck it on) is shot (logic.Logic.strike)."""
+        if not self.level.targets:
             return
         cell = struck_cell(self.world, hit)
         if cell is not None:
-            hook(*cell, hit.damage, hit.owner, hit.gun)
+            x, y, floor = cell
+            for i in self.level.targets_struck(x, y, floor):
+                self.logic.strike(self.level.targets[i].name, hit.damage, hit.owner, hit.gun)
 
     def dealt_hit(self, owner, zone, killed):
         """Player `owner`'s shot struck someone, in `zone` ("" if none counts), and `killed` them: for their hit
@@ -850,8 +857,12 @@ class Game:
         for cloud in burning(self.clouds, dt):
             self.burn(cloud)
         self.items.advance(dt)
+        self.logic.step()
         if self.round is not None:
             self.round.update(dt)
+        if not self.logic.started and getattr(self.round, "phase", None) != "over":
+            self.logic.started = True
+            self.logic.fire("game_start")
         notes, self.notes = self.notes, {}
         said = {pid: notes.get(pid, []) + (self.items.touch(state.body, state.stats, state.inventory, who=pid)
                                            if state.alive else [])
@@ -860,9 +871,11 @@ class Game:
         for who, _entity in picked:
             if who in self.players:
                 self.sound("pickup", eye(self.players[who].body), REACH["pickup"])
-        hook = getattr(self.round, "picked", None)          # (zombies: pickups set off triggers)
-        for who, entity in picked if hook is not None else ():
-            hook(who, entity)
+        hook = getattr(self.round, "picked", None)          # (zombies: a Next round item)
+        for who, entity in picked:
+            self.logic.picked(who, entity)                  # (pickups set off triggers and add to counters)
+            if hook is not None:
+                hook(who, entity)
         return said
 
     def burn(self, cloud):
@@ -910,6 +923,7 @@ class Game:
                 + self.player_sprites(viewer, hide)
                 + self.held_sprites(viewer, hide)
                 + (self.round.sprites(self.clock) if self.round is not None else [])
+                + self.logic.sprites()
                 + (enemies(self.character_tile, looking) if enemies is not None else []))
 
     def enemy_arrays(self, viewer=None):

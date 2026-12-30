@@ -2,6 +2,7 @@
 shared health, firing "shot:<name>" on every strike and "destroyed:<name>" when the health runs out; the triggers'
 target conditions and actions; and the editor's Target tool."""
 import json
+import math
 import os
 import random
 import sys
@@ -154,9 +155,7 @@ def test_destroying_a_target_can_open_a_door_over_its_cells():
     for y in range(4, 8):
         game.level.set("walls", WALL_X, y, 0)
     game.world = World(game.level, 32)
-    game.round.doors = [False]
-    from zombies import apply_doors
-    apply_doors(game.world, game.level, game.round.doors)
+    game.logic.reset()                                      # (the doors of the new world)
     assert not game.world.point_open(WALL_X + 0.5, 5.5, 0.5)
     shoot(game, 3)
     assert game.round.doors == [True] and game.world.point_open(WALL_X + 0.5, 5.5, 0.5)
@@ -219,12 +218,22 @@ def test_a_new_game_restores_every_target():
     assert game.round.logic.destroyed == set() and game.round.logic.health == {"Wall": 20.0}
 
 
-def test_other_modes_ignore_targets():
-    game = target_game([wall()])
-    game.level.settings.mode = "ffa"
+@pytest.mark.parametrize("mode", ["ffa", "teams", "bomb", "koth", "gungame"])
+def test_targets_and_their_triggers_work_in_every_mode(mode):
+    game = target_game([wall(health=30.0)], [counting("shot:Wall"),
+                                              Trigger("down", "destroyed:Wall", actions=[Action("remove_target", "Wall"),
+                                                                                         Action("message", text="Down!",
+                                                                                                who="everyone")])],
+                       [counted()])
+    game.level.settings.mode = mode
     game = Game(game.level, World(game.level, 32), random.Random(1), character_tile=FIRST_CHARACTER)
     game.add_player(0)
-    game.strike(Hit(WALL_X - 0.02, 5.5, 0.5, 10.0, 0, None, dx=1.0))       # (nothing to tell: no crash)
+    game.strike(Hit(WALL_X - 0.02, 5.5, 0.5, 20.0, 0, None, dx=1.0))
+    assert game.logic.counters["hits"] == 1.0 and game.logic.health["Wall"] == 10.0
+    game.strike(Hit(WALL_X - 0.02, 5.5, 0.5, 20.0, 0, None, dx=1.0))
+    assert game.logic.removed == {"Wall"} and game.world.point_open(WALL_X + 0.5, 5.5, 0.5)
+    said = game.tick({}, DT)
+    assert "Down!" in said[0].picked or "Down!" in getattr(game.round, "message", "")
 
 
 # ------------------------------------------------------------------ the editor
@@ -316,22 +325,23 @@ def test_removing_a_target_takes_its_walls_out_until_a_new_game():
     assert not world.point_open(WALL_X + 0.5, 3.5, 0.5)     # (the wall's cells outside the target stay)
     shoot(game)                                             # the shot flies through: nothing to strike
     assert game.round.logic.counters["hits"] == 2.0
-    assert game.round.view().removed == [True]
+    assert game.logic.view().removed == [True]
     game.round.new_game()
     assert game.round.logic.removed == set() and not world.point_open(WALL_X + 0.5, 5.5, 0.5)
 
 
 def test_joiners_see_a_removed_target_gone():
-    from zombies import ZombieView, apply_removed
+    from logic import LogicView
+    from zombies import apply_removed
     game = target_game([wall(), wall("Other", rows=(3,))],
                        [Trigger("go", "go", actions=[Action("remove_target", "Wall")])])
     game.round.logic.fire("go")
-    view = ZombieView.from_dict(json.loads(json.dumps(game.round.view().to_dict())))
+    view = LogicView.from_dict(json.loads(json.dumps(game.logic.view().to_dict())))
     assert view.removed == [True, False]
     joiner = World(game.level, 32)
     apply_removed(joiner, game.level, {t.name for t, gone in zip(game.level.targets, view.removed) if gone})
     assert joiner.point_open(WALL_X + 0.5, 5.5, 0.5) and not joiner.point_open(WALL_X + 0.5, 3.5, 0.5)
-    assert ZombieView.from_dict({k: v for k, v in view.to_dict().items() if k != "removed"}).removed == []
+    assert LogicView.from_dict({k: v for k, v in view.to_dict().items() if k != "removed"}).removed == []
 
 
 def test_without_targets_erases_their_walls_on_their_floors():
@@ -424,7 +434,7 @@ def test_a_trigger_acts_at_the_item_shot_and_removes_it():
     assert items[0].present and game.round.logic.item_health == {}
 
 
-def test_a_shot_item_plays_the_world_hit_effects_and_others_than_zombies_ignore_items():
+def test_a_shot_item_plays_the_world_hit_effects_and_is_struck_in_any_mode():
     game = barrel_game([barrel(5.5)])
     game.level.ammo_types[0].world_hit_effects = ("Chips",)
     game.level.ammo_types[0].player_hit_effects = ("Blood",)
@@ -432,8 +442,8 @@ def test_a_shot_item_plays_the_world_hit_effects_and_others_than_zombies_ignore_
     shoot(game)
     names = [e[0] for e in game.take_fx()]
     assert "Chips" in names and "Blood" not in names
-    game.round = None
-    assert game.item_targets() == []
+    game.round = None                                       # (any mode: a shootable item is struck)
+    assert [t[0] for t in game.item_targets()] == [("item", 0)]
 
 
 def test_a_thrown_thing_does_not_hurt_an_enemy_through_an_items_id():
@@ -453,8 +463,7 @@ def test_the_editor_makes_a_prefab_shootable_and_adds_its_triggers(ed):
     ed.do("prefabs")
     ed.prefab_selected = 0
     ed.level.settings.mode = "ffa"
-    assert "shootable" not in [r.field.key for r in ed.details_rows()]         # (zombies only)
-    ed.level.settings.mode = "zombies"
+    assert "shootable" in [r.field.key for r in ed.details_rows()]             # (any mode)
     keys = [r.field.key for r in ed.details_rows()]
     assert "shootable" in keys and "target_health" not in keys
     ed.set_entity("shootable", True)
@@ -553,3 +562,101 @@ def test_the_editor_limits_a_target_to_some_weapons(ed):
     ed.prefab_selected = 0
     next(r for r in ed.details_rows() if r.field.key == "target_weapons.0").field.set("Rail")
     assert ed.level.prefabs[0].target_weapons == ("Rail",)
+
+
+# ------------------------------------------------------------------ effects while damaged
+
+def attached(game, viewer=(2.5, 5.5)):
+    from particles import ParticleSystem, damaged_in_view
+    from mapfile import Effect
+    system = ParticleSystem([Effect("Smoke", kind="stream"), Effect("Sparks", kind="stream")])
+    logic = game.round.logic
+    return damaged_in_view(system, game.level, game.world, game.items, logic.damaged, logic.items_damaged, viewer,
+                           1 / 60)
+
+
+def test_a_target_smokes_from_its_first_strike_until_it_is_destroyed():
+    from entities import Entities
+    game = target_game([wall(health=60.0, damaged_effects=("Smoke",)),
+                        wall("Other", rows=(3,), damaged_effects=("Smoke",))])
+    game.items = Entities(game.level, game.world)
+    assert attached(game) == []
+    shoot(game)
+    assert game.round.logic.damaged == {"Wall": 1} and attached(game) == [("damaged", "Wall", 0, "Smoke")]
+    assert game.logic.view().damaged == {"Wall": 1}
+    shoot(game, 2)
+    assert game.round.logic.damaged == {} and attached(game) == []
+    game.round.new_game()
+    shoot(game)
+    game.round.logic.repair("Wall")                         # (repaired whole: no more smoke)
+    assert game.round.logic.damaged == {}
+
+
+def test_each_copy_of_a_shootable_prefab_plays_all_its_effects_once_hit_until_destroyed_and_joiners_are_told():
+    from logic import LogicView
+    game = barrel_game([barrel(5.5, damaged_effects=("Smoke", "Sparks")),
+                        barrel(6.5, 3.5, damaged_effects=("Smoke", "Sparks"))])
+    shoot(game)
+    assert attached(game) == [("damaged_item", 0, 0, "Smoke"), ("damaged_item", 0, 0, "Sparks")]
+    view = LogicView.from_dict(json.loads(json.dumps(game.logic.view().to_dict())))
+    assert view.damaged_items == {0: 1} and view.damaged == {}
+    shoot(game)
+    assert attached(game) == []                             # (destroyed: they stop)
+    assert LogicView.from_dict({k: v for k, v in view.to_dict().items()
+                                if k not in ("damaged", "damaged_items")}).damaged_items == {}
+
+
+def test_stacking_effects_play_once_more_with_every_hit_a_little_apart():
+    from particles import stack_shift
+    tough = barrel(5.5, damaged_effects=("Smoke",), damaged_stack=True)
+    tough.target_health = 1000.0
+    game = barrel_game([tough])
+    shoot(game, 3)
+    assert game.round.logic.items_damaged == {0: 3}
+    assert attached(game) == [("damaged_item", 0, n, "Smoke") for n in range(3)]
+    shifts = {stack_shift(n) for n in range(16)}
+    assert len(shifts) == 16 and all(math.hypot(*s) < 0.6 for s in shifts)
+    game.round.logic.items_damaged[0] = 99
+    assert len(attached(game)) == 16                        # (no more than MAX_DAMAGE_STACK)
+    game.level.entities[0].damaged_stack = False
+    assert len(attached(game)) == 1
+
+
+def test_a_removed_item_stops_smoking_and_renamed_effects_follow():
+    from mapfile import Entity
+    game = barrel_game([barrel(5.5, damaged_effects=("Smoke",))],
+                       [Trigger("go", "shot:Barrel", actions=[Action("remove_item")])])
+    shoot(game)
+    assert game.round.logic.items_damaged == {}
+    level = Level.blank(6, 6)
+    level.targets = [Target("Wall", [[1, 1]], damaged_effects=("Smoke", "Sparks"), damaged_stack=True)]
+    level.prefabs = [Entity(0, 0, name="Barrel", shootable=True, damaged_effects=("Smoke",), damaged_stack=True)]
+    again = parse_level(json.loads(level_text(level)))
+    assert again.targets == level.targets and again.prefabs == level.prefabs
+    assert Target.from_dict({"cells": [[1, 1]], "damaged_effect": "Old"}).damaged_effects == ("Old",)
+    assert Entity.from_dict({"x": 1, "y": 1, "damaged_effect": "Old"}).damaged_effects == ("Old",)
+    level.rename_reference("effect", "Smoke", "Fumes")
+    assert level.targets[0].damaged_effects == ("Fumes", "Sparks") and level.prefabs[0].damaged_effects == ("Fumes",)
+    level.rename_reference("effect", "Fumes", "")
+    assert level.targets[0].damaged_effects == ("Sparks",) and level.prefabs[0].damaged_effects == ()
+
+
+def test_the_while_damaged_effects_are_picked_in_the_editor(ed):
+    from mapfile import Effect, Entity
+    ed.level.effects = [Effect("Smoke"), Effect("Sparks")]
+    ed.do("tool:target")
+    drag(ed, (5, 5), (5, 5))
+    row = next(r for r in ed.details_rows() if r.field.key == "damaged_effects.0")
+    assert "Smoke" in row.field.choices and "damaged_stack" not in [r.field.key for r in ed.details_rows()]
+    row.field.set("Smoke")
+    assert ed.selected_target().damaged_effects == ("Smoke",)
+    ed.level.prefabs = [Entity(0, 0, name="Barrel", shootable=True)]
+    ed.do("prefabs")
+    ed.prefab_selected = 0
+    next(r for r in ed.details_rows() if r.field.key == "damaged_effects.0").field.set("Smoke")
+    next(r for r in ed.details_rows() if r.field.key == "damaged_effects.1").field.set("Sparks")
+    next(r for r in ed.details_rows() if r.field.key == "damaged_stack").field.set(True)
+    assert ed.level.prefabs[0].damaged_effects == ("Smoke", "Sparks") and ed.level.prefabs[0].damaged_stack
+    next(r for r in ed.details_rows() if r.field.key == "damaged_effects.0").field.set("")
+    assert ed.level.prefabs[0].damaged_effects == ("Sparks",)
+    ed.draw(pygame.display.get_surface())

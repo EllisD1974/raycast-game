@@ -163,11 +163,35 @@ def _clear_between(space, x0, y0, z0, x1, y1, z1):
                for i in range(1, steps))
 
 
+def rail_crossing(space, a, b):
+    """The share of the way from point a to point b at which a railing bullets do not pass stands across it
+    (rails.RailMap.crossing), or None."""
+    rails = getattr(space, "rails", None)
+    return rails.crossing(a, b) if rails is not None and rails.count else None
+
+
 def travel(space, x, y, z, heading, distance, targets=(), owner=None):
     """Move a bullet at (x, y, z) `distance` cells along `heading` (a unit vector), in small steps so it cannot skip
     through a thin wall. Returns where it ends up and what it struck: ((x, y, z), None) if nothing, else (where it
     stopped, ((x, y, z) of the hit, the id of the target it struck or None for a wall, floor or ceiling)). A wall
-    hit is reported at the last open point before it; a target at the point inside its body."""
+    hit is reported at the last open point before it; a target at the point inside its body. A railing bullets do
+    not pass (rails.py) is struck as a wall is, just in front of it."""
+    end, struck = _travel_open(space, x, y, z, heading, distance, targets, owner)
+    stop = struck[0] if struck is not None else end
+    t = rail_crossing(space, (x, y, z), stop)
+    if t is None:
+        return end, struck
+    hx, hy, hz = heading
+    back = max(0.0, t * math.dist((x, y, z), stop) - RAIL_GAP)
+    at = (x + hx * back, y + hy * back, z + hz * back)
+    return at, (at, None)
+
+
+RAIL_GAP = 0.02                                 # how far in front of a railing a bullet striking it stops
+
+
+def _travel_open(space, x, y, z, heading, distance, targets=(), owner=None):
+    """travel, through everything but railings."""
     arrays = space.open_arrays() if hasattr(space, "open_arrays") else None
     if arrays is not None:
         targets = targets if isinstance(targets, Targets) else Targets(targets)
@@ -260,7 +284,8 @@ def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
             sx, sy = tx - (tx - ex) / across * radius, ty - (ty - ey) / across * radius     # its near side
         else:
             sx, sy = ex, ey
-        if not _clear_between(space, ex, ey, ez, sx, sy, near_z):
+        if not _clear_between(space, ex, ey, ez, sx, sy, near_z) or rail_crossing(space, (ex, ey, ez),
+                                                                                  (sx, sy, near_z)) is not None:
             continue
         best = (gap, pid, sx, sy, near_z)
     cp = math.cos(player.pitch)
@@ -273,9 +298,10 @@ def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
                    ammo, gun=gun.name)
     steps = max(1, math.ceil(gun.reach / (MAX_STEP / 2)))
     px, py, pz = ex, ey, ez
+    railing = rail_crossing(space, (ex, ey, ez), (ex + dx * gun.reach, ey + dy * gun.reach, ez + dz * gun.reach))
     for i in range(1, steps + 1):
         nx, ny, nz = ex + dx * gun.reach * i / steps, ey + dy * gun.reach * i / steps, ez + dz * gun.reach * i / steps
-        if not space.point_open(nx, ny, nz):
+        if not space.point_open(nx, ny, nz) or (railing is not None and i / steps >= railing):
             return Hit(px, py, pz, damage, owner, None, ammo.world_hit_effects, ammo.world_hit_lights, dx, dy, dz,
                        blast, ammo, gun=gun.name)
         px, py, pz = nx, ny, nz

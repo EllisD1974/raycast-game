@@ -89,7 +89,8 @@ ENTITY_MODES = ("once", "respawn", "persistent", "scenery")
 PREFAB_FIELDS = ("tile", "tiles_across", "tiles_down", "mode", "effect", "amount", "respawn", "size", "lift", "item", "gun", "ammo", "price", "use_key",
                  "shown", "emits", "emits_override", "emits_offset_x", "emits_offset_y", "emits_offset_z", "light",
                  "counter", "box_guns", "box_spin", "box_wait", "punch_levels", "punch_repeat", "glow",
-                 "color", "hue", "tint_r", "tint_g", "tint_b", "shootable", "target_health", "target_weapons")
+                 "color", "hue", "tint_r", "tint_g", "tint_b", "shootable", "target_health", "target_weapons",
+                 "damaged_effects", "damaged_stack")
 ENTITY_EFFECTS = ("none", "score", "health", "money", "item", "gun", "ammo", "throwable", "counter", "next_round",
                   "box", "punch", "juggernaut", "quick_revive", "double_tap", "fast_hands")
 PERKS = ("juggernaut", "quick_revive", "double_tap", "fast_hands")     # the effects that give a perk (see Entity)
@@ -655,13 +656,20 @@ class Target:
     all_floors     ... or every floor of them
     health         what it takes to destroy it (0: it is never destroyed, every strike only fires "shot:<name>")
     weapons        the names of the guns (and melee weapons) that can strike it (empty: any); a strike of any other,
-                   or of no gun at all (a thrown thing), does nothing to it, not even its shot event"""
+                   or of no gun at all (a thrown thing), does nothing to it, not even its shot event
+    damaged_effects  the particle Effects it sends out (from the middle of its cells, half way up its floor's
+                   room) from the first strike that counts until it is destroyed, removed or repaired whole: smoke
+                   from a damaged wall ...
+    damaged_stack  ... once, or (true) once more for every strike that counts, on top of the others (up to
+                   MAX_DAMAGE_STACK), each a little way from the last: thicker smoke the more it is hit"""
     name: str = "Target"
     cells: list = field(default_factory=list)
     floor: int = 0
     all_floors: bool = False
     health: float = 100.0
     weapons: tuple = ()
+    damaged_effects: tuple = ()
+    damaged_stack: bool = False
 
     def hurt_by(self, gun):
         """Whether a strike of the gun called `gun` ("" for none) counts on it."""
@@ -694,7 +702,21 @@ class Target:
         return cls(text_field(data, "name", "Target") or "Target", kept[:MAX_TARGET_CELLS],
                    max(0, int(floor)) if isinstance(floor, (int, float)) and not isinstance(floor, bool) else 0,
                    bool(data.get("all_floors", False)),
-                   number_field(data, "health", 100.0, 0.0, MAX_TARGET_HEALTH), weapon_names(data.get("weapons")))
+                   number_field(data, "health", 100.0, 0.0, MAX_TARGET_HEALTH), weapon_names(data.get("weapons")),
+                   damaged_effects_from(data), data.get("damaged_stack") is True)
+
+
+MAX_DAMAGE_STACK = 16                           # the most times a stacking While damaged effect plays at once
+MAX_DAMAGED_EFFECTS = 8                         # effects a target (or shootable item) may play while damaged
+
+
+def damaged_effects_from(data):
+    """A target's (or shootable item's) While damaged effects from a file: its list of effect names, or the one
+    effect a map saved before there could be several names (damaged_effect)."""
+    names = data.get("damaged_effects")
+    if not isinstance(names, list):
+        names = [data.get("damaged_effect")]
+    return tuple(dict.fromkeys(str(n)[:MAX_NAME] for n in names if isinstance(n, str) and n))[:MAX_DAMAGED_EFFECTS]
 
 
 MAX_TARGET_WEAPONS = 16                         # weapons a target (or shootable item) may be limited to
@@ -705,6 +727,92 @@ def weapon_names(value):
     if not isinstance(value, list):
         return ()
     return tuple(dict.fromkeys(str(n)[:MAX_NAME] for n in value if isinstance(n, str) and n))[:MAX_TARGET_WEAPONS]
+
+
+RAIL_TILE = 2                                   # the atlas's wood (make_atlas.py): what a railing looks like by default
+MAX_RAILS = 4096                                # railing pieces a map may have
+MAX_RAIL_KINDS = 32
+MAX_RAIL_MIDDLES = 8                            # middle tiles a railing type may vary between
+RAIL_HEIGHT = (0.05, 8.0)                       # how tall a railing may be: (lowest, highest)
+RAIL_SIDES = ("h", "v")                         # a piece along the top of its cell, or along its left side
+
+
+@dataclass
+class RailKind:
+    """A type of thin wall (a railing, a fence, a low glass screen): a flat picture standing on the edge between two
+    cells, seen from both sides, that players and enemies cannot walk through (a railing no taller than a step they
+    step over) and bullets and swings cannot pass unless `shoot_through`. Pieces of a type (Rail) that touch end to end
+    on a floor, around corners too, are one railing: from either side, the piece at its left end shows `left`, the
+    one at its right end `right`, and every piece between them one of `middle` (picked by where it is, so it stays
+    the same). A railing of one piece shows `left`. Each picture fills its piece: a cell wide, `height` tall.
+
+    left, right    atlas tiles (0-based) of the end pieces
+    middle         atlas tiles of the pieces between, one or more (1 to MAX_RAIL_MIDDLES)
+    height         how tall it stands above the floor, in cells
+    shoot_through  bullets and swings pass it (it still stops walking)"""
+    name: str = "Railing"
+    left: int = RAIL_TILE
+    right: int = RAIL_TILE
+    middle: tuple = (RAIL_TILE,)
+    height: float = 0.6
+    shoot_through: bool = False
+
+    def clone(self):
+        return replace(self)
+
+    def tile_at(self, x, y, side):
+        """The middle tile of the piece at (x, y, side): one of `middle`, the same each time for that place."""
+        middle = self.middle or (self.left,)
+        return middle[(x * 73856093 ^ y * 19349663 ^ (side == "v")) % len(middle)]
+
+    @classmethod
+    def from_dict(cls, data):
+        def tile(value, default):
+            return max(0, min(MAX_TILE, int(value))) if isinstance(value, (int, float)) and not isinstance(
+                value, bool) else default
+        middle = data.get("middle")
+        middle = tuple(tile(t, RAIL_TILE) for t in middle if isinstance(t, (int, float)) and not isinstance(t, bool)
+                       )[:MAX_RAIL_MIDDLES] if isinstance(middle, list) else ()
+        left = tile(data.get("left"), RAIL_TILE)
+        return cls(text_field(data, "name", "Railing") or "Railing", left, tile(data.get("right"), left),
+                   middle or (left,), number_field(data, "height", 0.6, *RAIL_HEIGHT),
+                   bool(data.get("shoot_through", False)))
+
+
+@dataclass
+class Rail:
+    """One piece of a thin wall (see RailKind): the edge it stands on, on floor `floor`, of the type `kind`.
+
+    x, y, side   "h": the top (north) edge of cell (x, y), from map point (x, y) to (x + 1, y); "v": its left (west)
+                 edge, from (x, y) to (x, y + 1). x runs to the map's width and y to its height, so the map's far
+                 edges can have railings too"""
+    x: int = 0
+    y: int = 0
+    side: str = "h"
+    floor: int = 0
+    kind: str = ""
+
+    def ends(self):
+        """Its two ends, as map points (x, y)."""
+        return ((self.x, self.y), (self.x + 1, self.y) if self.side == "h" else (self.x, self.y + 1))
+
+    def key(self):
+        return (self.floor, self.x, self.y, self.side)
+
+    @classmethod
+    def from_dict(cls, data):
+        def whole(key):
+            value = data.get(key, 0)
+            return max(0, int(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+        return cls(whole("x"), whole("y"), data.get("side") if data.get("side") in RAIL_SIDES else "h", whole("floor"),
+                   text_field(data, "kind"))
+
+
+def rail_fits(level, rail):
+    """True if the piece's edge is on the map (the far edges count)."""
+    if rail.side == "h":
+        return 0 <= rail.x < level.width and 0 <= rail.y <= level.height
+    return 0 <= rail.x <= level.width and 0 <= rail.y < level.height
 
 
 def pickup_name(entity):
@@ -1704,7 +1812,9 @@ class Entity:
              "shot:<name>" (shot_name: its prefab's name), and when that copy's health runs out (target_health; 0:
              never) "destroyed:<name>", as a Target's do. The triggers it sets off can act at that copy (Action.at
              SHOT_ITEM) and remove it ("remove_item"). target_weapons: the guns that can strike it (empty: any; see
-             Target.weapons)
+             Target.weapons). damaged_effects, damaged_stack: the particle Effects a copy sends out (as `emits` does)
+             from the first strike that counts on it until it is destroyed or removed, once or once more for every
+             strike (see Target.damaged_effects): smoke from a hit barrel
     effect "next_round" (zombies): picking it up (or buying it) ends the round under way at once, as survived (see
              zombies.ZombieRound.skip_round); between rounds, the coming one is skipped
     box_guns, box_spin, box_wait
@@ -1778,6 +1888,8 @@ class Entity:
     shootable: bool = False         # zombies: bullets strike it, setting off "shot:" and "destroyed:" (see above)
     target_health: float = 100.0    # ... the health each copy has (0: never destroyed)
     target_weapons: tuple = ()      # ... and the guns that can strike it (empty: any)
+    damaged_effects: tuple = ()     # ... and the particle effects each copy sends out once struck, until destroyed
+    damaged_stack: bool = False     # ... once, or once more with every strike (see Target.damaged_stack)
 
     def clone(self, **changes):
         """A copy that shares nothing with this entity (its animations and punch levels are copied too)."""
@@ -1827,7 +1939,8 @@ class Entity:
                        elevation=max(-MAX_ELEVATION, min(MAX_ELEVATION, float(data.get("elevation", 0.0)))),
                        shootable=data.get("shootable") is True,
                        target_health=number_field(data, "target_health", 100.0, 0.0, MAX_TARGET_HEALTH),
-                       target_weapons=weapon_names(data.get("target_weapons")))
+                       target_weapons=weapon_names(data.get("target_weapons")),
+                       damaged_effects=damaged_effects_from(data), damaged_stack=data.get("damaged_stack") is True)
 
 
 def shot_name(entity):
@@ -2313,9 +2426,11 @@ class Level:
                  entities=None, guns=None, ammo_types=None, prefabs=None, effects=None, lights=None, ambient=1.0,
                  spawners=None, settings=None, enemies=None, barricades=None, barricade_kinds=None, doors=None,
                  door_kinds=None, interacts=None, counters=None, triggers=None, glows=None, throwables=None,
-                 targets=None):
+                 targets=None, rail_kinds=None, rails=None):
         self.grids = grids
         self.targets = list(targets or [])          # groups of cells that can be shot (see Target; zombies mode)
+        self.rail_kinds = list(rail_kinds or [])    # types of thin wall: railings, fences (see RailKind)
+        self.rails = list(rails or [])              # ... and their pieces, on cell edges (see Rail)
         self.throwables = list(throwables or [])    # what players throw: grenades and the like (see Throwable)
         self.glows = list(glows or [])              # glow effects defined for this map (see Glow)
         self.interacts = list(interacts or [])      # places players use with E (see Interact; zombies mode)
@@ -2368,7 +2483,8 @@ class Level:
                      [k.clone() for k in self.door_kinds], [replace(i) for i in self.interacts],
                      [replace(c) for c in self.counters], [t.clone() for t in self.triggers],
                      [replace(g) for g in self.glows], [replace(t) for t in self.throwables],
-                     [t.clone() for t in self.targets])
+                     [t.clone() for t in self.targets], [k.clone() for k in self.rail_kinds],
+                     [replace(r) for r in self.rails])
 
     def door_named(self, name):
         return next((d for d in self.doors if d.name == name), None)
@@ -2388,6 +2504,13 @@ class Level:
             target.weapons = follow(target.weapons)
         for thing in self.entities + self.prefabs:
             thing.target_weapons = follow(thing.target_weapons)
+
+    def rail_kind_named(self, name):
+        return next((k for k in self.rail_kinds if k.name == name), None)
+
+    def rail_at(self, x, y, side, floor):
+        """The index of the railing piece on that edge of that floor, or None."""
+        return next((i for i, r in enumerate(self.rails) if (r.x, r.y, r.side, r.floor) == (x, y, side, floor)), None)
 
     def target_named(self, name):
         return next((t for t in self.targets if t.name == name), None)
@@ -2429,6 +2552,10 @@ class Level:
                  "ammo": ("give_ammo",), "effect": ("effect",), "light": ("light",), "prefab": ()}
         if kind == "gun" and not new:
             self.rename_weapon(old, new)
+        if kind == "effect":                            # (targets' and items' While damaged effects too)
+            for thing in self.targets + self.entities + self.prefabs:
+                thing.damaged_effects = tuple(dict.fromkeys(new if n == old else n for n in thing.damaged_effects
+                                                            if new or n != old))
         if kind in ("effect", "light"):                 # (an explosion's lists: a deleted one comes out of them)
             for action in (a for t in self.triggers for a in t.actions):
                 listed = "effects" if kind == "effect" else "lights"
@@ -2713,6 +2840,8 @@ class Level:
                            for b in self.barricades if b.floor != floor]
         self.targets = [replace(t, floor=t.floor - 1 if t.floor > floor else t.floor)
                         for t in self.targets if t.all_floors or t.floor != floor]
+        self.rails = [replace(r, floor=r.floor - 1 if r.floor > floor else r.floor)
+                      for r in self.rails if r.floor != floor]
 
     def rename_floor(self, floor, name):
         """Rename a floor; returns the name actually used (trimmed, and made unique)."""
@@ -2980,6 +3109,7 @@ class Level:
         self.interacts = [i for i in self.interacts if i.x < width and i.y < height]
         self.targets = [t for t in (replace(t, cells=[c for c in t.cells if c[0] < width and c[1] < height])
                                     for t in self.targets) if t.cells]
+        self.rails = [r for r in self.rails if rail_fits(self, r)]
 
     def resize_edges(self, left=0, right=0, top=0, bottom=0):
         """Add (positive) or remove (negative) columns and rows along each side, keeping the cells
@@ -3013,6 +3143,7 @@ class Level:
         self.targets = [t for t in (replace(t, cells=[[x + left, y + top] for x, y in t.cells
                                                       if 0 <= x + left < width and 0 <= y + top < height])
                                     for t in self.targets) if t.cells]
+        self.rails = [r for r in (replace(r, x=r.x + left, y=r.y + top) for r in self.rails) if rail_fits(self, r)]
         return left, top
 
     @staticmethod
@@ -3304,6 +3435,19 @@ def parse_level(data, label="level"):
     for item in data.get("triggers", []):
         if isinstance(item, dict) and len(level.triggers) < MAX_TRIGGERS:
             level.triggers.append(Trigger.from_dict(item))
+    for item in data.get("rail_kinds", []):
+        if isinstance(item, dict) and len(level.rail_kinds) < MAX_RAIL_KINDS:
+            kind = RailKind.from_dict(item)
+            if level.rail_kind_named(kind.name) is None:
+                level.rail_kinds.append(kind)
+    taken = set()
+    for item in data.get("rails", []):
+        if isinstance(item, dict) and len(level.rails) < MAX_RAILS:
+            rail = Rail.from_dict(item)
+            if (rail_fits(level, rail) and rail.floor < level.floor_count and rail.key() not in taken
+                    and level.rail_kind_named(rail.kind) is not None):
+                taken.add(rail.key())
+                level.rails.append(rail)
     for item in data.get("targets", []):
         if not isinstance(item, dict):
             continue
@@ -3400,6 +3544,10 @@ def level_text(level):
            if level.triggers else "")
         + ('  "targets": [\n' + ",\n".join("    " + json.dumps(asdict(t)) for t in level.targets) + "\n  ],\n"
            if level.targets else "")
+        + ('  "rail_kinds": [\n' + ",\n".join("    " + json.dumps(asdict(k)) for k in level.rail_kinds)
+           + "\n  ],\n" if level.rail_kinds else "")
+        + ('  "rails": [\n' + ",\n".join("    " + json.dumps(asdict(r)) for r in level.rails) + "\n  ],\n"
+           if level.rails else "")
         + ('  "door_kinds": [\n' + ",\n".join("    " + json.dumps(asdict(k)) for k in level.door_kinds)
            + "\n  ],\n" if level.door_kinds else "")
         + ('  "doors": [\n' + ",\n".join("    " + json.dumps(asdict(d)) for d in level.doors) + "\n  ],\n"
@@ -3543,10 +3691,11 @@ IMPORT_KINDS = {"prefabs": "Prefabs", "lights": "Lights", "effects": "Effects", 
                 "throwables": "Throwables",
                 "barricade_kinds": "Barricade types",
                 "door_kinds": "Door types",
+                "rail_kinds": "Railing types",
                 "enemies": "Enemies"}                       # what can be brought in from another map, and its label
 IMPORT_ORDER = ("lights", "effects", "glows", "ammo_types", "guns", "throwables", "prefabs",
-                "barricade_kinds", "door_kinds", "enemies")     # each kind only names kinds before it
-IMPORT_LIMITS = {"enemies": MAX_ENEMIES}                    # the most of a kind a map may have
+                "barricade_kinds", "door_kinds", "rail_kinds", "enemies")     # each kind only names kinds before it
+IMPORT_LIMITS = {"enemies": MAX_ENEMIES, "rail_kinds": MAX_RAIL_KINDS}                    # the most of a kind a map may have
 REFERENCES = {                                              # the fields of each kind that name another thing
     "lights": (),
     "effects": (("light", "lights"),),
@@ -3562,6 +3711,7 @@ REFERENCES = {                                              # the fields of each
                 ("box_guns", "guns"), ("glow", "glows")),
     "barricade_kinds": (),
     "door_kinds": (),
+    "rail_kinds": (),
     "enemies": (("death_effects", "effects"), ("death_lights", "lights")),
 }
 TAKEN_CHOICES = ("keep", "replace", "copy")                 # what to do when an imported name is already used

@@ -525,7 +525,7 @@ def _sprite_rows(ahead, dz_top, dz_bot, cp, sp, horizon, focal):
 @njit(cache=True, parallel=True)
 def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
                  sp_x, sp_y, sp_z, sp_size, sp_tex, sp_spin, sp_face, sp_alpha, sp_lit, sp_glow, sp_color, ambient,
-                 textures, max_dist, fog_dist, sp_cols, sp_rows, atlas_cols, sp_soft):
+                 textures, max_dist, fog_dist, sp_cols, sp_rows, atlas_cols, sp_soft, sp_wide):
     """Draw flat sprites that always face the camera, over a picture already drawn by
     render_scene_depth (or raytilt.render_scene_tilt). The camera looks along (dir_x, dir_y),
     tilted up by `pitch` radians, with the middle of its view at screen row `horizon` (see
@@ -541,7 +541,8 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
     how much it lights itself: a glowing sprite is never darker than that fraction of its own colors.
     sp_face[i] is NaN for a sprite that faces the camera. Otherwise the sprite is a flat picture hung on a wall,
     facing the map angle sp_face[i] (radians, 0 is +x): it is drawn in perspective where it is, narrowing as it
-    is seen from the side, and not at all from behind.
+    is seen from the side, and not at all from behind. sp_wide[i] above 0 makes such a picture that wide (a thin
+    wall's piece, a cell wide whatever its height), its picture stretched across it.
     A sprite can be a picture several tiles big: sp_cols[i] tiles across and sp_rows[i] down, sp_tex[i] being its
     top left tile in an atlas atlas_cols tiles wide. It is then sp_size[i] high and sp_cols / sp_rows times that
     wide.
@@ -585,7 +586,7 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
             nx, ny = math.cos(sp_face[i]), math.sin(sp_face[i])
             if -dx * nx - dy * ny <= 0.0:
                 continue                                     # seen from behind (from inside the wall)
-            half_w = sp_size[i] * sp_cols[i] / sp_rows[i] * 0.5
+            half_w = sp_wide[i] * 0.5 if sp_wide[i] > 0.0 else sp_size[i] * sp_cols[i] / sp_rows[i] * 0.5
             lx, ly = sp_x[i] - half_w * ny, sp_y[i] + half_w * nx      # its left end, seen from in front
             rx, ry = sp_x[i] + half_w * ny, sp_y[i] - half_w * nx
             ahead_l = (lx - px) * dir_x + (ly - py) * dir_y

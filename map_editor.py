@@ -302,6 +302,7 @@ from sound import Audio, sound_names
 from particles import UP, ParticleSystem, placement
 from preview import Preview
 from throwable_editor import THROW_CARD_H, ThrowablesEditor
+from rail_editor import RailEditor
 from trigger_editor import LogicEditor
 from version import label as version_label
 import warmup
@@ -444,11 +445,12 @@ SPAWN_FILL, SPAWN_EDGE = (90, 170, 255), (15, 40, 90)   # a spawn point on the m
 MOUNT_ZONE = 0.3                                # an item clicked this close (in cells) to a walled side hangs on it
 TOOLS = {"paint": "B", "erase": "E", "fill": "F", "pick": "I", "start": "S", "spawn": "O", "stairs": "T",
          "shape": "H", "select": "M", "camera": "C", "entity": "N", "barricade": "U", "door": "D",
-         "interact": "Q", "target": "W"}
+         "interact": "Q", "target": "W", "rail": "A"}
 TOOL_KEYS = {pygame.K_b: "paint", pygame.K_e: "erase", pygame.K_f: "fill",
              pygame.K_i: "pick", pygame.K_s: "start", pygame.K_o: "spawn", pygame.K_t: "stairs", pygame.K_h: "shape",
              pygame.K_m: "select", pygame.K_c: "camera", pygame.K_n: "entity", pygame.K_u: "barricade",
-             pygame.K_d: "door", pygame.K_q: "interact", pygame.K_w: "target"}
+             pygame.K_d: "door", pygame.K_q: "interact", pygame.K_w: "target",
+             pygame.K_a: "rail"}
 SHAPES = {"line": "Line", "box": "Box", "filled_box": "Filled box", "ellipse": "Ellipse",
           "filled_ellipse": "Filled ellipse"}           # what the Shape tool draws, and its button
 ENTITY_MODE_COLORS = {"once": (255, 255, 255), "respawn": (90, 210, 255), "persistent": (110, 230, 120),
@@ -661,7 +663,7 @@ def save_setting(key, value, settings=SETTINGS_PATH):
         pass
 
 
-class Editor(LogicEditor, ThrowablesEditor):
+class Editor(LogicEditor, ThrowablesEditor, RailEditor):
     def __init__(self, path, settings=None):
         """Edit the map at `path` (a blank one if the file is not there yet). `settings` is the file to remember
         the map being edited in (see last_map), or None not to remember it."""
@@ -748,6 +750,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.place_barricade_kind = ""          # the saved barricade type the Barricade tool places ("": plain)
         self.door_selected = None               # index in level.doors of the door being edited (Door tool)
         self.init_logic_editor()                # the Interact tool and the Triggers section (trigger_editor.py)
+        self.init_rail_editor()                 # the Rail tool (rail_editor.py)
         self.door_drag = None                   # (start cell, current cell) while a new door is dragged out
         self.place_door_kind = ""               # the saved door type the Door tool places ("": plain)
         self.curve_shown = "zombie_count"       # the curve the Waves card shows (CURVE_TABS)
@@ -1381,10 +1384,10 @@ class Editor(LogicEditor, ThrowablesEditor):
                   or self.selected_door() or self.logic_chosen()
                   or (self.settings_row() or None))
         if (chosen is None and not self.palette_active() and not self.barricade_palette_active()
-                and not self.door_palette_active()):
+                and not self.door_palette_active() and not self.rail_pane_active()):
             return 0
         key = (self.revision, id(self.level), id(chosen), self.section_name(), self.place_prefab,
-               self.place_barricade_kind, self.place_door_kind, self.tool, self._size())
+               self.place_barricade_kind, self.place_door_kind, self.tool, self._size(), self.rail_kind_pick)
         if self._width_cache[0] != key:                 # (asked for all the time: worked out once per change)
             self._width_cache = (key, details.pane_width(self.details_fields(), (self.font, self.small),
                                                          max(PANE_WIDTH, self._size()[0] // 3)))
@@ -1442,6 +1445,8 @@ class Editor(LogicEditor, ThrowablesEditor):
         prefab = self.selected_prefab()
         if prefab is not None:
             return self.entity_fields(prefab, is_prefab=True)
+        if self.rail_pane_active():
+            return self.rail_fields()
         if self.barricade_palette_active():
             return self.barricade_palette_fields()
         if self.door_palette_active():
@@ -3185,6 +3190,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.throwable_selected = None
 
     def delete_selected(self):
+        if self.rail_pane_active():
+            self.delete_rail_kind()
+            return
         if self.selected_buy_item() is not None:
             self.delete_buy_item()
             return
@@ -3283,6 +3291,8 @@ class Editor(LogicEditor, ThrowablesEditor):
 
     def details_delete_label(self):
         """Text of the Details pane's delete button for what is selected ('' for none: the palette)."""
+        if self.rail_pane_active():
+            return "Delete this railing type" if self.picked_rail_kind() is not None else ""
         if self.selected_buy_item() is not None:
             return "Remove from the buy menu"
         if self.selected_enemy() is not None:
@@ -3491,6 +3501,10 @@ class Editor(LogicEditor, ThrowablesEditor):
         if self.tool == "door":
             row2 += [None, ("txt", "Drag across cells to make a door on this floor (a wall until it is opened), click one to edit it; "
                                    "right-click removes one", DIM)]
+        if self.tool == "rail":
+            row2 += [None, ("txt", "Drag between the points where cells meet to lay a railing (a thin wall) of the "
+                                   "type picked on the right; right-drag takes it off; click a piece to pick its type",
+                            DIM)]
         if self.tool == "target":
             row2 += [None, ("txt", "Drag across cells (walls, doors...) to make a target that can be shot, or to add "
                                    "them to the selected one; right-drag takes cells off; click one to edit it. Esc "
@@ -3957,6 +3971,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         if self.tool == "target":
             self.target_press(cell, button)
             return
+        if self.tool == "rail":
+            self.rail_press(self.mouse, button)
+            return
         if self.tool == "door":
             found = self.level.door_at(*cell, self.floor) if self.level.in_bounds(*cell) else None
             if button == 3:
@@ -4230,8 +4247,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         level.apply_door_kinds()
         self.door_selected = len(level.doors) - 1
         self.field_edit = self.menu_open = None
-        note = "" if level.settings.mode == "zombies" else " (doors are only used in Zombies)"
-        self.say(f"{name}: a wall until opened; set it up in the Details pane, or save it as a type{note}")
+        self.say(f"{name}: a wall until opened; set it up in the Details pane, or save it as a type")
 
     def new_door_name(self, base="Door", skip=None):
         taken = {d.name for d in self.level.doors if d is not skip}
@@ -4777,6 +4793,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         else:
             self.selection |= picked
         self.atlas_drag = None
+        if self.rail_pane_active():                     # the Rail tool: the picked railing type's pictures
+            self.rail_atlas_pick(min(picked))
+            return
         if self.prefabs_mode:                           # the Prefabs section: the prefab's icon
             if self.selected_prefab() is not None:
                 self.set_entity("tile", min(picked))
@@ -5667,6 +5686,8 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.finish_door()
         if self.target_drag and e.button == (3 if self.target_drag[2] else 1):
             self.finish_target_drag()
+        if self.rail_drag and e.button == (3 if self.rail_drag[2] else 1):
+            self.finish_rail_drag(e.pos)
         if self.area_drag and e.button == 1:
             self.area = area_rect(self.level, *self.area_drag)
             self.area_drag = None
@@ -5713,6 +5734,8 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.door_drag = (self.door_drag[0], self.cell_at(e.pos))
         elif self.target_drag:
             self.target_drag = (self.target_drag[0], self.cell_at(e.pos), self.target_drag[2])
+        elif self.rail_drag:
+            self.rail_move(e.pos)
         elif self.pan_drag:
             self.pan[0] += e.rel[0]
             self.pan[1] += e.rel[1]
@@ -5963,6 +5986,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.draw_doors(screen)
         self.draw_interacts(screen)
         self.draw_targets(screen)
+        self.draw_rails(screen)
         self.draw_start(screen)
         self.draw_camera(screen)
         self.draw_cursor(screen, area)
@@ -7600,10 +7624,10 @@ class Editor(LogicEditor, ThrowablesEditor):
                      "and blasts do not hurt (your own do).", "Knocking out an opponent earns the",
                      "Score / Money per kill. Score and money", "stay when a player is knocked out.")
         elif self.selected_door() is not None:
-            notes = ("Zombies: a door is a wall (on its floor,", "or every floor if Fills says so) until",
+            notes = ("A door is a wall (on its floor, or", "every floor if Fills says so) until",
                      "it opens, for good: a player pressing E", "beside it on its floor",
-                     "who can pay, or a trigger. Enemy spawn", "points can wait for it (Spawn tool:",
-                     "Door), so rooms behind it fill only", "once it is open.")
+                     "who can pay, or a trigger. Zombies:", "enemy spawn points can wait for it",
+                     "(Spawn tool: Door), so rooms behind it", "fill only once it is open.")
         elif self.selected_barricade() is not None:
             notes = ("Zombies: players can never walk", "through a barricade; enemies tear its",
                      "boards off, then climb through.", "Players hold E beside it to put boards",
@@ -7685,6 +7709,8 @@ class Editor(LogicEditor, ThrowablesEditor):
             return "Door", notes
         if self.logic_text() is not None:
             return self.logic_text()
+        if self.rail_pane_active():
+            return self.rail_text()
         if self.door_palette_active():
             return "Door to place", ("Drag across cells to make a door of what", "is picked here. Select a door and Save",
                                      "as a type to place more like it; Import", "brings types in from other maps.",
@@ -8463,7 +8489,8 @@ class ImportDialog:
                 picture.fill(tuple(max(0, min(255, int(c))) for c in thing.color[:3]))
                 pygame.draw.rect(picture, GRID, picture.get_rect(), 1)
             elif self.tiles:
-                icon = barricade_icon(thing) if kind == "barricade_kinds" else thing.tile   # (a door type: its tile)
+                icon = (barricade_icon(thing) if kind == "barricade_kinds" else thing.left if kind == "rail_kinds"
+                        else thing.tile)                        # (a door type: its tile; a railing type: its left end)
                 tile = self.tiles[max(0, min(icon, len(self.tiles) - 1))]
                 box = tile.get_bounding_rect()                  # just what is drawn in the tile, made to fit
                 if box.w and box.h:

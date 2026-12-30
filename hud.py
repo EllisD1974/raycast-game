@@ -785,13 +785,6 @@ def draw_zombies(picture, font, big, view, me_id, watching=None, level=None, til
     else:
         under = f"New game in {max(1, math.ceil(view.clock))}"
     shadowed(picture, small, under, (middle, 29 if view.number else 8), DIM, center=True)
-    y = HEIGHT - 6 - small.get_height()                 # (the counters, from the bottom up)
-    for counter in reversed(level.counters if level is not None else ()):
-        if counter.show and counter.name in view.counters:
-            value = view.counters[counter.name]
-            text = f"{counter.label or counter.name} {value:g}" + (f"/{counter.goal:g}" if counter.goal else "")
-            shadowed(picture, small, text, (middle, y), HIGHLIGHT, center=True)
-            y -= small.get_height() + 1
     draw_powers(picture, view.powers, level, tiles)
     if view.message and view.message_left > 0:
         shadowed(picture, big, view.message, (middle, HEIGHT // 2 - 70), HIGHLIGHT, center=True)
@@ -887,11 +880,35 @@ def draw_offer(picture, font, items, view, me_id, me):
                  HIGHLIGHT if me.stats.money >= price else DIM, center=True)
 
 
-def draw_doors(picture, font, view, me_id, me, level):
-    """Zombies: beside a door players can open, "Press E to open the door ($750)", in red when they cannot pay."""
-    if not isinstance(view, ZombieView) or me_id not in view.alive or me_id in view.downed or view.repairs.get(me_id):
+def draw_counters(picture, logic, level):
+    """The map's counters that show ("Fuses 2/4"), at the bottom middle, from the bottom up (every mode: see
+    logic.LogicView)."""
+    if logic is None or level is None:
         return
-    index = nearest_door(level, view.doors, me.body.x, me.body.y, me.body.span)
+    small = hud_font(16)
+    y = HEIGHT - 6 - small.get_height()
+    for counter in reversed(level.counters):
+        if counter.show and counter.name in logic.counters:
+            value = logic.counters[counter.name]
+            text = f"{counter.label or counter.name} {value:g}" + (f"/{counter.goal:g}" if counter.goal else "")
+            shadowed(picture, small, text, (WIDTH // 2, y), HIGHLIGHT, center=True)
+            y -= small.get_height() + 1
+
+
+def may_use(view, me_id):
+    """Whether the use key works for player `me_id` in the round `view` (None: no rounds): not while out of the
+    round, nor (zombies) while down or rebuilding."""
+    if view is not None and me_id not in getattr(view, "alive", {me_id}):
+        return False
+    return not (isinstance(view, ZombieView) and (me_id in view.downed or view.repairs.get(me_id)))
+
+
+def draw_doors(picture, font, view, me_id, me, level, logic=None):
+    """Beside a door players can open, "Press E to open the door ($750)", in red when they cannot pay. `logic` is the
+    logic.LogicView saying which doors are open."""
+    if logic is None or not may_use(view, me_id):
+        return
+    index = nearest_door(level, logic.doors, me.body.x, me.body.y, me.body.span)
     if index is None:
         return
     door = level.doors[level.door_leader(index)]                           # (the group's settings)
@@ -902,11 +919,12 @@ def draw_doors(picture, font, view, me_id, me, level):
     shadowed(picture, font, text, (WIDTH // 2, HEIGHT // 2 + 84), HIGHLIGHT if can_pay else DANGER, center=True)
 
 
-def draw_interact(picture, font, view, me_id, me, level):
-    """Zombies: beside an interact point, "Press E to <what it does>" (and its price), or in red what is missing."""
-    if not isinstance(view, ZombieView) or me_id not in view.alive or me_id in view.downed:
+def draw_interact(picture, font, view, me_id, me, level, logic=None):
+    """Beside an interact point, "Press E to <what it does>" (and its price), or in red what is missing. `logic` is
+    the logic.LogicView saying which are used up."""
+    if logic is None or not may_use(view, me_id):
         return
-    index = nearest_interact(level, view.used, me.body)
+    index = nearest_interact(level, logic.used, me.body)
     if index is None:
         return
     interact = level.interacts[index]

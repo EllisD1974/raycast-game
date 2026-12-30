@@ -1356,7 +1356,7 @@ def test_pressing_e_beside_a_door_buys_it_open():
         for events in game.tick({0: Inputs(use=True)}, DT).values():
             said += events.picked
     assert game.round.doors[0] and me.stats.money == 300 and "Opened the door" in said
-    assert game.world.span_at(12.5, 5.5, 0.0) == 0 and game.round.view().doors == [True]
+    assert game.world.span_at(12.5, 5.5, 0.0) == 0 and game.logic.view().doors == [True]
 
 
 def test_a_door_only_a_trigger_opens_and_a_free_door():
@@ -1404,7 +1404,7 @@ def test_a_joiner_sees_a_door_open():
         run([host, client], lambda: client.ready and isinstance(client.round, ZombieView))
         assert client.world.span_at(12.5, 5.5, 0.0) == -1
         game.round.open_door(0)
-        run([host, client], lambda: client.round.doors == [True])
+        run([host, client], lambda: client.logic.doors == [True])
         assert client.world.span_at(12.5, 5.5, 0.0) == 0
     finally:
         client.close()
@@ -1471,9 +1471,9 @@ def test_the_door_prompt_draws_beside_a_door():
     picture = pygame.Surface((640, 360))
     font = pygame.font.Font(None, 22)
     place(me.body, 3.5, 5.5)
-    draw_doors(picture, font, game.round.view(), 0, me, game.level)        # (too far: nothing)
+    draw_doors(picture, font, game.round.view(), 0, me, game.level, game.logic.view())   # (too far)
     place(me.body, 11.5, 5.5)
-    draw_doors(picture, font, game.round.view(), 0, me, game.level)
+    draw_doors(picture, font, game.round.view(), 0, me, game.level, game.logic.view())
 
 
 def test_clicking_an_atlas_tile_sets_the_selected_doors_picture(ed):

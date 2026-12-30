@@ -205,6 +205,7 @@ class HillRound:
         carries, both clocks full, the point neutral and locked."""
         game, settings = self.game, self.settings
         if self.new_match:
+            game.logic.reset()                          # (a new match: the map's triggers start over)
             self.score = {RED: 0, BLU: 0}
             self.new_match = False
         self.number += 1
@@ -221,6 +222,7 @@ class HillRound:
             self.phase, self.clock = "setup", settings.unlock_time
         else:
             self.phase, self.clock = "live", 0.0
+        game.logic.fire("round_start")              # (the map's triggers waiting for a round)
 
     def win(self, team):
         """`team` held the point until its clock ran out: score it and pause before the next round (or match)."""

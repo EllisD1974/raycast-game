@@ -274,7 +274,40 @@ An item's **Color** recolors its picture: **Original**, **Hue shift** or **RGB t
 Glow effects).
 `maps/tests/items.json` is a small example.
 
-## Targets (Zombies)
+## Railings (thin walls)
+
+The editor's **Rail tool (A)** draws thin walls, such as railings, fences or low glass screens, along the lines
+between cells. Drag from one point where cell corners meet to another to lay a straight line of pieces (along x or
+y, whichever the drag is longer along) on the floor being edited; right-drag, or right-click a piece, takes pieces
+off; clicking a piece picks its type. Each piece is a flat picture a cell wide, drawn from both sides.
+
+Pieces belong to a **railing type**, picked and set up in the Details pane while the Rail tool is on (**+ New railing
+type** adds one; types can be imported from other maps):
+
+| Setting | |
+|---|---|
+| Height | how tall it stands above the floor (the picture is stretched to fill it) |
+| Bullets | *Stopped by it* (the default) or *Pass through it* |
+| Left end, Right end | the pictures of the pieces at a railing's ends |
+| Middle 1, 2... | the pictures of the pieces between them; with more than one, each piece picks one by where it is (always the same one), for variety |
+
+Pieces of a type that touch end to end on a floor, round corners and at junctions too, are one railing: seen from
+either side, its left end shows the left picture, its right end the right one, and the rest the middle ones. Click a
+picture row, then an atlas tile, to set it (transparent pixels show through).
+
+Players and enemies cannot walk through a railing (one no taller than a step is stepped over), and enemies find
+their way round it. Bullets and melee swings stop at it unless its type lets them through. Thrown things and
+explosions are not stopped by railings.
+
+## Targets and triggers (every mode)
+
+Triggers (the editor's **Triggers** section, Y), counters, interact points (Q), doors (D), targets (W) and
+shootable items work in every game mode, not only Zombies: the host sends joiners which doors are open, the counters,
+the interact points used up and the targets removed or damaged. The game starting fires *the game starts*; modes
+with rounds (Zombies, Bomb defusal, King of the Hill) also fire *a round starts*. A few actions only mean something
+in Zombies and are only offered there: **Send enemies now**, **Skip to the next round** and **Win the game** (in other
+modes a win is shown as news), and the condition **Round at least** is offered in the modes with rounds.
+
 
 A target is a group of cells that can be shot as one. Pick the editor's **Target tool (W)** and drag across cells
 (walls, doors, any cells) to make one on the floor being edited; with a target selected, dragging adds more cells
@@ -293,7 +326,12 @@ section (Y), to give it its actions. Triggers can also test a target (**Target d
 destroyed**, **Target's health below**) and change one (**Damage a target**, **Repair a target**: a repair of 0 gives
 all its health back; **Remove a target**). A target's **Only hurt by** rows limit it to some weapons (guns or melee
 weapons): a strike of any other, or a thrown thing, does nothing to it, not even firing its shot event. With none
-listed, any weapon strikes it. Shootable items have the same rows. Removing a target takes the walls in its cells out of the map (on its
+listed, any weapon strikes it. Shootable items have the same rows. A target's **While damaged** effects (particle effects, such as smoke and sparks:
+add as many rows as you like) play from the middle of its cells from the first strike that counts until it is
+destroyed (or removed, or repaired whole); a shootable item's play from each copy once that copy is hit, until it is
+destroyed: smoke from an exploding barrel that has been shot. With **Each hit: Adds more**, every strike that counts
+plays them once more on top of the others (up to 16 at once), each a little way from the last, so a barrel smokes
+harder the more it is shot. Removing a target takes the walls in its cells out of the map (on its
 floor, or every floor) for everyone, as the editor's eraser would: players walk and shoot through, enemies find their
 way through, and the target is struck no more. Its walls come back when a new game starts. Give a target's destroyed
 trigger **Remove a target** to have it fall apart when it runs out of health.
@@ -310,8 +348,7 @@ cells, or at the player who set the trigger off (**At**): its **Damage at the ce
 **Radius**, it throws what it reaches (**Knockback**), walls shield from it, and **Hurts** says who it hurts
 (everyone in reach, only enemies, only players, or nobody, for one that only looks). It plays any number of
 particle **Effects** and **Lights** and its **Sound** (the stock explosion unless picked). It is nobody's blast, so
-enemies it kills earn no one money. Targets are only used in Zombies
-(where triggers run).
+enemies it kills earn no one money.
 
 **Shootable items.** An item or prefab can be a target itself: set its **Can be shot** (under *Target*, in the
 Details pane) and its **Health**. Every copy of the prefab placed in the map can then be shot (bullets and swings

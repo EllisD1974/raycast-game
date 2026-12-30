@@ -128,7 +128,7 @@ def test_using_an_interact_point_counts_and_opens_a_door_at_the_goal():
     assert game.round.logic.counters["switches"] == 1 and not game.round.doors[0]
     press(game)
     assert game.round.doors[0] and game.world.span_at(15.5, 2.5, 0.0) == 0
-    assert game.round.view().counters == {"switches": 2}
+    assert game.logic.view().counters == {"switches": 2}
 
 
 def test_an_interact_point_costs_needs_items_and_can_be_used_once():
@@ -141,7 +141,7 @@ def test_an_interact_point_costs_needs_items_and_can_be_used_once():
     me.inventory.add_item("Fuse", 3)
     assert "Power on" in press(game)
     assert me.stats.money == 100 and me.inventory.count("Fuse") == 1
-    assert game.round.view().used == [True] and game.round.sprites(0) == []
+    assert game.logic.view().used == [True] and game.logic.sprites() == []
     assert "Power on" not in press(game)                                # (used up)
 
 
@@ -270,27 +270,28 @@ def test_counters_and_used_up_points_go_to_joiners():
     client = ClientSession(net.Client("127.0.0.1", host.host.port, "pw"), make_world, FIRST_CHARACTER)
     try:
         run([host, client], lambda: client.ready and isinstance(client.round, ZombieView))
-        assert client.round.counters == {"fuses": 1} and client.round.used == [False]
+        assert client.logic.counters == {"fuses": 1} and client.logic.used == [False]
         assert any(s[4] == 12 for s in client.sprites())
         pid = next(iter(game.players))
         place(game.players[pid].body, 5.5, 6.2)
-        assert game.round.try_interact(pid)
-        run([host, client], lambda: client.round.used == [True])
-        assert client.round.counters == {"fuses": 3} and not any(s[4] == 12 for s in client.sprites())
+        assert game.logic.try_interact(pid)
+        run([host, client], lambda: client.logic.used == [True])
+        assert client.logic.counters == {"fuses": 3} and not any(s[4] == 12 for s in client.sprites())
     finally:
         client.close()
         host.close()
 
 
 def test_the_hud_shows_counters_and_the_interact_prompt():
-    from hud import draw_interact, draw_round
+    from hud import draw_counters, draw_interact, draw_round
     game = logic_game(interacts=[generator(cost=500, cost_kind="money")], counters=[Counter("fuses", goal=4)])
     me = game.players[0]
     picture = pygame.Surface((640, 360))
     font, big = pygame.font.Font(None, 22), pygame.font.Font(None, 30)
     place(me.body, 5.5, 6.2)
     draw_round(picture, font, big, game.round.view(), 0, me, game.level)
-    draw_interact(picture, font, game.round.view(), 0, me, game.level)
+    draw_counters(picture, game.logic.view(), game.level)
+    draw_interact(picture, font, game.round.view(), 0, me, game.level, game.logic.view())
 
 
 # ------------------------------------------------------------------ the editor
@@ -781,3 +782,78 @@ def test_an_explosion_is_set_up_in_the_editor(ed):
     ed.draw(pygame.display.get_surface())
     ed.do("undo")
     assert ed.level.triggers[0].actions[0].at == ""
+
+
+# ------------------------------------------------------------------ every mode
+
+def ffa_game(mode="ffa", **kwargs):
+    game = logic_game(**kwargs)
+    game.level.settings.mode = mode
+    game = Game(game.level, World(game.level, 32), random.Random(1), character_tile=FIRST_CHARACTER)
+    game.add_player(0)
+    return game
+
+
+def test_interact_points_counters_and_doors_work_outside_zombies():
+    game = ffa_game(interacts=[generator()], counters=[Counter("switches")],
+                    doors=[Door("Vault", 15, 2, buyable=False)],
+                    triggers=[Trigger("flip", "used:Generator", [], [Action("add_counter", "switches", 1)]),
+                              Trigger("open", "counter:switches", [Condition("counter_at_least", "switches", 2)],
+                                      [Action("open_door", "Vault")])])
+    assert game.round is None and not game.logic.doors[0]
+    place(game.players[0].body, 5.5, 6.2)
+    press(game)
+    press(game)
+    assert game.logic.counters["switches"] == 2 and game.logic.doors[0]
+    assert game.world.span_at(15.5, 2.5, 0.0) == 0
+
+
+def test_game_start_fires_in_every_mode_and_round_start_where_there_are_rounds():
+    for mode, rounds in (("ffa", False), ("bomb", True), ("koth", True)):
+        game = ffa_game(mode, counters=[Counter("starts"), Counter("rounds")],
+                        triggers=[Trigger("a", "game_start", [], [Action("add_counter", "starts", 1)]),
+                                  Trigger("b", "round_start", [], [Action("add_counter", "rounds", 1)])])
+        play(game, DT * 3)
+        assert game.logic.counters["starts"] == 1, mode
+        assert (game.logic.counters["rounds"] >= 1) == rounds, mode
+
+
+def test_zombie_only_actions_do_nothing_elsewhere():
+    game = ffa_game(triggers=[Trigger("t", "go", [], [Action("spawn_enemies", amount=3), Action("next_round"),
+                                                      Action("win", text="Done")])])
+    game.logic.fire("go", 0)                                # (no crash; the win is only news)
+    assert "Done" in game.tick({}, DT)[0].picked
+
+
+def test_a_joiner_sees_counters_and_doors_outside_zombies():
+    level = zombie_level()
+    level.settings.mode = "ffa"
+    level.counters = [Counter("fuses", start=1)]
+    level.doors = [Door("Vault", 15, 2, buyable=False)]
+    game = Game(level, World(level, 32), random.Random(1), character_tile=FIRST_CHARACTER)
+    host = HostSession(game, net.Host("pw", port=0))
+    client = ClientSession(net.Client("127.0.0.1", host.host.port, "pw"), make_world, FIRST_CHARACTER)
+    try:
+        run([host, client], lambda: client.ready and client.logic.counters == {"fuses": 1})
+        game.logic.open_door(0)
+        game.logic.set_counter("fuses", 4)
+        run([host, client], lambda: client.logic.doors == [True] and client.logic.counters == {"fuses": 4})
+    finally:
+        client.close()
+        host.close()
+
+
+def test_the_editor_offers_zombie_only_actions_on_zombies_maps_only(ed):
+    ed.do("triggers")
+    ed.add_trigger()
+    kinds = next(r for r in ed.details_rows() if r.field.key == "a0_kind").field.choices
+    assert "spawn_enemies" in kinds and "win" in kinds
+    ed.level.settings.mode = "ffa"
+    kinds = next(r for r in ed.details_rows() if r.field.key == "a0_kind").field.choices
+    assert not {"spawn_enemies", "next_round", "win"} & set(kinds) and {"open_door", "explode", "message"} <= set(kinds)
+    ed.add_condition()
+    conditions = next(r for r in ed.details_rows() if r.field.key == "c0_kind").field.choices
+    assert "round_at_least" not in conditions and "door_open" in conditions
+    ed.level.settings.mode = "bomb"
+    conditions = next(r for r in ed.details_rows() if r.field.key == "c0_kind").field.choices
+    assert "round_at_least" in conditions

@@ -8,6 +8,7 @@ from numba import njit
 from constants import STEP_HEIGHT
 from mapfile import BARRIER_SITES, SIDE_LAYERS, SIDES, SKY, grid_name, side_band
 from raykernel import plane_z
+from rails import RailMap
 
 EPS = 1e-6
 NO_TEAM = -1                        # (the team of a world that lets no barrier's team through, for point_open)
@@ -94,6 +95,7 @@ class World:
         self.tile_count = tile_count
         self.extras = {}                                        # what a game mode keeps with the world (shared)
         self.revision = np.zeros(1, np.int64)                   # (an array so every view shares it)
+        self.rails = RailMap(level, self)                       # thin walls: railings, fences (see rails.py)
         self._opened = {}                                       # (x, y) -> (what close_cells covered up there,
                                                                 #   {floor (None: every floor): tile} closed there)
 

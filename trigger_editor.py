@@ -1,4 +1,4 @@
-"""The map editor's part for zombies' interact points, targets, counters and triggers (see logic.py): the Interact
+"""The map editor's part for interact points, targets, counters and triggers, in any mode (see logic.py): the Interact
 tool, which places interact points on the map, the Target tool, which groups cells into targets that can be shot, and
 the Triggers section, which lists the map's triggers and counters to edit in the Details pane. LogicEditor is mixed into map_editor.Editor and works through the editor's own pieces (the Details
 pane's Fields, begin_edit for undo, the section scrolling and drawing helpers)."""
@@ -10,7 +10,8 @@ from details import Field
 from mapfile import (ACTION_KINDS, ACTION_LABELS, ACTION_WHO, ACTION_WHO_LABELS, BUY_COST_LABELS, BUY_COSTS,
                      EXPLODE_HURTS, EXPLODE_HURTS_LABELS, EXPLODE_NUMBERS, MAX_HIT_NAMES,
                      CONDITION_KINDS, CONDITION_LABELS, MAX_ACTIONS, MAX_CONDITIONS, MAX_COUNTERS, MAX_INTERACTS,
-                     MAX_NAME, MAX_TARGET_CELLS, MAX_TARGET_HEALTH, MAX_TARGET_WEAPONS, MAX_TARGETS, MAX_TEXT, MAX_TRIGGERS, Action,
+                     MAX_DAMAGE_STACK, MAX_DAMAGED_EFFECTS, MAX_NAME, MAX_TARGET_CELLS, MAX_TARGET_HEALTH,
+                     MAX_TARGET_WEAPONS, MAX_TARGETS, MAX_TEXT, MAX_TRIGGERS, Action,
                      Condition, Counter, Interact, SHOT_ITEM, Target, Trigger, area_rect, shot_name,
                      unique_thing_name)
 
@@ -18,6 +19,8 @@ INTERACT_FILL, INTERACT_EDGE = (170, 90, 220), (240, 210, 255)     # an interact
 TARGET_FILL, TARGET_EDGE = (255, 120, 60), (255, 190, 150)          # a target's cells on the map
 TARGET_REMOVE = (230, 60, 60)                                       # ... and the rectangle taking cells off one
 FIXED_EVENTS = (("game_start", "the game starts"), ("round_start", "a round starts"))
+ZOMBIE_ACTIONS = ("spawn_enemies", "next_round", "win")            # actions only the zombies' rounds act on
+ROUND_MODES = ("zombies", "bomb", "koth")                           # modes that count rounds (round_at_least)
 # What each kind of condition or action names, for its row in the Details pane.
 CONDITION_NAMES = {"counter_at_least": "counter", "counter_below": "counter", "player_has": "item",
                    "team_has": "item", "door_open": "door", "door_closed": "door", "round_at_least": None,
@@ -202,12 +205,12 @@ class LogicEditor:
             return "Counter", ("A number kept through a game, that", "triggers add to, set and test. The",
                                "HUD shows it (with its goal) when", "Show is on.")
         if self.selected_target() is not None:
-            return "Target", ("Zombies: a bullet or a swing striking", "anything solid in its cells (a wall,",
+            return "Target", ("A bullet or a swing striking", "anything solid in its cells (a wall,",
                               "a closed door, the floor) takes its", "damage off the target's health and",
                               "fires \"<name> is shot\"; when the health", "runs out, \"<name> is destroyed\".",
                               "Drag over cells to add them, right-", "drag to take them off; Esc lets go.")
         if self.selected_interact() is not None:
-            return "Interact point", ("Zombies: pressing E beside it, a", "player who has what it asks for uses",
+            return "Interact point", ("Pressing E beside it, a", "player who has what it asks for uses",
                                       "it, which fires \"<name> is used\" for", "the triggers. Once: it can be used",
                                       "once a game, then is gone. Click an", "atlas tile for its picture.")
         return None
@@ -414,9 +417,8 @@ class LogicEditor:
         name = self.new_logic_name("Target", [t.name for t in level.targets])
         level.targets.append(Target(name, new, self.floor))
         self.target_selected = len(level.targets) - 1
-        note = "" if level.settings.mode == "zombies" else " (targets are only used in Zombies)"
         self.say(f"{name}: drag to add cells, right-drag to take them off; its health and triggers in the Details "
-                 f"pane{note}")
+                 "pane")
 
     def delete_target(self, index):
         target = self.level.targets[index]
@@ -439,6 +441,7 @@ class LogicEditor:
                         labels={False: f"Its floor ({floor_name})", True: "Every floor"}),
                   field("health", "Health (0: never destroyed)", "num", step=10.0, low=0.0, high=MAX_TARGET_HEALTH),
                   *self.weapon_fields("weapons", target.weapons, lambda v: self.set_target("weapons", v)),
+                  *self.damaged_fields("", target, field, lambda v: self.set_target("damaged_effects", v)),
                   Field("target_triggers", "Triggers", "header", None, None),
                   Field("target_shot", "When shot", "info", (lambda: f"{shot} trigger{'s' if shot != 1 else ''}"),
                         None),
@@ -457,7 +460,23 @@ class LogicEditor:
         """Rows for the weapons a target (or shootable item) is struck by: one per gun listed, then one more to add
         another; (none) on a row takes that gun off. With none listed, any weapon strikes it. `store(names)` keeps
         the new list."""
-        names = tuple(g.name for g in self.level.guns)
+        return self.name_list_rows(key, weapons, tuple(g.name for g in self.level.guns), store, MAX_TARGET_WEAPONS,
+                                   "Only hurt by", "... or", "(any weapon)", "(add a weapon)")
+
+    def damaged_fields(self, prefix, thing, field, store):
+        """A target's (or shootable item's) While damaged rows: one per effect it plays, one more to add another, and
+        whether they stack (once more with every strike)."""
+        rows = self.name_list_rows("damaged_effects", thing.damaged_effects, tuple(f.name for f in self.level.effects),
+                                   store, MAX_DAMAGED_EFFECTS, "While damaged", "... and", "(none)", "(add an effect)")
+        if thing.damaged_effects:
+            rows.append(field("damaged_stack", "Each hit", "enum", choices=(False, True),
+                              labels={False: "Plays them once", True: f"Adds more (up to {MAX_DAMAGE_STACK})"}))
+        return rows
+
+    def name_list_rows(self, key, listed_names, names, store, most, first_label, more_label, empty_label, add_label):
+        """Rows picking a list of names (of `names`): one per name listed, then one more to add another (up to
+        `most`); (none) on a row takes that name off. `store(names)` keeps the new list."""
+        weapons = listed_names
         choices = ("",) + names + tuple(n for n in weapons if n not in names)
 
         def put(i):
@@ -468,15 +487,15 @@ class LogicEditor:
                         del listed[i]
                 elif i < len(listed):
                     listed[i] = value
-                elif len(listed) < MAX_TARGET_WEAPONS:
+                elif len(listed) < most:
                     listed.append(value)
                 store(tuple(dict.fromkeys(listed)))
             return set_
-        rows = len(weapons) + (1 if len(weapons) < MAX_TARGET_WEAPONS else 0)
-        return [Field(f"{key}.{i}", "Only hurt by" if i == 0 else "... or", "enum",
+        rows = len(weapons) + (1 if len(weapons) < most else 0)
+        return [Field(f"{key}.{i}", first_label if i == 0 else more_label, "enum",
                       (lambda i=i: weapons[i] if i < len(weapons) else ""), put(i), choices=choices,
-                      labels={"": "(none)" if i < len(weapons) else
-                              ("(any weapon)" if not weapons else "(add a weapon)"), **{n: n for n in choices if n}})
+                      labels={"": "(none)" if i < len(weapons) else (empty_label if not weapons else add_label),
+                              **{n: n for n in choices if n}})
                 for i in range(rows)]
 
     def set_target(self, name, value):
@@ -531,11 +550,8 @@ class LogicEditor:
 
     def shootable_fields(self, e, field):
         """An item's (or prefab's) rows for being shot: whether it can be, its health, and buttons adding triggers
-        for it (one set of triggers covers every copy of a prefab). Only on zombies maps (where triggers run), or
-        for an item that is shootable already."""
-        if self.level.settings.mode != "zombies" and not e.shootable:
-            return []
-        fields = [Field("shootable_header", "Target (zombies)", "header", None, None),
+        for it (one set of triggers covers every copy of a prefab)."""
+        fields = [Field("shootable_header", "Target", "header", None, None),
                   field("shootable", "Can be shot", "enum", choices=(False, True),
                         labels={False: "No", True: "Yes (each copy)"})]
         if not e.shootable:
@@ -545,6 +561,7 @@ class LogicEditor:
                          high=MAX_TARGET_HEALTH),
                    *self.weapon_fields("target_weapons", e.target_weapons,
                                        lambda v: self.set_entity("target_weapons", v)),
+                   *self.damaged_fields("", e, field, lambda v: self.set_entity("damaged_effects", v)),
                    Field("shot_events", "Its events", "info", (lambda: f"{name} is shot / destroyed"), None),
                    Field("add_item_shot", "Add shot trigger", "button", None, None,
                          action=lambda: self.add_shot_trigger(name, "shot"), text_override="+ Trigger when one is shot")]
@@ -595,7 +612,7 @@ class LogicEditor:
         self.guns_mode = self.prefabs_mode = self.effects_mode = self.lights_mode = self.settings_mode = False
         self.deselect()
         self.triggers_scroll = 0
-        self.say("Triggers: what happens when things happen (zombies); counters keep numbers through a game"
+        self.say("Triggers: what happens when things happen; counters keep numbers through a game"
                  if self.triggers_mode else "Back to the map")
 
     def known_events(self):
@@ -667,7 +684,7 @@ class LogicEditor:
         top = area.y - self.triggers_scroll
         accent, dim = (255, 205, 60), (140, 142, 152)
         screen.blit(self.font.render("Triggers and counters", True, accent), (area.x + 20, top + 14))
-        self.blit_fitted(screen, self.small, "Zombies: when something happens (a point used, an item picked up, a door "
+        self.blit_fitted(screen, self.small, "When something happens (a point used, an item picked up, a door "
                          "opened, a round", dim, (area.x + 20, top + 36), area.right - 14)
         self.blit_fitted(screen, self.small, "starting...) and its conditions hold, a trigger's actions run. "
                          "Counters keep numbers.", dim, (area.x + 20, top + 52), area.right - 14)
@@ -769,7 +786,8 @@ class LogicEditor:
 
         fields = [Field(f"c{j}", f"Condition {j + 1}", "header", None, None,
                         action=lambda: self.remove_part("conditions", j)),
-                  Field(f"c{j}_kind", "Is", "enum", get("kind"), put("kind"), choices=CONDITION_KINDS,
+                  Field(f"c{j}_kind", "Is", "enum", get("kind"), put("kind"), choices=self.kinds_here(
+                      CONDITION_KINDS, ("round_at_least",), ROUND_MODES, condition.kind),
                         labels=CONDITION_LABELS)]
         what = CONDITION_NAMES[condition.kind]
         if what is not None:
@@ -789,7 +807,8 @@ class LogicEditor:
             return lambda v: self.set_part("actions", j, name, v)
 
         fields = [Field(f"a{j}", f"Action {j + 1}", "header", None, None, action=lambda: self.remove_part("actions", j)),
-                  Field(f"a{j}_kind", "Do", "enum", get("kind"), put("kind"), choices=ACTION_KINDS,
+                  Field(f"a{j}_kind", "Do", "enum", get("kind"), put("kind"), choices=self.kinds_here(
+                      ACTION_KINDS, ZOMBIE_ACTIONS, ("zombies",), action.kind),
                         labels=ACTION_LABELS)]
         what = ACTION_NAMES[action.kind]
         if what is not None:
@@ -854,6 +873,13 @@ class LogicEditor:
         elif len(names) < MAX_HIT_NAMES:
             names.append(value)
         self.set_part("actions", j, key, tuple(names))
+
+    def kinds_here(self, kinds, limited, modes, current):
+        """The condition or action kinds to offer on this map: all of `kinds` but those in `limited` (only of use in
+        `modes`) on a map of another mode, unless it is the one already picked (`current`)."""
+        if self.level.settings.mode in modes:
+            return kinds
+        return tuple(k for k in kinds if k not in limited or k == current)
 
     def set_trigger(self, name, value):
         trigger = self.selected_trigger()
