@@ -31,6 +31,21 @@ def chase(pathing, body, goal, seconds=20.0, speed=3.0):
     return None
 
 
+def stairs_beside_a_platform():
+    """Stairs one cell wide (a ramp along y = 5, rising east over x 5-10) with open ground on both sides, up to a
+    platform 1.5 high (x 11-16, y 2-9): stepping off the side of the stairs is a fall that cannot be climbed back."""
+    level = room()
+    for y in range(1, 11):
+        for x in range(1, 19):
+            level.set("ceil_h", x, y, 4.0)
+    for x in range(5, 11):
+        level.set("ramp", x, 5, 1)
+    for y in range(2, 10):
+        for x in range(11, 17):
+            level.set("floor_h", x, y, 1.5)
+    return level
+
+
 def test_distances_in_an_open_room():
     paths = Pathing(World(room(), 64))
     field = paths.field((0, 10, 5))
@@ -129,3 +144,48 @@ def test_straight_at_a_target_in_sight():
     paths = Pathing(World(room(), 64))
     body, goal = Player(5.5, 5.5, 0.0), Player(7.2, 6.1, 0.0)
     assert paths.steer(body, goal) == (7.2, 6.1)
+
+
+def test_no_diagonal_across_the_side_of_stairs():
+    paths = Pathing(World(stairs_beside_a_platform(), 64))
+    out = [to for to, _cost in paths.moves[(0, 10, 5)]]           # the top of the stairs
+    assert (0, 11, 5) in out                                    # onto the platform
+    assert (0, 11, 6) not in out and (0, 11, 4) not in out      # not past the drop at (10, 6) / (10, 4)
+    assert (0, 10, 6) in out                                    # (stepping off is still a way, just not a shortcut)
+
+
+def test_up_stairs_to_a_player_wherever_they_stand_beside_the_top():
+    world = World(stairs_beside_a_platform(), 64)
+    paths = Pathing(world)
+    for x, y in ((12.5, 5.5), (12.5, 7.5), (12.5, 3.5), (11.6, 7.4), (11.6, 3.6)):
+        body = spawn_at(world, 9.5, 5.5, 0, 0.0)                # near the top of the stairs
+        goal = spawn_at(world, x, y, 0, 0.0)
+        assert chase(paths, body, goal, seconds=10) is not None, (x, y)
+        assert body.z == 1.5, (x, y)                            # on the platform, never off the side
+
+
+def test_not_straight_at_a_target_in_sight_across_a_drop():
+    world = World(stairs_beside_a_platform(), 64)
+    paths = Pathing(world)
+    body = spawn_at(world, 9.5, 5.5, 0, 0.0)
+    goal = spawn_at(world, 11.6, 7.4, 0, 0.0)                   # close by, and nothing but air between
+    assert world.line_clear((body.x, body.y, body.z + 0.35), (goal.x, goal.y, goal.z + 0.35))
+    assert not paths.straight_walk(body, goal)
+    assert paths.steer(body, goal) == (10.5, 5.5)               # up the stairs instead
+
+
+def test_not_straight_at_a_target_through_a_barricade():
+    level = room()
+    for y in range(1, 11):
+        level.set("walls", 10, y, 1)
+    level.set("walls", 10, 5, 0)                                # a doorway at (10, 5), boarded up
+    world = World(level, 64)
+    world.set_cost([(10, 5)], 3 * STRAIGHT)
+    world.set_blocks([(10, 5)], players=True, enemies=True)
+    paths = Pathing(world.for_enemies())
+    body, goal = Player(8.5, 5.5, 0.0), Player(11.5, 5.2, 0.0)
+    assert not paths.straight_walk(body, goal)
+    assert paths.steer(body, goal) == (9.5, 5.5)                # to the boards along the way, to tear at them
+    world.set_cost([(10, 5)], 0)
+    world.set_blocks([(10, 5)], players=False, enemies=False)
+    assert paths.straight_walk(body, goal)                      # (torn down: straight through)

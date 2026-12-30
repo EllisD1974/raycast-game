@@ -27,7 +27,7 @@ from raykernel import plane_z
 EPS = 1e-6
 STRAIGHT, DIAGONAL = 10, 14                     # the cost of a move (a diagonal is about sqrt(2) times as far)
 UNREACHABLE = np.iinfo(np.int32).max
-DIRECT_RANGE = 3.0                              # cells: closer than this and in sight, head straight for the target
+DIRECT_RANGE = 3.0                              # cells: closer than this, in sight and a straight walk, head right at it
 # Moves to the 8 cells around, (dx, dy, cost): the 4 straight ones first, as each diagonal needs the two beside it.
 MOVES = ((1, 0, STRAIGHT), (-1, 0, STRAIGHT), (0, 1, STRAIGHT), (0, -1, STRAIGHT),
          (1, 1, DIAGONAL), (-1, 1, DIAGONAL), (1, -1, DIAGONAL), (-1, -1, DIAGONAL))
@@ -149,16 +149,27 @@ class Pathing:
 
     def steer(self, body, goal):
         """The point (x, y) a body should walk toward to reach `goal` (a body too): straight at it when they share a
-        place, or it is close by and in sight; else the middle of the next place on the way. None when there is no
-        way there."""
+        place, or it is close by, in sight and the straight walk there keeps to the way (straight_walk); else the
+        middle of the next place on the way. None when there is no way there."""
         here, there = self.place_of(body), self.place_of(goal)
         if here == there:
             return goal.x, goal.y
-        if math.hypot(goal.x - body.x, goal.y - body.y) < DIRECT_RANGE and self.world.line_clear(
-                (body.x, body.y, body.z + STEP_HEIGHT + 0.05), (goal.x, goal.y, goal.z + STEP_HEIGHT + 0.05)):
+        if (math.hypot(goal.x - body.x, goal.y - body.y) < DIRECT_RANGE and self.straight_walk(body, goal)
+                and self.world.line_clear((body.x, body.y, body.z + STEP_HEIGHT + 0.05),
+                                          (goal.x, goal.y, goal.z + STEP_HEIGHT + 0.05))):
             return goal.x, goal.y
         to = self.next_place(self.field(there), here)
         return None if to is None else (to[1] + 0.5, to[2] + 0.5)
+
+    def straight_walk(self, body, goal):
+        """True if walking straight from `body` to `goal` (a body) keeps to the graph's moves and ends on its floor:
+        not off the side of stairs onto the floor below it (the air above it is clear, so line_clear lets that
+        through), and not through a barricade's boards (nothing to break on the way)."""
+        self.refresh()
+        here, there = self.place_of(body), self.place_of(goal)
+        if not self.is_place(here):
+            return False
+        return _straight(self.dest, self.step, MOVE_ARRAY, here[0], body.x, body.y, goal.x, goal.y, there[0])
 
 
 @njit(cache=True)
@@ -221,6 +232,16 @@ def _land(span_on, wall_on, floor_plane, open_at, s, cx, cy, dx, dy):
 
 
 @njit(cache=True)
+def _drops(floor_plane, s, cx, cy, dx, dy, to):
+    """True if moving (dx, dy) one cell from floor s of (cx, cy) onto floor `to` falls: it lands more than a step below
+    where it leaves."""
+    fx, tx = _edge(dx)
+    fy, ty = _edge(dy)
+    return (plane_z(floor_plane, to, cx + dx, cy + dy, tx, ty)
+            < plane_z(floor_plane, s, cx, cy, fx, fy) - STEP_HEIGHT - EPS)
+
+
+@njit(cache=True)
 def _build(span_on, wall_on, blocked, pane_block, mover_block, cost, barrier, team, has_barriers, floor_plane,
            ceil_plane, height, moves):
     """The graph (see Pathing): (open_at, dest, step)."""
@@ -241,16 +262,45 @@ def _build(span_on, wall_on, blocked, pane_block, mover_block, cost, barrier, te
                 for k in range(8):
                     dx, dy = moves[k, 0], moves[k, 1]
                     if dx != 0 and dy != 0:
-                        # (both sides of a diagonal must be passable: no cutting corners; the straight moves are 0-3)
+                        # (both sides of a diagonal must be passable, and not a drop: no cutting corners, nor across
+                        # the corner of a ledge or of the side of stairs; the straight moves are 0-3)
                         side_x = 0 if dx > 0 else 1
                         side_y = 2 if dy > 0 else 3
                         if dest[s, cy, cx, side_x] < 0 or dest[s, cy, cx, side_y] < 0:
+                            continue
+                        if (_drops(floor_plane, s, cx, cy, dx, 0, dest[s, cy, cx, side_x])
+                                or _drops(floor_plane, s, cx, cy, 0, dy, dest[s, cy, cx, side_y])):
                             continue
                     to = _land(span_on, wall_on, floor_plane, open_at, s, cx, cy, dx, dy)
                     if to >= 0:
                         dest[s, cy, cx, k] = to
                         step[s, cy, cx, k] = moves[k, 2] + cost[to, cy + dy, cx + dx]   # (more through a barricade)
     return open_at, dest, step
+
+
+STRAIGHT_STEP = 0.05                            # cells between the points along a straight walk looked at
+
+
+@njit(cache=True)
+def _straight(dest, step, moves, s, ax, ay, bx, by, to_s):
+    """Pathing.straight_walk, compiled: from floor s at (ax, ay), each cell the line to (bx, by) enters is a move out
+    of the last (a diagonal where it crosses a corner) at no more than the move's own cost, and it ends on floor
+    to_s of the cell of (bx, by)."""
+    cx, cy = int(math.floor(ax)), int(math.floor(ay))
+    n = max(1, int(math.ceil(math.hypot(bx - ax, by - ay) / STRAIGHT_STEP)))
+    for i in range(1, n + 1):
+        nx = int(math.floor(ax + (bx - ax) * i / n))
+        ny = int(math.floor(ay + (by - ay) * i / n))
+        if nx == cx and ny == cy:
+            continue
+        k = -1
+        for m in range(8):
+            if moves[m, 0] == nx - cx and moves[m, 1] == ny - cy:
+                k = m
+        if k < 0 or dest[s, cy, cx, k] < 0 or step[s, cy, cx, k] > moves[k, 2]:
+            return False
+        s, cx, cy = dest[s, cy, cx, k], nx, ny
+    return s == to_s
 
 
 @njit(cache=True)
