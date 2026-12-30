@@ -184,6 +184,8 @@ def _trace_pixel(fb, zb, x, y, px, py, eye_z, eye_span, dx, dy, dz,
             tx = int((wx - math.floor(wx)) * tsize) & tmask
             ty = int((wy - math.floor(wy)) * tsize) & tmask
             tex = floor_tex[s, cy, cx] if on_floor else ceil_tex[s, cy, cx]
+            if tex < 0:                                             # open sky: no ceiling here
+                break                                               # (the background, at no depth)
             shade = _shade(t, fog_dist)
             red, green, blue = _fetch(textures, tex, tx, ty, shade)
             depth = t
@@ -235,6 +237,8 @@ def _trace_pixel(fb, zb, x, y, px, py, eye_z, eye_span, dx, dy, dz,
                     break
             if (not below_a_floor) and _walled(wall_on, nx, ny):
                 tex = wall_tex[ny, nx]                              # a wall hanging above the room below
+            if tex < 0:
+                break                                               # above open sky there is only more sky
             red, green, blue = _fetch_over(textures, tex, own, wtx, _wall_ty(z1, tsize), shade)
             depth = t1
             break

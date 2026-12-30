@@ -112,6 +112,36 @@ def test_texture_layers_paint_floor_and_ceiling_tiles(ed):
     assert ed.level.grids["ceil_tex"][4][4] == DEFAULTS["ceil_tex"]
 
 
+def test_the_ceiling_layers_sky_brush_paints_open_sky_and_pick_and_the_atlas_switch_it(ed):
+    from mapfile import SKY
+    from world import World
+    ed.do("layer:ceil_tex")
+    ed.do("sky")
+    assert ed.sky_brush
+    click(ed, 4, 4)
+    assert ed.level.grids["ceil_tex"][4][4] == SKY
+    ed.do("tool:fill")
+    click(ed, 6, 6)                                             # (fill paints sky too)
+    assert ed.level.grids["ceil_tex"][8][8] == SKY
+    assert World(ed.level, 16).ceil_tex[0, 4, 4] == -1
+    ed.draw(pygame.display.get_surface())
+    ed.atlas_drag = ((2, 0), (2, 0))
+    ed.finish_atlas_drag()                                      # a tile picked: back to tiles
+    assert not ed.sky_brush
+    ed.do("tool:pick")
+    click(ed, 4, 4)
+    assert ed.sky_brush                                         # Pick on open sky picks the Sky brush
+
+
+def test_ceilings_can_be_painted_well_above_8(ed):
+    ed.do("layer:ceil_h")
+    ed.value["ceil_h"] = 20.0
+    ed.do("val+")
+    assert ed.value["ceil_h"] == 20.25
+    click(ed, 4, 4)
+    assert ed.level.grids["ceil_h"][4][4] == 20.25
+
+
 def test_height_layers_paint_adjust_pick_and_fill(ed):
     ed.do("layer:floor_h")
     key(ed, pygame.K_RIGHTBRACKET)              # brush 0.5 -> 0.75

@@ -82,6 +82,15 @@ def _wall(cb, db, z_low, z_high, top, bot, t, tx, tex, own, band_low, band_high,
 
 
 @njit(cache=True)
+def _sky(cb, db, r0, r1, bg):
+    """Samples r0..r1 of open sky (a ceiling of tile -1): the background, at no depth (nothing is there)."""
+    for r in range(r0, r1):
+        for c in range(3):
+            cb[r, c] = bg[c]
+        db[r] = 1e9
+
+
+@njit(cache=True)
 def _surface(cb, db, r0, r1, m_near, m_far, t0, t1, px, py, rdx, rdy, tex, line, textures, fog_dist):
     """Samples r0..r1 of a floor or ceiling that runs from slope m_near (distance t0) to m_far (t1). Along a plane
     1 / distance changes linearly with the slope, which gives perspective-correct texturing."""
@@ -204,7 +213,9 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
             # ceiling: from its near edge (zc0 at t0) to its far edge (zc1 at t1)
             r0 = top if first else max(int(math.ceil(_pos(zc0, t0, eye_z, line))), top)
             r1 = min(int(math.ceil(_pos(zc1, t1, eye_z, line))), bot)
-            if r1 > r0:
+            if r1 > r0 and ceil_tex[s, cy, cx] < 0:
+                _sky(cb, db, r0, r1, bg)                        # open sky: no ceiling here
+            elif r1 > r0:
                 _surface(cb, db, r0, r1, (zc0 - eye_z) / t0, (zc1 - eye_z) / t1, t0, t1, px, py, rdx, rdy,
                          ceil_tex[s, cy, cx], line, textures, fog_dist)
 
@@ -254,6 +265,10 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
             if cur < zc1:
                 if inside and _walled(wall_on, nx, ny):
                     tex_above = wall_tex[ny, nx]
+                if tex_above < 0:                           # above open sky there is only more sky
+                    r0, r1 = _rows(zc1, cur, t1, eye_z, line, top, bot)
+                    _sky(cb, db, r0, r1, bg)
+                    continue
                 _wall(cb, db, cur, zc1, top, bot, t1, wtx, tex_above, own, band_low, band_high, side_shade, eye_z,
                       line, textures, fog_dist)
 

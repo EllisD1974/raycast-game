@@ -24,7 +24,9 @@ cells where you give it a room; between two floors lies solid material (the floo
     floor_h       floor height
     ceil_h        ceiling height
     floor_tex     tile id of the floor (also the riser of steps up to it)
-    ceil_tex      tile id of the ceiling (also the drop where a ceiling gets lower)
+    ceil_tex      tile id of the ceiling (also the drop where a ceiling gets lower); SKY (0) for open sky: no
+                  ceiling is drawn there, only the sky, and above it there is only more sky (the ceiling's height
+                  still stops jumps and bullets)
     ramp          0 = none, else the direction the floor rises: 1 east, 2 west, 3 south, 4 north
     site          0 = none, else the bomb site the floor belongs to (bomb defusal): 1 A, 2 B. The bomb can be
                   planted standing on it. 3 (HILL_SITE): the capture point of King of the Hill. 4 / 5
@@ -59,6 +61,7 @@ MAX_NAME_LENGTH = 24
 MIN_WALL_GAP = 0.05             # a wall this close to the ceiling is just a full-height wall
 
 SPAN_LAYERS = ("floor_tex", "ceil_tex", "floor_h", "ceil_h", "ramp", "site")
+SKY = 0                                                         # the ceil_tex of open sky (tile ids start at 1)
 SITE_NAMES = {1: "A", 2: "B", 3: "Hill", 4: "Barrier 1", 5: "Barrier 2"}    # values of the site layer (0: none)
 BOMB_SITES = (1, 2)                                             # ... where the bomb can be planted
 HILL_SITE = 3                                                   # ... King of the Hill's capture point

@@ -414,3 +414,44 @@ def test_a_pane_on_the_floor_above_shows_only_on_that_floor(which):
     seen = draw(2.0, 1)
     yellow = (seen[..., 0] > 100) & (seen[..., 1] > 100) & (seen[..., 2] < 60)     # (yellow, dimmed by fog)
     assert yellow.any() and not np.array_equal(seen, upstairs)  # floor 2 sees the boards
+
+
+@pytest.mark.parametrize("which", ["level", "tilt", "pitch"])
+def test_open_sky_draws_the_background_with_nothing_in_the_depth_picture(which):
+    """A ceiling of SKY is not drawn: looking up into it shows the background, and nothing is there (depth 1e9).
+    Above a sky cell's ceiling there is only more sky, never the ceiling tile of a lower room beside it."""
+    import raykernel
+    import raypitch
+    import raytilt
+    from constants import FOG_DIST, MAX_DEPTH
+    from mapfile import SKY
+    from renderer import BACKGROUND
+    textures = flat_textures()
+    level = Level.blank(16, 16)
+    for x in range(1, 15):
+        for y in range(1, 15):
+            level.set("ceil_h", x, y, 1.5)
+            if x >= 6:
+                level.set("ceil_tex", x, y, SKY)                # the far side of the room: open to the sky
+                level.set("ceil_h", x, y, 1.2)                  # (lower: its sky shows above the near room's)
+    world = World(level, 16)
+    assert world.ceil_tex[0, 8, 8] == -1 and world.ceil_tex[0, 8, 3] == CEILING
+    renderer = Renderer(textures)
+    fb, depth = np.zeros((WIDTH, HEIGHT, 3), np.uint8), np.zeros((WIDTH, HEIGHT), np.float32)
+    if which == "level":
+        raykernel.render_scene_depth(fb, depth, 3.5, 8.5, 0.5, 0, 1.0, 0.0, 0.0, renderer.half_fov_tan,
+                                     HEIGHT / 2 + 150, renderer.focal, *scene_of(world), renderer.textures, MAX_DEPTH,
+                                     FOG_DIST, BACKGROUND)                 # (the horizon low: looking up)
+    else:
+        args = (3.5, 8.5, 0.5, 0, 1.0, 0.0, 0.5, renderer.focal, *scene_of(world), renderer.textures, MAX_DEPTH,
+                FOG_DIST, BACKGROUND)
+        if which == "tilt":
+            raytilt.render_scene_tilt(fb, depth, *args, raytilt.TiltScratch())
+        else:
+            raypitch.render_scene_pitch(fb, depth, *args, raypitch.skip_blocks(*scene_of(world)[:5]))
+    middle = fb[WIDTH // 2]                                     # the column straight ahead, top to bottom
+    sky = (middle == BACKGROUND).all(axis=1)
+    assert sky.any() and (depth[WIDTH // 2][sky] >= 1e8).all()
+    blue = (middle[:, 2] > 60) & (middle[:, 0] < 30) & (middle[:, 1] < 30)
+    assert blue[0]                                              # the near room's own ceiling, overhead
+    assert sky[np.argmin(blue)]                                 # ... and past its edge, straight into the sky

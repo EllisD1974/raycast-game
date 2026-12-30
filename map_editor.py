@@ -270,7 +270,7 @@ from constants import FOV_DEG, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIG
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, MAX_REPEAT_LEVEL, LEVEL_TINTS, PunchLevel, POWA_BOOST, SCOPE_ZOOM, ZONE_MULT, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, MAX_REPEAT_LEVEL, LEVEL_TINTS, PunchLevel, POWA_BOOST, SCOPE_ZOOM, ZONE_MULT, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, SKY, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -343,8 +343,9 @@ MIN_SPAN = PLAYER_HEIGHT + 0.1                  # smallest room the editor creat
 SLAB = 0.25                                     # thickness of the slab between the floors
 HEIGHT_RANGE = {"floor_h": (-1.0, 3.0), "ceil_h": (0.0, 5.0),
                 "wall_h": (0.0, 3.0)}           # color scale of the height views
-VALUE_LIMITS = {"floor_h": (-4.0, 8.0), "ceil_h": (-4.0, 8.0),
+VALUE_LIMITS = {"floor_h": (-4.0, 64.0), "ceil_h": (-4.0, 64.0),
                 "wall_h": (VALUE_STEP, 8.0)}    # a wall height of 0 would mean "full": erase for that
+SKY_CELL = (120, 170, 230)                      # a cell of open sky on the CeilTex layer
 WALL_FULL = (150, 70, 60)                       # color of a full-height wall on the WallH layer
 SHORT_WALL = (90, 220, 230)                     # the bar on a short wall (and its key icon)
 
@@ -758,6 +759,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.value = {}                         # height brush per stored grid; see brush()
         self.ramp_dir = 1
         self.site_brush = 1                     # what the Sites layer paints (1 bomb site A, 2 B, HILL_SITE the hill)
+        self.sky_brush = False                  # the CeilTex layer paints open sky (SKY) instead of the selected tile
         self.stair_step = 0.25
         self.atlas_drag = None                  # (start_cell, current_cell) while dragging
         self.atlas_pan = False                  # middle-drag / Space+drag in the zoomed atlas
@@ -3437,6 +3439,10 @@ class Editor(LogicEditor, ThrowablesEditor):
                      ("val", f"value {fmt(self.brush(self.gname()))}" if typed is None else typed, "val_type")]
         elif self.layer == "ramp":
             row2 += [("btn", "Rotate(R)", "dir"), ("txt", f"rises {RAMP_NAMES[self.ramp_dir]}", ACCENT)]
+        elif self.layer == "ceil_tex":
+            row2 += [("btn", "Sky: on" if self.sky_brush else "Sky: off", "sky"),
+                     ("txt", "paints open sky: no ceiling, the sky above" if self.sky_brush
+                      else "paints the selected tile (Sky: open sky instead)", ACCENT if self.sky_brush else DIM)]
         elif self.layer == "site":
             row2 += [("btn", "A / B / Hill / Barrier (R)", "dir"),
                      ("txt", f"paints {SITE_BRUSHES[self.site_brush]}", ACCENT), ("txt", "erase (E) clears", DIM)]
@@ -3638,7 +3644,10 @@ class Editor(LogicEditor, ThrowablesEditor):
         return self.sheet_base + row * self.atlas_cols + col
 
     def stamp(self):
-        """[(dx, dy, map_id)] for the selection, relative to its bounding box's top-left."""
+        """[(dx, dy, map_id)] for the selection, relative to its bounding box's top-left (the CeilTex layer's Sky
+        brush: one cell of SKY)."""
+        if self.layer == "ceil_tex" and self.sky_brush:
+            return [(0, 0, SKY)]
         points = [(i % self.atlas_cols, i // self.atlas_cols, i + 1) for i in sorted(self.selection)]
         if not points:
             return []
@@ -3646,7 +3655,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         return [(x - min_x, y - min_y, tile_id) for x, y, tile_id in points]
 
     def primary_id(self):
-        """Map id used by single-tile tools (fill, border): the first selected tile."""
+        """Map id used by single-tile tools (fill, border): the first selected tile (or SKY, the Sky brush)."""
+        if self.layer == "ceil_tex" and self.sky_brush:
+            return SKY
         return min(self.selection) + 1 if self.selection else 1
 
     def brush_value(self):
@@ -4705,6 +4716,8 @@ class Editor(LogicEditor, ThrowablesEditor):
         if self.edits_wall_ceiling(*cell):
             value = self.level.wall_ceiling(*cell)                      # the ceiling over the wall, as it is now
         if self.layer in STAMP_LAYERS:
+            if self.layer == "ceil_tex":
+                self.sky_brush = value == SKY                   # (Pick on open sky picks the Sky brush)
             if value > 0:
                 self.selection = {min(value, len(self.tiles)) - 1}
                 self.follow_selection()
@@ -4795,6 +4808,7 @@ class Editor(LogicEditor, ThrowablesEditor):
     def finish_atlas_drag(self):
         picked, ctrl = self.drag_indices(), bool(self.mods() & pygame.KMOD_CTRL)
         single = self.atlas_drag[0] == self.atlas_drag[1]
+        self.sky_brush = False                          # (a tile picked: the Sky brush is off)
         if not ctrl:
             self.selection = picked
         elif single and picked <= self.selection:
@@ -5047,6 +5061,10 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.say(f"Painting {SITE_BRUSHES[self.site_brush]}")
         elif action == "dir":
             self.ramp_dir = self.ramp_dir % 4 + 1
+        elif action == "sky":
+            self.sky_brush = not self.sky_brush
+            self.say("CeilTex paints open sky: no ceiling is drawn there, and above it only sky" if self.sky_brush
+                     else "CeilTex paints the selected tile")
         elif action == "spawn_door":
             names = [""] + [d.name for d in self.level.doors]
             self.spawn_door = names[(names.index(self.spawn_door) + 1) % len(names) if self.spawn_door in names else 0]
@@ -5871,6 +5889,11 @@ class Editor(LogicEditor, ThrowablesEditor):
         g = self.gname
         if layer in ("walls", "sides"):
             pygame.draw.rect(screen, EMPTY_CELL, rect)
+        elif layer == "ceil_tex" and grids[g()][y][x] == SKY:
+            pygame.draw.rect(screen, SKY_CELL, rect)                    # open sky
+            if self.zoom >= 18:
+                label = self.small.render("sky", True, (20, 30, 60))
+                screen.blit(label, label.get_rect(center=rect.center))
         elif layer in ("floor_tex", "ceil_tex"):
             screen.blit(self.tile_surface(grids[g()][y][x] - 1), rect)
         else:

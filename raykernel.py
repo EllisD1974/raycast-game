@@ -109,6 +109,14 @@ def _wall(fb, zb, x, z_low, z_high, ytop, ybot, t, tx, tex, shade, eye_z, horizo
 
 
 @njit(cache=True)
+def _sky(fb, x, r0, r1, bg):
+    """Rows r0..r1 of open sky (a ceiling of tile -1): the background, with nothing in the depth picture there."""
+    for r in range(max(r0, 0), min(r1, fb.shape[1])):
+        for c in range(3):
+            fb[x, r, c] = bg[c]
+
+
+@njit(cache=True)
 def _wall_over(fb, zb, x, z_low, z_high, ytop, ybot, t, tx, tex, own, shade, eye_z, horizon, focal, textures):
     """A wall strip (see _wall) of tile `own` laid over tile `tex`: where `own` is transparent the wall shows
     through, and where it is partly transparent the two mix."""
@@ -315,7 +323,9 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
             # ceiling: rows between the near edge (yc0) and the far edge (yc1)
             r0 = max(int(math.ceil(yc0)), ytop)
             r1 = min(int(math.ceil(yc1)), ybot)
-            if r1 > r0:
+            if r1 > r0 and ceil_tex[s, cy, cx] < 0:
+                _sky(fb, x, r0, r1, bg)                         # open sky: no ceiling here
+            elif r1 > r0:
                 _surface(fb, zb, x, r0, r1, yc0, yc1, t0, t1, px, py, rdx, rdy,
                          ceil_tex[s, cy, cx], textures, fog_dist)
 
@@ -372,6 +382,10 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
             if cur < zc1:                # solid above the last span: the drop under a ceiling
                 if inside and _walled(wall_on, nx, ny):      # a wall above this floor: its side shows
                     tex_above = wall_tex[ny, nx]
+                if tex_above < 0:                           # above open sky there is only more sky
+                    _sky(fb, x, max(int(math.ceil(_proj(zc1, t1, eye_z, horizon, focal))), ytop),
+                         min(int(math.ceil(_proj(cur, t1, eye_z, horizon, focal))), ybot), bg)
+                    continue
                 _wall_side(fb, zb, x, cur, zc1, ytop, ybot, t1, wtx, tex_above, own, band_low, band_high, shade,
                            eye_z, horizon, focal, textures)
 

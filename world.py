@@ -6,7 +6,7 @@ import numpy as np
 from numba import njit
 
 from constants import STEP_HEIGHT
-from mapfile import BARRIER_SITES, SIDE_LAYERS, SIDES, grid_name, side_band
+from mapfile import BARRIER_SITES, SIDE_LAYERS, SIDES, SKY, grid_name, side_band
 from raykernel import plane_z
 
 EPS = 1e-6
@@ -48,7 +48,8 @@ class World:
             self.ceil_plane[s, :, :, 0] = np.array(level.grids[grid_name("ceil_h", s)], np.float32)
             self.span_on[s] = [[level.span_present(s, x, y) for x in range(w)] for y in range(h)]
             self.floor_tex[s] = tile_index(level.grids[grid_name("floor_tex", s)])
-            self.ceil_tex[s] = tile_index(level.grids[grid_name("ceil_tex", s)])
+            ceiling = np.array(level.grids[grid_name("ceil_tex", s)])
+            self.ceil_tex[s] = np.where(ceiling == SKY, -1, tile_index(ceiling))      # (-1: open sky)
         self.solid = (np.array(level.grids["walls"]) != 0).astype(np.uint8)   # what the renderer stops at
         self.wall_tex = tile_index(level.grids["walls"])
         # What each wall shows on its north, east, south and west side.
