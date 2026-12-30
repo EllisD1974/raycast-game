@@ -34,6 +34,10 @@ import math
 import numpy as np
 from numba import njit, prange
 
+import kernel_cache
+
+kernel_cache.check()                    # (before any kernel runs: a cache made from other source is emptied)
+
 MIN_SHADE = 0.2
 SIDE_SHADE = 0.7        # walls facing along y are darker than those facing along x
 EPS = 1e-6
@@ -49,6 +53,18 @@ SOFT_HALF = 40.0        # a soft sprite more pixels tall than this is drawn at h
 def plane_z(planes, s, cx, cy, fx, fy):
     """Height of span s's plane in cell (cx, cy) at local coordinates fx, fy in [0, 1]."""
     return planes[s, cy, cx, 0] + planes[s, cy, cx, 1] * fx + planes[s, cy, cx, 2] * fy
+
+
+@njit(cache=True)
+def _room_beyond(span_on, wall_on, floor_plane, ceil_plane, nx, ny, fx, fy, z_low, z_high):
+    """True if cell (nx, ny) has an open room (on a floor no wall fills) between heights z_low and z_high, at
+    (fx, fy) in it: a ray from a floor that a wall fills there can still see into it, over the wall's top (the top
+    of stairs beside a higher floor's room over a wall)."""
+    for k in range(span_on.shape[0]):
+        if (span_on[k, ny, nx] != 0 and wall_on[k, ny, nx] == 0 and plane_z(floor_plane, k, nx, ny, fx, fy) < z_high
+                and plane_z(ceil_plane, k, nx, ny, fx, fy) > z_low):
+            return True
+    return False
 
 
 @njit(cache=True)
@@ -302,13 +318,14 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
             s = cur_s[b]
             ytop = cur_top[b]
             ybot = cur_bot[b]
-            # A wall fills the cell only on the floors it was painted on.
-            next_solid = (not inside) or wall_on[s, ny, nx] != 0
-
             zf0 = plane_z(floor_plane, s, cx, cy, e0x, e0y)
             zf1 = plane_z(floor_plane, s, cx, cy, e1x, e1y)
             zc0 = plane_z(ceil_plane, s, cx, cy, e0x, e0y)
             zc1 = plane_z(ceil_plane, s, cx, cy, e1x, e1y)
+            # A wall fills the cell only on the floors it was painted on; over its top a higher floor's room shows.
+            walled_here = inside and wall_on[s, ny, nx] != 0
+            next_solid = (not inside) or (walled_here and not _room_beyond(
+                span_on, wall_on, floor_plane, ceil_plane, nx, ny, nfx, nfy, zf1, zc1))
             yf0 = _proj(zf0, t0, eye_z, horizon, focal)
             yf1 = _proj(zf1, t1, eye_z, horizon, focal)
             yc0 = _proj(zc0, t0, eye_z, horizon, focal)
@@ -339,16 +356,17 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
             cur = zf1                    # everything below `cur` is already accounted for
             tex_above = 0
             for k in range(nspans):      # spans of the next cell, lowest first
-                if span_on[k, ny, nx] == 0:
+                if span_on[k, ny, nx] == 0 or wall_on[k, ny, nx] != 0:
                     continue
                 zfn = plane_z(floor_plane, k, nx, ny, nfx, nfy)
                 zcn = plane_z(ceil_plane, k, nx, ny, nfx, nfy)
                 tex_above = ceil_tex[k, ny, nx]
                 if zcn <= cur:
                     continue             # this span lies entirely below what is left
-                if zfn > cur:            # solid below it: riser or slab side, up to its floor
+                if zfn > cur:            # solid below it: riser or slab side (or the wall under it), up to its floor
                     top = min(zfn, zc1)
-                    _wall_side(fb, zb, x, cur, top, ytop, ybot, t1, wtx, floor_tex[k, ny, nx], own, band_low,
+                    _wall_side(fb, zb, x, cur, top, ytop, ybot, t1, wtx,
+                               wall_tex[ny, nx] if walled_here else floor_tex[k, ny, nx], own, band_low,
                                band_high, shade, eye_z, horizon, focal, textures)
                     cur = top
                     if cur >= zc1:

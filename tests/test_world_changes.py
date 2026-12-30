@@ -226,3 +226,49 @@ def test_a_door_under_a_wall_on_the_floor_above_leaves_that_walls_look_alone():
     assert world.wall_sides[5, 8, 0, 1:].tolist() == [0.0, 1.0]
     world.open_cells(DOOR, 0)
     assert np.array_equal(world.wall_tex, before[0]) and np.array_equal(world.wall_sides, before[1])
+
+
+# ------------------------------------------------------------------ the top of stairs beside a room over a wall
+
+def stair_top_beside_a_room_over_a_wall():
+    """Floor 2 (3.0 to 4.75) over cells x >= 8, on a ground floor wall at x = 8 (a doorway upstairs, its ground
+    floor walled up); at x = 7 the ground floor is raised to 3.0 (the top of stairs) under a tall ceiling."""
+    level = Level.blank(20, 12, floors=2)
+    for y in range(1, 11):
+        level.set("ceil_h", 7, y, 8.0)
+        level.set("floor_h", 7, y, 3.0)
+        for x in range(8, 19):
+            level.set("floor_h2", x, y, 3.0)
+            level.set("ceil_h2", x, y, 4.75)
+            level.set("ceil_h", x, y, 2.75)
+        level.set("walls", 8, y, 1)
+        level.set_wall_floors(8, y, 0b01)                       # the ground floor only
+    return level
+
+
+def test_from_the_top_of_stairs_a_mover_steps_onto_the_room_over_a_wall_and_back():
+    world = World(stair_top_beside_a_room_over_a_wall(), 64)
+    for view in (world, world.for_enemies()):
+        assert view.span_at(8.5, 5.5, 3.0, current=0) == 1          # over the wall's top, onto floor 2
+        assert view.span_at_slowly(8.5, 5.5, 3.0, current=0) == 1
+        assert view.span_at(8.5, 5.5, 3.0, current=1) == 1
+        assert view.span_at(7.5, 5.5, 3.0, current=1) == 0          # and back onto the stairs
+        assert view.span_at(8.5, 5.5, 0.0, current=0) == -1         # (from the ground below: the wall)
+
+
+def test_a_mover_on_floor_2_does_not_drop_through_a_wall_that_fills_floor_2_into_the_room_below():
+    level = two_floors()
+    for y in range(1, 11):
+        level.set("walls", 8, y, 1)
+        level.set_wall_floors(8, y, 0b10)                       # floor 2 only: open under it
+    world = World(level, 64)
+    assert world.span_at(8.5, 5.5, 1.5, current=1) == -1
+    assert world.span_at_slowly(8.5, 5.5, 1.5, current=1) == -1
+    assert world.span_at(8.5, 5.5, 0.0, current=0) == 0         # (the ground floor walks under it)
+
+
+def test_enemies_find_their_way_from_the_top_of_stairs_into_the_room_over_a_wall():
+    from pathing import Pathing
+    world = World(stair_top_beside_a_room_over_a_wall(), 64)
+    paths = Pathing(world.for_enemies(), 1.0)
+    assert paths.next_place(paths.field((1, 10, 5)), (0, 7, 5)) == (1, 8, 5)

@@ -26,7 +26,8 @@ import math
 import numpy as np
 from numba import njit, prange
 
-from raykernel import EPS, MAX_BRANCHES, MAX_PANES, SIDE_SHADE, _clamp01, _shade, _walled, plane_z, side_of
+from raykernel import (EPS, MAX_BRANCHES, MAX_PANES, SIDE_SHADE, _clamp01, _room_beyond, _shade, _walled, plane_z,
+                       side_of)
 
 
 @njit(cache=True, inline="always")
@@ -197,12 +198,13 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
             s = cur_s[b]
             top = cur_top[b]
             bot = cur_bot[b]
-            next_solid = (not inside) or wall_on[s, ny, nx] != 0
-
             zf0 = plane_z(floor_plane, s, cx, cy, e0x, e0y)
             zf1 = plane_z(floor_plane, s, cx, cy, e1x, e1y)
             zc0 = plane_z(ceil_plane, s, cx, cy, e0x, e0y)
             zc1 = plane_z(ceil_plane, s, cx, cy, e1x, e1y)
+            walled_here = inside and wall_on[s, ny, nx] != 0       # (over its top a higher room shows: raykernel)
+            next_solid = (not inside) or (walled_here and not _room_beyond(
+                span_on, wall_on, floor_plane, ceil_plane, nx, ny, nfx, nfy, zf1, zc1))
 
             # floor: from its far edge (zf1 at t1) to its near edge (zf0 at t0)
             r0 = max(int(math.ceil(_pos(zf1, t1, eye_z, line))), top)
@@ -228,7 +230,7 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
             cur = zf1
             tex_above = 0
             for k in range(nspans):
-                if span_on[k, ny, nx] == 0:
+                if span_on[k, ny, nx] == 0 or wall_on[k, ny, nx] != 0:
                     continue
                 zfn = plane_z(floor_plane, k, nx, ny, nfx, nfy)
                 zcn = plane_z(ceil_plane, k, nx, ny, nfx, nfy)
@@ -237,7 +239,8 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
                     continue
                 if zfn > cur:
                     hi = min(zfn, zc1)
-                    _wall(cb, db, cur, hi, top, bot, t1, wtx, floor_tex[k, ny, nx], own, band_low, band_high,
+                    _wall(cb, db, cur, hi, top, bot, t1, wtx,
+                          wall_tex[ny, nx] if walled_here else floor_tex[k, ny, nx], own, band_low, band_high,
                           side_shade, eye_z, line, textures, fog_dist)
                     cur = hi
                     if cur >= zc1:

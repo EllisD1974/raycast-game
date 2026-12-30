@@ -455,3 +455,30 @@ def test_open_sky_draws_the_background_with_nothing_in_the_depth_picture(which):
     blue = (middle[:, 2] > 60) & (middle[:, 0] < 30) & (middle[:, 1] < 30)
     assert blue[0]                                              # the near room's own ceiling, overhead
     assert sky[np.argmin(blue)]                                 # ... and past its edge, straight into the sky
+
+
+@pytest.mark.parametrize("which", ["level", "tilt", "pitch"])
+def test_from_the_top_of_stairs_the_room_over_a_wall_is_seen_into_not_a_wall(which):
+    """Standing on the ground floor's stair top beside a ground floor wall with floor 2's room on it, at the same
+    height, the view goes over the wall's top into that room (as a mover walks into it), not into a wall."""
+    import raykernel
+    import raypitch
+    import raytilt
+    from constants import FOG_DIST, MAX_DEPTH
+    from renderer import BACKGROUND
+    from test_world_changes import stair_top_beside_a_room_over_a_wall
+    world = World(stair_top_beside_a_room_over_a_wall(), 16)
+    renderer = Renderer(flat_textures())
+    fb, depth = np.zeros((WIDTH, HEIGHT, 3), np.uint8), np.zeros((WIDTH, HEIGHT), np.float32)
+    if which == "level":
+        raykernel.render_scene_depth(fb, depth, 7.5, 5.5, 3.6, 0, 1.0, 0.0, 0.0, renderer.half_fov_tan, HEIGHT / 2,
+                                     renderer.focal, *scene_of(world), renderer.textures, MAX_DEPTH, FOG_DIST,
+                                     BACKGROUND)
+    else:
+        args = (7.5, 5.5, 3.6, 0, 1.0, 0.0, 0.1, renderer.focal, *scene_of(world), renderer.textures, MAX_DEPTH,
+                FOG_DIST, BACKGROUND)
+        if which == "tilt":
+            raytilt.render_scene_tilt(fb, depth, *args, raytilt.TiltScratch())
+        else:
+            raypitch.render_scene_pitch(fb, depth, *args, raypitch.skip_blocks(*scene_of(world)[:5]))
+    assert depth[WIDTH // 2, HEIGHT // 2] > 5.0                     # straight ahead: the room's far wall, at 19

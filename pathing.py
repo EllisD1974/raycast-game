@@ -186,7 +186,7 @@ def _edge(d):
 
 
 @njit(cache=True)
-def _land(span_on, floor_plane, open_at, s, cx, cy, dx, dy):
+def _land(span_on, wall_on, floor_plane, open_at, s, cx, cy, dx, dy):
     """The floor a body on floor s of (cx, cy) lands on moving (dx, dy) one cell, or -1 if it cannot (see
     Pathing: the floor it keeps or steps up or down onto at the edge between the cells, as World.span_at picks it)."""
     floors, h, w = span_on.shape
@@ -213,6 +213,10 @@ def _land(span_on, floor_plane, open_at, s, cx, cy, dx, dy):
     if first < 0:
         return -1
     to = keep if keep >= 0 else (continuing if continuing >= 0 else first)
+    if wall_on[s, ny, nx] != 0:                             # a wall fills this floor there: only onto its top
+        to = continuing                                     # (a higher floor about at this height; World.span_at)
+        if to <= s or plane_z(floor_plane, to, nx, ny, tx, ty) < z - STEP_HEIGHT - EPS:
+            return -1
     return to if open_at[to, ny, nx] else -1
 
 
@@ -242,7 +246,7 @@ def _build(span_on, wall_on, blocked, pane_block, mover_block, cost, barrier, te
                         side_y = 2 if dy > 0 else 3
                         if dest[s, cy, cx, side_x] < 0 or dest[s, cy, cx, side_y] < 0:
                             continue
-                    to = _land(span_on, floor_plane, open_at, s, cx, cy, dx, dy)
+                    to = _land(span_on, wall_on, floor_plane, open_at, s, cx, cy, dx, dy)
                     if to >= 0:
                         dest[s, cy, cx, k] = to
                         step[s, cy, cx, k] = moves[k, 2] + cost[to, cy + dy, cx + dx]   # (more through a barricade)

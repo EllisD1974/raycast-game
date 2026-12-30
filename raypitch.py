@@ -205,23 +205,24 @@ def _trace_pixel(fb, zb, x, y, px, py, eye_z, eye_span, dx, dy, dz,
         shade = _shade(t1, fog_dist) * (1.0 if side == 0 else SIDE_SHADE)
         inside = 0 <= nx < mw and 0 <= ny < mh
         own = _own_tile(wall_sides, nx, ny, side_of(side, step_x, step_y), z1) if inside else -1
-        if (not inside) or wall_on[s, ny, nx] != 0:
-            tex = wall_tex[ny, nx] if inside else 0
-            red, green, blue = _fetch_over(textures, tex, own, wtx, _wall_ty(z1, tsize), shade)
-            depth = t1
-            break
-
         nfx = _clamp01(px + dx * t1 - nx)
         nfy = _clamp01(py + dy * t1 - ny)
         found = -1
-        for k in range(nspans):
-            if span_on[k, ny, nx] == 0:
+        for k in range(nspans if inside else 0):
+            if span_on[k, ny, nx] == 0 or wall_on[k, ny, nx] != 0:
                 continue
             zfn = plane_z(floor_plane, k, nx, ny, nfx, nfy)
             zcn = plane_z(ceil_plane, k, nx, ny, nfx, nfy)
             if zfn - 1e-7 <= z1 < zcn:
                 found = k
                 break
+        # A wall fills this floor of the next cell: it is what the ray meets, unless it goes over the wall's top
+        # into a higher floor's room there.
+        if (not inside) or (wall_on[s, ny, nx] != 0 and found < 0):
+            tex = wall_tex[ny, nx] if inside else 0
+            red, green, blue = _fetch_over(textures, tex, own, wtx, _wall_ty(z1, tsize), shade)
+            depth = t1
+            break
         if found < 0:
             # Solid material between the spans: a riser under a higher floor (drawn with that floor's
             # texture), the slab between floors, or the drop under a lower ceiling.

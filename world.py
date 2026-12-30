@@ -411,12 +411,19 @@ class World:
             return -1
         return s
 
+    def onto_wall_top(self, s, current, x, y, z):
+        """A wall fills floor `current` of the cell at (x, y): the mover (feet at z) may only go onto a higher
+        floor there at about their height, which stands on the wall's top (the top of stairs beside a higher
+        floor's room over a wall), never under it into the wall."""
+        return s > current and self.floor_of(s, x, y) >= z - STEP_HEIGHT - EPS
+
     def _span_at(self, x, y, z, current=None, grounded=True):
         cx, cy = math.floor(x), math.floor(y)
         if self.is_blocked(cx, cy):
             return -1
         if current is not None and 0 <= current < self.floors and self.wall_on[current, cy, cx]:
-            return -1                   # a wall fills the cell on this floor
+            s = self._span_at(x, y, z, None, grounded)
+            return s if self.onto_wall_top(s, current, x, y, z) else -1
         reach = [s for s in range(self.span_on.shape[0] - 1, -1, -1)
                  if self.span_on[s, cy, cx] and self.floor_of(s, x, y) <= z + STEP_HEIGHT + EPS]
         if not reach:
@@ -489,8 +496,7 @@ def span_at(x, y, z, current, grounded, blocked, wall_on, span_on, floor_plane, 
     cx, cy = int(math.floor(x)), int(math.floor(y))
     if not (0 <= cx < w and 0 <= cy < h) or blocked[cy, cx] != 0:
         return -1
-    if 0 <= current < floors and wall_on[current, cy, cx] != 0:
-        return -1                       # a wall fills the cell on this floor
+    walled = 0 <= current < floors and wall_on[current, cy, cx] != 0     # a wall fills the cell on this floor
     fx, fy = x - cx, y - cy
     first = -1                          # the highest floor in reach
     keep = False                        # `current` is in reach (and, grounded, does not fall away)
@@ -521,7 +527,11 @@ def span_at(x, y, z, current, grounded, blocked, wall_on, span_on, floor_plane, 
                     inside = s
     if first < 0:
         return -1
-    if grounded:
+    if walled:                          # only onto a higher floor about at the feet: the wall's top (onto_wall_top)
+        s = continuing if grounded else (inside if inside >= 0 else first)
+        if s <= current or plane_z(floor_plane, s, cx, cy, fx, fy) < z - STEP_HEIGHT - EPS:
+            return -1
+    elif grounded:
         s = current if keep else (continuing if continuing >= 0 else first)
     elif inside_current:
         s = current
