@@ -125,3 +125,150 @@ def test_walking_at_a_speed_of_its_own():
         step(world, fast, 1, 0, 0, False, DT)
     assert math.isclose(slow.x - 3.5, 0.5, abs_tol=1e-6)
     assert math.isclose(fast.x - 3.5, MOVE_SPEED * 0.5, abs_tol=1e-6)
+
+
+# ------------------------------------------------------------------ doors on one floor
+
+def two_floors():
+    """A 20 x 12 room 1 tall, and over all of it a second floor from 1.5 to 2.5."""
+    level = Level.blank(20, 12, floors=2)
+    for y in range(12):
+        for x in range(20):
+            level.set("floor_h2", x, y, 1.5)
+            level.set("ceil_h2", x, y, 2.5)
+    return level
+
+
+def test_a_cell_closed_on_the_ground_floor_leaves_the_floor_above_open():
+    world = World(two_floors(), 64)
+    world.close_cells(DOOR, 5, floor=0)
+    assert world.wall_on[:, 5, 8].tolist() == [1, 0] and not world.blocked[5, 8]
+    assert world.span_at(8.5, 5.5, 0.0, current=0) == -1
+    assert world.span_at(8.5, 5.5, 1.5, current=1) == 1
+    assert world.is_closed(8, 5, 0) and not world.is_closed(8, 5, 1)
+
+
+def test_a_cell_closed_on_the_floor_above_leaves_the_ground_floor_open():
+    world = World(two_floors(), 64)
+    world.close_cells(DOOR, 5, floor=1)
+    assert world.wall_on[:, 5, 8].tolist() == [0, 1]
+    assert world.span_at(8.5, 5.5, 0.0, current=0) == 0 and walk(world) > 9.0
+    assert world.span_at(8.5, 5.5, 1.5, current=1) == -1
+    assert world.light_occluder[5, 8] == 0                      # (only ground floor walls stop light)
+
+
+def test_a_door_above_hangs_into_a_taller_room_below_and_opening_it_puts_the_ceiling_back():
+    level = two_floors()
+    level.grids["ceil_h"] = [[2.0] * 20 for _ in range(12)]     # the ground floor's ceiling above floor 2's floor
+    world = World(level, 64)
+    before = world.ceil_plane.copy()
+    world.close_cells(DOOR, 5, floor=1)
+    assert world.ceil_of(0, 8.5, 5.5) == 1.5                    # down to the door's base
+    world.open_cells(DOOR, 1)
+    assert np.array_equal(world.ceil_plane, before)
+
+
+def test_doors_on_both_floors_of_a_cell_open_one_at_a_time():
+    world = World(two_floors(), 64)
+    before = world.wall_on.copy()
+    world.close_cells(DOOR, 5, floor=0)
+    world.close_cells(DOOR, 7, floor=1)
+    assert world.wall_on[:, 5, 8].tolist() == [1, 1] and world.blocked[5, 8]
+    world.open_cells(DOOR, 0)
+    assert world.wall_on[:, 5, 8].tolist() == [0, 1] and world.wall_tex[5, 8] == 7
+    world.open_cells(DOOR, 1)
+    assert np.array_equal(world.wall_on, before) and not world.is_closed(8, 5)
+
+
+def test_a_door_is_on_its_own_floor_by_default_and_every_floor_when_asked():
+    from mapfile import Door
+    from zombies import apply_doors
+    level = two_floors()
+    level.doors = [Door("Low", 8, 1, 1, 10)]
+    assert Door.from_dict({"x": 8, "y": 1}).floor == 0 and not Door.from_dict({"x": 8, "y": 1}).all_floors
+    world = World(level, 64)
+    apply_doors(world, level, [False])
+    assert world.wall_on[:, 5, 8].tolist() == [1, 0]
+    level.doors = [Door("All", 8, 1, 1, 10, all_floors=True)]
+    world = World(level, 64)
+    apply_doors(world, level, [False])
+    assert world.wall_on[:, 5, 8].tolist() == [1, 1]
+    apply_doors(world, level, [True])
+    assert world.wall_on[:, 5, 8].tolist() == [0, 0]
+
+
+def test_doors_on_different_floors_may_share_cells_but_do_not_open_together(tmp_path):
+    from mapfile import Door, load_level, save_level
+    level = two_floors()
+    level.doors = [Door("Low", 8, 1, 1, 10), Door("High", 8, 1, 1, 10, floor=1), Door("Beside", 9, 1, 1, 10, floor=1)]
+    assert level.door_at(8, 5, 0) == 0 and level.door_at(8, 5, 1) == 1 and level.door_at(9, 5, 0) is None
+    assert level.door_groups() == [[0], [1, 2]]
+    assert level.door_overlaps(Door("New", 8, 3, all_floors=True))
+    assert not level.door_overlaps(Door("New", 9, 3, floor=0))
+    save_level(tmp_path / "doors.json", level)
+    loaded = load_level(tmp_path / "doors.json")
+    assert [(d.name, d.floor) for d in loaded.doors] == [("Low", 0), ("High", 1), ("Beside", 1)]
+    level.remove_floor(1)
+    assert [d.name for d in level.doors] == ["Low"]
+
+
+def test_a_door_under_a_wall_on_the_floor_above_leaves_that_walls_look_alone():
+    level = two_floors()
+    for y in range(1, 11):
+        level.set("walls", 8, y, 4)
+        level.set_wall_floors(8, y, 0b10)                       # a wall on floor 2 only, over the door
+    world = World(level, 64)
+    before = (world.wall_tex.copy(), world.wall_sides.copy())
+    world.close_cells(DOOR, 1, floor=0)
+    assert world.wall_on[:, 5, 8].tolist() == [1, 1]
+    assert world.wall_tex[5, 8] == before[0][5, 8]                  # the wall above keeps its tile
+    assert world.wall_sides[5, 8, :, 0].tolist() == [1] * 4         # the door's shows on the ground floor's heights
+    assert world.wall_sides[5, 8, 0, 1:].tolist() == [0.0, 1.0]
+    world.open_cells(DOOR, 0)
+    assert np.array_equal(world.wall_tex, before[0]) and np.array_equal(world.wall_sides, before[1])
+
+
+# ------------------------------------------------------------------ the top of stairs beside a room over a wall
+
+def stair_top_beside_a_room_over_a_wall():
+    """Floor 2 (3.0 to 4.75) over cells x >= 8, on a ground floor wall at x = 8 (a doorway upstairs, its ground
+    floor walled up); at x = 7 the ground floor is raised to 3.0 (the top of stairs) under a tall ceiling."""
+    level = Level.blank(20, 12, floors=2)
+    for y in range(1, 11):
+        level.set("ceil_h", 7, y, 8.0)
+        level.set("floor_h", 7, y, 3.0)
+        for x in range(8, 19):
+            level.set("floor_h2", x, y, 3.0)
+            level.set("ceil_h2", x, y, 4.75)
+            level.set("ceil_h", x, y, 2.75)
+        level.set("walls", 8, y, 1)
+        level.set_wall_floors(8, y, 0b01)                       # the ground floor only
+    return level
+
+
+def test_from_the_top_of_stairs_a_mover_steps_onto_the_room_over_a_wall_and_back():
+    world = World(stair_top_beside_a_room_over_a_wall(), 64)
+    for view in (world, world.for_enemies()):
+        assert view.span_at(8.5, 5.5, 3.0, current=0) == 1          # over the wall's top, onto floor 2
+        assert view.span_at_slowly(8.5, 5.5, 3.0, current=0) == 1
+        assert view.span_at(8.5, 5.5, 3.0, current=1) == 1
+        assert view.span_at(7.5, 5.5, 3.0, current=1) == 0          # and back onto the stairs
+        assert view.span_at(8.5, 5.5, 0.0, current=0) == -1         # (from the ground below: the wall)
+
+
+def test_a_mover_on_floor_2_does_not_drop_through_a_wall_that_fills_floor_2_into_the_room_below():
+    level = two_floors()
+    for y in range(1, 11):
+        level.set("walls", 8, y, 1)
+        level.set_wall_floors(8, y, 0b10)                       # floor 2 only: open under it
+    world = World(level, 64)
+    assert world.span_at(8.5, 5.5, 1.5, current=1) == -1
+    assert world.span_at_slowly(8.5, 5.5, 1.5, current=1) == -1
+    assert world.span_at(8.5, 5.5, 0.0, current=0) == 0         # (the ground floor walks under it)
+
+
+def test_enemies_find_their_way_from_the_top_of_stairs_into_the_room_over_a_wall():
+    from pathing import Pathing
+    world = World(stair_top_beside_a_room_over_a_wall(), 64)
+    paths = Pathing(world.for_enemies(), 1.0)
+    assert paths.next_place(paths.field((1, 10, 5)), (0, 7, 5)) == (1, 8, 5)

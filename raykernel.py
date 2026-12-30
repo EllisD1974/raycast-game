@@ -34,6 +34,10 @@ import math
 import numpy as np
 from numba import njit, prange
 
+import kernel_cache
+
+kernel_cache.check()                    # (before any kernel runs: a cache made from other source is emptied)
+
 MIN_SHADE = 0.2
 SIDE_SHADE = 0.7        # walls facing along y are darker than those facing along x
 EPS = 1e-6
@@ -49,6 +53,18 @@ SOFT_HALF = 40.0        # a soft sprite more pixels tall than this is drawn at h
 def plane_z(planes, s, cx, cy, fx, fy):
     """Height of span s's plane in cell (cx, cy) at local coordinates fx, fy in [0, 1]."""
     return planes[s, cy, cx, 0] + planes[s, cy, cx, 1] * fx + planes[s, cy, cx, 2] * fy
+
+
+@njit(cache=True)
+def _room_beyond(span_on, wall_on, floor_plane, ceil_plane, nx, ny, fx, fy, z_low, z_high):
+    """True if cell (nx, ny) has an open room (on a floor no wall fills) between heights z_low and z_high, at
+    (fx, fy) in it: a ray from a floor that a wall fills there can still see into it, over the wall's top (the top
+    of stairs beside a higher floor's room over a wall)."""
+    for k in range(span_on.shape[0]):
+        if (span_on[k, ny, nx] != 0 and wall_on[k, ny, nx] == 0 and plane_z(floor_plane, k, nx, ny, fx, fy) < z_high
+                and plane_z(ceil_plane, k, nx, ny, fx, fy) > z_low):
+            return True
+    return False
 
 
 @njit(cache=True)
@@ -106,6 +122,14 @@ def _wall(fb, zb, x, z_low, z_high, ytop, ybot, t, tx, tex, shade, eye_z, horizo
         ty = int(math.floor(-z * tsize)) & (tsize - 1)    # world-aligned, one repeat per unit
         _put(fb, x, r, textures, tex, tx, ty, shade)
         zb[x, r] = t
+
+
+@njit(cache=True)
+def _sky(fb, x, r0, r1, bg):
+    """Rows r0..r1 of open sky (a ceiling of tile -1): the background, with nothing in the depth picture there."""
+    for r in range(max(r0, 0), min(r1, fb.shape[1])):
+        for c in range(3):
+            fb[x, r, c] = bg[c]
 
 
 @njit(cache=True)
@@ -203,7 +227,8 @@ def _composite_panes(fb, zb, x, n, pane_t, pane_tx, pane_id, pane_zlo, pane_zhi,
 
 @njit(cache=True)
 def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
-                   floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex, ceil_tex,
+                   floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                   floor_tex, ceil_tex,
                    textures, max_dist, fog_dist, bg):
     height = fb.shape[1]
     nspans = span_on.shape[0]
@@ -293,13 +318,14 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
             s = cur_s[b]
             ytop = cur_top[b]
             ybot = cur_bot[b]
-            # A wall fills the cell only on the floors it was painted on.
-            next_solid = (not inside) or wall_on[s, ny, nx] != 0
-
             zf0 = plane_z(floor_plane, s, cx, cy, e0x, e0y)
             zf1 = plane_z(floor_plane, s, cx, cy, e1x, e1y)
             zc0 = plane_z(ceil_plane, s, cx, cy, e0x, e0y)
             zc1 = plane_z(ceil_plane, s, cx, cy, e1x, e1y)
+            # A wall fills the cell only on the floors it was painted on; over its top a higher floor's room shows.
+            walled_here = inside and wall_on[s, ny, nx] != 0
+            next_solid = (not inside) or (walled_here and not _room_beyond(
+                span_on, wall_on, floor_plane, ceil_plane, nx, ny, nfx, nfy, zf1, zc1))
             yf0 = _proj(zf0, t0, eye_z, horizon, focal)
             yf1 = _proj(zf1, t1, eye_z, horizon, focal)
             yc0 = _proj(zc0, t0, eye_z, horizon, focal)
@@ -314,7 +340,9 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
             # ceiling: rows between the near edge (yc0) and the far edge (yc1)
             r0 = max(int(math.ceil(yc0)), ytop)
             r1 = min(int(math.ceil(yc1)), ybot)
-            if r1 > r0:
+            if r1 > r0 and ceil_tex[s, cy, cx] < 0:
+                _sky(fb, x, r0, r1, bg)                         # open sky: no ceiling here
+            elif r1 > r0:
                 _surface(fb, zb, x, r0, r1, yc0, yc1, t0, t1, px, py, rdx, rdy,
                          ceil_tex[s, cy, cx], textures, fog_dist)
 
@@ -328,23 +356,24 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
             cur = zf1                    # everything below `cur` is already accounted for
             tex_above = 0
             for k in range(nspans):      # spans of the next cell, lowest first
-                if span_on[k, ny, nx] == 0:
+                if span_on[k, ny, nx] == 0 or wall_on[k, ny, nx] != 0:
                     continue
                 zfn = plane_z(floor_plane, k, nx, ny, nfx, nfy)
                 zcn = plane_z(ceil_plane, k, nx, ny, nfx, nfy)
                 tex_above = ceil_tex[k, ny, nx]
                 if zcn <= cur:
                     continue             # this span lies entirely below what is left
-                if zfn > cur:            # solid below it: riser or slab side, up to its floor
+                if zfn > cur:            # solid below it: riser or slab side (or the wall under it), up to its floor
                     top = min(zfn, zc1)
-                    _wall_side(fb, zb, x, cur, top, ytop, ybot, t1, wtx, floor_tex[k, ny, nx], own, band_low,
+                    _wall_side(fb, zb, x, cur, top, ytop, ybot, t1, wtx,
+                               wall_tex[ny, nx] if walled_here else floor_tex[k, ny, nx], own, band_low,
                                band_high, shade, eye_z, horizon, focal, textures)
                     cur = top
                     if cur >= zc1:
                         break
                 hi = min(zcn, zc1)
                 if hi - cur > EPS:       # overlap: the ray continues into span k
-                    if k == 0 and pane_tex[ny, nx] >= 0 and n_panes < MAX_PANES:
+                    if k == pane_floor[ny, nx] and pane_tex[ny, nx] >= 0 and n_panes < MAX_PANES:
                         # The next cell is a see-through wall: remember its face, over the heights
                         # the ray can reach up to the wall's top (a short wall can be seen over),
                         # and keep going. It is blended in at the end. Coming from another see-through
@@ -352,7 +381,7 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
                         # cell's top (a short pane beside a taller one).
                         face_top = min(hi, pane_top[ny, nx])
                         face_low = cur
-                        if s == 0 and pane_tex[cy, cx] >= 0:
+                        if s == pane_floor[cy, cx] and pane_tex[cy, cx] >= 0:
                             face_low = max(cur, pane_top[cy, cx])
                         if face_top - face_low > EPS:
                             pane_t[n_panes], pane_tx[n_panes] = t1, wtx
@@ -371,6 +400,10 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
             if cur < zc1:                # solid above the last span: the drop under a ceiling
                 if inside and _walled(wall_on, nx, ny):      # a wall above this floor: its side shows
                     tex_above = wall_tex[ny, nx]
+                if tex_above < 0:                           # above open sky there is only more sky
+                    _sky(fb, x, max(int(math.ceil(_proj(zc1, t1, eye_z, horizon, focal))), ytop),
+                         min(int(math.ceil(_proj(cur, t1, eye_z, horizon, focal))), ybot), bg)
+                    continue
                 _wall_side(fb, zb, x, cur, zc1, ytop, ybot, t1, wtx, tex_above, own, band_low, band_high, shade,
                            eye_z, horizon, focal, textures)
 
@@ -391,31 +424,35 @@ def _render_column(fb, zb, x, px, py, eye_z, eye_span, rdx, rdy, horizon, focal,
 
 @njit(cache=True, parallel=True)
 def render_scene_depth(fb, zb, px, py, eye_z, eye_span, dir_x, dir_y, plane_x, plane_y, horizon, focal,
-                       floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                       floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex,
+                       wall_sides, floor_tex,
                        ceil_tex, textures, max_dist, fog_dist, bg):
     """Fill `fb` (shape (W, H, 3) uint8) with the view from the given camera, and `zb` (W, H) with the
     perpendicular distance of what was drawn in each pixel (for sprites to hide behind it).
 
     `textures` is uint8 [tile, y, x, rgba]. pane_tex (H, W) is the tile index of a see-through
-    wall in a cell, or -1 for every other cell."""
+    wall in a cell, or -1 for every other cell; pane_top (H, W) the height it reaches, and pane_floor (H, W) the
+    floor (span) it stands in: it shows only across that floor's room."""
     width = fb.shape[0]
     for x in prange(width):
         zb[x, :] = 1e9
         camera_x = 2.0 * (x + 0.5) / width - 1.0
         _render_column(fb, zb, x, px, py, eye_z, eye_span,
                        dir_x + plane_x * camera_x, dir_y + plane_y * camera_x,
-                       horizon, focal, floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top,
+                       horizon, focal, floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor,
                        wall_tex, wall_sides, floor_tex, ceil_tex, textures, max_dist, fog_dist, bg)
 
 
 @njit(cache=True)
 def render_scene(fb, px, py, eye_z, eye_span, dir_x, dir_y, plane_x, plane_y, horizon, focal,
-                 floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex, ceil_tex,
+                 floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                 floor_tex, ceil_tex,
                  textures, max_dist, fog_dist, bg):
     """render_scene_depth without the depth picture, for callers that only want the walls."""
     zb = np.empty((fb.shape[0], fb.shape[1]), np.float32)
     render_scene_depth(fb, zb, px, py, eye_z, eye_span, dir_x, dir_y, plane_x, plane_y, horizon, focal,
-                       floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                       floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex,
+                       wall_sides, floor_tex,
                        ceil_tex, textures, max_dist, fog_dist, bg)
 
 
@@ -488,7 +525,7 @@ def _sprite_rows(ahead, dz_top, dz_bot, cp, sp, horizon, focal):
 @njit(cache=True, parallel=True)
 def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
                  sp_x, sp_y, sp_z, sp_size, sp_tex, sp_spin, sp_face, sp_alpha, sp_lit, sp_glow, sp_color, ambient,
-                 textures, max_dist, fog_dist, sp_cols, sp_rows, atlas_cols, sp_soft):
+                 textures, max_dist, fog_dist, sp_cols, sp_rows, atlas_cols, sp_soft, sp_wide):
     """Draw flat sprites that always face the camera, over a picture already drawn by
     render_scene_depth (or raytilt.render_scene_tilt). The camera looks along (dir_x, dir_y),
     tilted up by `pitch` radians, with the middle of its view at screen row `horizon` (see
@@ -504,7 +541,8 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
     how much it lights itself: a glowing sprite is never darker than that fraction of its own colors.
     sp_face[i] is NaN for a sprite that faces the camera. Otherwise the sprite is a flat picture hung on a wall,
     facing the map angle sp_face[i] (radians, 0 is +x): it is drawn in perspective where it is, narrowing as it
-    is seen from the side, and not at all from behind.
+    is seen from the side, and not at all from behind. sp_wide[i] above 0 makes such a picture that wide (a thin
+    wall's piece, a cell wide whatever its height), its picture stretched across it.
     A sprite can be a picture several tiles big: sp_cols[i] tiles across and sp_rows[i] down, sp_tex[i] being its
     top left tile in an atlas atlas_cols tiles wide. It is then sp_size[i] high and sp_cols / sp_rows times that
     wide.
@@ -548,7 +586,7 @@ def draw_sprites(fb, zb, px, py, eye_z, dir_x, dir_y, pitch, horizon, focal,
             nx, ny = math.cos(sp_face[i]), math.sin(sp_face[i])
             if -dx * nx - dy * ny <= 0.0:
                 continue                                     # seen from behind (from inside the wall)
-            half_w = sp_size[i] * sp_cols[i] / sp_rows[i] * 0.5
+            half_w = sp_wide[i] * 0.5 if sp_wide[i] > 0.0 else sp_size[i] * sp_cols[i] / sp_rows[i] * 0.5
             lx, ly = sp_x[i] - half_w * ny, sp_y[i] + half_w * nx      # its left end, seen from in front
             rx, ry = sp_x[i] + half_w * ny, sp_y[i] - half_w * nx
             ahead_l = (lx - px) * dir_x + (ly - py) * dir_y

@@ -100,6 +100,7 @@ class ThrowablesEditor:
             for entry in settings.start_items:
                 if entry.kind == "throwable" and entry.name == t.name:
                     entry.name = value
+            self.level.rename_reference("throwable", t.name, value)
         setattr(t, name, value)
 
     def set_throwable_name(self, key, index, value):

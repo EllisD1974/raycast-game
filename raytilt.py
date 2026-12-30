@@ -26,7 +26,8 @@ import math
 import numpy as np
 from numba import njit, prange
 
-from raykernel import EPS, MAX_BRANCHES, MAX_PANES, SIDE_SHADE, _clamp01, _shade, _walled, plane_z, side_of
+from raykernel import (EPS, MAX_BRANCHES, MAX_PANES, SIDE_SHADE, _clamp01, _room_beyond, _shade, _walled, plane_z,
+                       side_of)
 
 
 @njit(cache=True, inline="always")
@@ -82,6 +83,15 @@ def _wall(cb, db, z_low, z_high, top, bot, t, tx, tex, own, band_low, band_high,
 
 
 @njit(cache=True)
+def _sky(cb, db, r0, r1, bg):
+    """Samples r0..r1 of open sky (a ceiling of tile -1): the background, at no depth (nothing is there)."""
+    for r in range(r0, r1):
+        for c in range(3):
+            cb[r, c] = bg[c]
+        db[r] = 1e9
+
+
+@njit(cache=True)
 def _surface(cb, db, r0, r1, m_near, m_far, t0, t1, px, py, rdx, rdy, tex, line, textures, fog_dist):
     """Samples r0..r1 of a floor or ceiling that runs from slope m_near (distance t0) to m_far (t1). Along a plane
     1 / distance changes linearly with the slope, which gives perspective-correct texturing."""
@@ -110,7 +120,8 @@ def _surface(cb, db, r0, r1, m_near, m_far, t0, t1, px, py, rdx, rdy, tex, line,
 
 @njit(cache=True)
 def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
-                 floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                 floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                 floor_tex,
                  ceil_tex, textures, max_dist, fog_dist, bg, branches, pane_f, pane_i):
     """Draw samples 0..n of one line into cb (n, 3) and db (n,): raykernel._render_column, walking the map along the
     unit direction (rdx, rdy), with the line's samples in place of a column's rows. branches (6, MAX_BRANCHES),
@@ -187,12 +198,13 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
             s = cur_s[b]
             top = cur_top[b]
             bot = cur_bot[b]
-            next_solid = (not inside) or wall_on[s, ny, nx] != 0
-
             zf0 = plane_z(floor_plane, s, cx, cy, e0x, e0y)
             zf1 = plane_z(floor_plane, s, cx, cy, e1x, e1y)
             zc0 = plane_z(ceil_plane, s, cx, cy, e0x, e0y)
             zc1 = plane_z(ceil_plane, s, cx, cy, e1x, e1y)
+            walled_here = inside and wall_on[s, ny, nx] != 0       # (over its top a higher room shows: raykernel)
+            next_solid = (not inside) or (walled_here and not _room_beyond(
+                span_on, wall_on, floor_plane, ceil_plane, nx, ny, nfx, nfy, zf1, zc1))
 
             # floor: from its far edge (zf1 at t1) to its near edge (zf0 at t0)
             r0 = max(int(math.ceil(_pos(zf1, t1, eye_z, line))), top)
@@ -203,7 +215,9 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
             # ceiling: from its near edge (zc0 at t0) to its far edge (zc1 at t1)
             r0 = top if first else max(int(math.ceil(_pos(zc0, t0, eye_z, line))), top)
             r1 = min(int(math.ceil(_pos(zc1, t1, eye_z, line))), bot)
-            if r1 > r0:
+            if r1 > r0 and ceil_tex[s, cy, cx] < 0:
+                _sky(cb, db, r0, r1, bg)                        # open sky: no ceiling here
+            elif r1 > r0:
                 _surface(cb, db, r0, r1, (zc0 - eye_z) / t0, (zc1 - eye_z) / t1, t0, t1, px, py, rdx, rdy,
                          ceil_tex[s, cy, cx], line, textures, fog_dist)
 
@@ -216,7 +230,7 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
             cur = zf1
             tex_above = 0
             for k in range(nspans):
-                if span_on[k, ny, nx] == 0:
+                if span_on[k, ny, nx] == 0 or wall_on[k, ny, nx] != 0:
                     continue
                 zfn = plane_z(floor_plane, k, nx, ny, nfx, nfy)
                 zcn = plane_z(ceil_plane, k, nx, ny, nfx, nfy)
@@ -225,17 +239,18 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
                     continue
                 if zfn > cur:
                     hi = min(zfn, zc1)
-                    _wall(cb, db, cur, hi, top, bot, t1, wtx, floor_tex[k, ny, nx], own, band_low, band_high,
+                    _wall(cb, db, cur, hi, top, bot, t1, wtx,
+                          wall_tex[ny, nx] if walled_here else floor_tex[k, ny, nx], own, band_low, band_high,
                           side_shade, eye_z, line, textures, fog_dist)
                     cur = hi
                     if cur >= zc1:
                         break
                 hi = min(zcn, zc1)
                 if hi - cur > EPS:
-                    if k == 0 and pane_tex[ny, nx] >= 0 and n_panes < MAX_PANES:
+                    if k == pane_floor[ny, nx] and pane_tex[ny, nx] >= 0 and n_panes < MAX_PANES:
                         face_top = min(hi, pane_top[ny, nx])
                         face_low = cur          # (from another see-through cell: only above its top, as raykernel)
-                        if s == 0 and pane_tex[cy, cx] >= 0:
+                        if s == pane_floor[cy, cx] and pane_tex[cy, cx] >= 0:
                             face_low = max(cur, pane_top[cy, cx])
                         if face_top - face_low > EPS:
                             pane_f[0, n_panes], pane_f[1, n_panes] = t1, side_shade
@@ -253,6 +268,10 @@ def _render_line(cb, db, n, px, py, eye_z, eye_span, rdx, rdy, line,
             if cur < zc1:
                 if inside and _walled(wall_on, nx, ny):
                     tex_above = wall_tex[ny, nx]
+                if tex_above < 0:                           # above open sky there is only more sky
+                    r0, r1 = _rows(zc1, cur, t1, eye_z, line, top, bot)
+                    _sky(cb, db, r0, r1, bg)
+                    continue
                 _wall(cb, db, cur, zc1, top, bot, t1, wtx, tex_above, own, band_low, band_high, side_shade, eye_z,
                       line, textures, fog_dist)
 
@@ -423,7 +442,8 @@ def _plan(width, height, pitch, focal, dir_x, dir_y):
 
 @njit(cache=True, parallel=True)
 def _draw_lines(colors, depths, lines, offsets, px, py, eye_z, eye_span,
-                floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                floor_tex,
                 ceil_tex, textures, max_dist, fog_dist, bg):
     """Draw every line of the fan into its stretch of colors (samples, 3) and depths (samples,)."""
     n_lines = lines.shape[0]
@@ -438,7 +458,7 @@ def _draw_lines(colors, depths, lines, offsets, px, py, eye_z, eye_span,
                 continue
             o = offsets[j]
             _render_line(colors[o:o + n], depths[o:o + n], n, px, py, eye_z, eye_span, lines[j, 5], lines[j, 6],
-                         lines[j], floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex,
+                         lines[j], floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex,
                          wall_sides, floor_tex, ceil_tex, textures, max_dist, fog_dist, bg, branches, pane_f, pane_i)
 
 
@@ -491,7 +511,8 @@ class TiltScratch:
 
 
 def render_scene_tilt(fb, zb, px, py, eye_z, eye_span, dir_x, dir_y, pitch, focal,
-                      floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, wall_tex, wall_sides, floor_tex,
+                      floor_plane, ceil_plane, span_on, wall_on, pane_tex, pane_top, pane_floor, wall_tex, wall_sides,
+                      floor_tex,
                       ceil_tex, textures, max_dist, fog_dist, bg, scratch=None):
     """Fill `fb` (W, H, 3) and `zb` (W, H) for a camera looking along (dir_x, dir_y) tilted up by `pitch`
     radians (negative looks down; not level), with `focal` the focal length in pixels: the same picture as
@@ -501,6 +522,7 @@ def render_scene_tilt(fb, zb, px, py, eye_z, eye_span, dir_x, dir_y, pitch, foca
     fan, lines, offsets = _plan(width, height, pitch, focal, dir_x, dir_y)
     colors, depths = (scratch or TiltScratch()).ensure(int(offsets[-1]))
     _draw_lines(colors, depths, lines, offsets, px, py, eye_z, eye_span, floor_plane, ceil_plane, span_on, wall_on,
-                pane_tex, pane_top, wall_tex, wall_sides, floor_tex, ceil_tex, textures, max_dist, fog_dist, bg)
+                pane_tex, pane_top, pane_floor, wall_tex, wall_sides, floor_tex, ceil_tex, textures, max_dist,
+                fog_dist, bg)
     _gather(fb, zb, width * 0.5, height * 0.5 - focal * math.cos(pitch) / math.sin(pitch), fan, lines, offsets,
             colors, depths, bg)

@@ -167,6 +167,7 @@ is listed under the line; `Tab` completes it, and pressing it again steps throug
 | `/speed <times>` | walk that many times as fast as usual, 0.1 to 5 (`/speed 1` is back to usual; `/speed` alone says what it is) |
 | `/pos` | where you are: x, y, floor (counting from 0) and which way you face |
 | `/tp <x> <y> [floor]` | move to that spot, as `/pos` writes it (without a floor, the one you are on); not into a wall or off the map |
+| `/tp forward <cells>` | move that far the way you face, on your floor (below 0: backward); not into a wall or off the map |
 | `/round <number>` | zombies: start that round at once (the enemies of the one under way are gone); `/round` alone says which it is |
 | `/spawn [count] <enemy>` | zombies: that many of the map's enemies of that kind (1 without a count, at most 50), a little in front of you (at an enemy spawn point if there is no room); between rounds they wait for the round to start |
 | `/powerup <power-up>` | zombies: as if that power-up was picked up: `max_ammo`, `insta_kill`, `double_points`, `nuke` or `carpenter` |
@@ -272,6 +273,91 @@ An item's **Color** recolors its picture: **Original**, **Hue shift** or **RGB t
 (an item that gives a gun has the gun's colors unless it sets its own), and its **Glow** gives it a glow effect (see
 Glow effects).
 `maps/tests/items.json` is a small example.
+
+## Railings (thin walls)
+
+The editor's **Rail tool (A)** draws thin walls, such as railings, fences or low glass screens, along the lines
+between cells. Drag from one point where cell corners meet to another to lay a straight line of pieces (along x or
+y, whichever the drag is longer along) on the floor being edited; right-drag, or right-click a piece, takes pieces
+off; clicking a piece picks its type. Each piece is a flat picture a cell wide, drawn from both sides.
+
+Pieces belong to a **railing type**, picked and set up in the Details pane while the Rail tool is on (**+ New railing
+type** adds one; types can be imported from other maps):
+
+| Setting | |
+|---|---|
+| Height | how tall it stands above the floor (the picture is stretched to fill it) |
+| Bullets | *Stopped by it* (the default) or *Pass through it* |
+| Left end, Right end | the pictures of the pieces at a railing's ends |
+| Middle 1, 2... | the pictures of the pieces between them; with more than one, each piece picks one by where it is (always the same one), for variety |
+
+Pieces of a type that touch end to end on a floor, round corners and at junctions too, are one railing: seen from
+either side, its left end shows the left picture, its right end the right one, and the rest the middle ones. Click a
+picture row, then an atlas tile, to set it (transparent pixels show through).
+
+Players and enemies cannot walk through a railing (one no taller than a step is stepped over), and enemies find
+their way round it. Bullets and melee swings stop at it unless its type lets them through. Thrown things and
+explosions are not stopped by railings.
+
+## Targets and triggers (every mode)
+
+Triggers (the editor's **Triggers** section, Y), counters, interact points (Q), doors (D), targets (W) and
+shootable items work in every game mode, not only Zombies: the host sends joiners which doors are open, the counters,
+the interact points used up and the targets removed or damaged. The game starting fires *the game starts*; modes
+with rounds (Zombies, Bomb defusal, King of the Hill) also fire *a round starts*. A few actions only mean something
+in Zombies and are only offered there: **Send enemies now**, **Skip to the next round** and **Win the game** (in other
+modes a win is shown as news), and the condition **Round at least** is offered in the modes with rounds.
+
+
+A target is a group of cells that can be shot as one. Pick the editor's **Target tool (W)** and drag across cells
+(walls, doors, any cells) to make one on the floor being edited; with a target selected, dragging adds more cells
+to it (any shape), right-dragging takes cells off, and Esc lets go of it so the next drag makes a new one. A bullet
+or a melee swing striking anything solid in one of its cells (a wall, a closed door, the floor or ceiling there)
+strikes the whole target:
+
+- every strike takes the shot's damage off the target's **Health** and fires the trigger event **"<name> is shot"**
+  (`shot:<name>`);
+- when the health runs out the target is **destroyed**, firing **"<name> is destroyed"** (`destroyed:<name>`) once.
+  A destroyed target is not struck again until a trigger repairs it or a new game starts. A health of 0 makes a
+  target that is never destroyed (only shot).
+
+The Details pane's **+ Trigger when it is shot / destroyed** buttons add a trigger waiting for it, in the Triggers
+section (Y), to give it its actions. Triggers can also test a target (**Target destroyed**, **Target not
+destroyed**, **Target's health below**) and change one (**Damage a target**, **Repair a target**: a repair of 0 gives
+all its health back; **Remove a target**). A target's **Only hurt by** rows limit it to some weapons (guns or melee
+weapons): a strike of any other, or a thrown thing, does nothing to it, not even firing its shot event. With none
+listed, any weapon strikes it. Shootable items have the same rows. A target's **While damaged** effects (particle effects, such as smoke and sparks:
+add as many rows as you like) play from the middle of its cells from the first strike that counts until it is
+destroyed (or removed, or repaired whole); a shootable item's play from each copy once that copy is hit, until it is
+destroyed: smoke from an exploding barrel that has been shot. With **Each hit: Adds more**, every strike that counts
+plays them once more on top of the others (up to 16 at once), each a little way from the last, so a barrel smokes
+harder the more it is shot. Removing a target takes the walls in its cells out of the map (on its
+floor, or every floor) for everyone, as the editor's eraser would: players walk and shoot through, enemies find their
+way through, and the target is struck no more. Its walls come back when a new game starts. Give a target's destroyed
+trigger **Remove a target** to have it fall apart when it runs out of health.
+
+Triggers (any of them, not only a target's) can also arm players, the one who set the trigger off or everyone:
+**Give a gun** / **Take a gun** (one of the map's guns), **Give throwables** / **Take throwables** (that many, up to
+the most that can be carried; 0 gives as many as fit, or takes them all), **Give ammo** (that many spare rounds of an
+ammo type, or of every gun's type; 0 fills those guns, magazine and spare rounds) and **Give health** (a minus takes
+it away, never below 1). The condition **The player carries a gun** tests for one. Renaming a gun, throwable or ammo
+type keeps the triggers naming it right.
+
+**Make an explosion** sets off a blast like an exploding bullet's, at an interact point, in the middle of a target's
+cells, or at the player who set the trigger off (**At**): its **Damage at the center** fades to nothing at its
+**Radius**, it throws what it reaches (**Knockback**), walls shield from it, and **Hurts** says who it hurts
+(everyone in reach, only enemies, only players, or nobody, for one that only looks). It plays any number of
+particle **Effects** and **Lights** and its **Sound** (the stock explosion unless picked). It is nobody's blast, so
+enemies it kills earn no one money.
+
+**Shootable items.** An item or prefab can be a target itself: set its **Can be shot** (under *Target*, in the
+Details pane) and its **Health**. Every copy of the prefab placed in the map can then be shot (bullets and swings
+strike its picture, and stop there), each copy with its own health, and they all fire the prefab's events: **"<prefab>
+is shot"** and **"<prefab> is destroyed"** (an item of no prefab is called "Item"), so one set of triggers covers
+every copy. In those triggers, **At: the item shot** makes an effect, light or explosion play at the copy that was
+hit, and **Remove the item shot** takes that copy out of the map (until a new game). For example, an exploding
+barrel: a shootable Barrel prefab whose destroyed trigger is *Make an explosion* at the item shot, then *Remove the
+item shot*.
 
 ## Prefabs
 

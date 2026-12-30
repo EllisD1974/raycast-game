@@ -6,8 +6,9 @@ import numpy as np
 from numba import njit
 
 from constants import STEP_HEIGHT
-from mapfile import BARRIER_SITES, SIDE_LAYERS, SIDES, grid_name, side_band
+from mapfile import BARRIER_SITES, CLIMB_SITE, SIDE_LAYERS, SIDES, SKY, grid_name, side_band
 from raykernel import plane_z
+from rails import RailMap
 
 EPS = 1e-6
 NO_TEAM = -1                        # (the team of a world that lets no barrier's team through, for point_open)
@@ -22,9 +23,9 @@ class World:
     for_team(team) is the world as that team's players and bullets meet it; the World itself (team None) is how
     everything else meets it (blasts, the bomb, particles), which no barrier lets through.
 
-    Some cells change during a game (see close_cells, open_cells and set_blocks): a door closes a cell for
-    everyone as a wall, and player_block / enemy_block stop only players or only enemies on one floor of a cell
-    (a boarded-up window stops enemies until they break it, and never lets players through). for_enemies() is the
+    Some cells change during a game (see close_cells, open_cells and set_blocks): a door closes a cell (on its floor,
+    or on every floor) for everyone as a wall, and player_block / enemy_block stop only players or only enemies on
+    one floor of a cell (a boarded-up window stops enemies until they break it, and never lets players through). for_enemies() is the
     world as enemies meet it. Every view shares the arrays, so a change shows in all of them, and `revision` counts
     the changes (for whatever caches what it worked out from the cells, such as pathing)."""
 
@@ -48,7 +49,8 @@ class World:
             self.ceil_plane[s, :, :, 0] = np.array(level.grids[grid_name("ceil_h", s)], np.float32)
             self.span_on[s] = [[level.span_present(s, x, y) for x in range(w)] for y in range(h)]
             self.floor_tex[s] = tile_index(level.grids[grid_name("floor_tex", s)])
-            self.ceil_tex[s] = tile_index(level.grids[grid_name("ceil_tex", s)])
+            ceiling = np.array(level.grids[grid_name("ceil_tex", s)])
+            self.ceil_tex[s] = np.where(ceiling == SKY, -1, tile_index(ceiling))      # (-1: open sky)
         self.solid = (np.array(level.grids["walls"]) != 0).astype(np.uint8)   # what the renderer stops at
         self.wall_tex = tile_index(level.grids["walls"])
         # What each wall shows on its north, east, south and west side.
@@ -62,6 +64,7 @@ class World:
             self.wall_sides[y, x, i, 1:] = side_band(level, x, y, SIDES[i])
         self.pane_tex = np.full((h, w), -1, np.int32)           # see-through wall tile per cell, or -1
         self.pane_top = np.full((h, w), 1e9, np.float32)        # how high that pane reaches (a short wall)
+        self.pane_floor = np.zeros((h, w), np.int32)            # the floor that pane stands on (set_pane)
         self.pane_open = np.zeros((h, w), np.uint8)             # 1: that pane lets bullets through (set_pane)
         # Which floors of each cell a wall fills: a wall painted on one floor leaves the others open. The renderer,
         # span_at and pathing read this.
@@ -73,6 +76,7 @@ class World:
                         ).astype(np.uint8)
         self.blocked = self.wall_on.all(axis=0)                 # what the player cannot enter on any floor
         self.pane_block = np.zeros((h, w), np.uint8)            # 1: a see-through wall the player cannot walk through
+        self.transparent_tiles = transparent_tiles
         transparent = np.zeros(tile_count, bool) if transparent_tiles is None else np.asarray(transparent_tiles, bool)
         self._add_transparent_walls(level, transparent)
         self._add_short_walls(level, transparent)
@@ -83,6 +87,11 @@ class World:
         self.barrier = np.zeros((h, w), np.int32)               # the team a ground floor barrier lets through, or 0
         self._add_barriers(level, tile_count)
         self.has_barriers = bool(self.barrier.any())
+        self.climb_on = np.zeros((floors, h, w), np.uint8)      # 1: enemies may climb up from that floor of the cell
+        for s in range(floors):
+            grid = level.grids.get(grid_name("site", s))
+            if grid:
+                self.climb_on[s] = np.array(grid, np.int64) == CLIMB_SITE
         self.enemies = False                                    # True in the for_enemies view
         self.player_block = np.zeros((floors, h, w), np.uint8)  # floors of cells players cannot enter (set_blocks)
         self.enemy_block = np.zeros((floors, h, w), np.uint8)   # the same for enemies
@@ -91,7 +100,9 @@ class World:
         self.tile_count = tile_count
         self.extras = {}                                        # what a game mode keeps with the world (shared)
         self.revision = np.zeros(1, np.int64)                   # (an array so every view shares it)
-        self._opened = {}                                       # (x, y) -> what close_cells covered up there
+        self.rails = RailMap(level, self)                       # thin walls: railings, fences (see rails.py)
+        self._opened = {}                                       # (x, y) -> (what close_cells covered up there,
+                                                                #   {floor (None: every floor): tile} closed there)
 
     def _add_barriers(self, level, tile_count):
         """Barriers on the ground floor: open cells that only their team gets through, drawn as a see-through pane
@@ -125,33 +136,109 @@ class World:
             self._teams["enemies"] = view
         return view
 
-    def close_cells(self, cells, tile):
-        """Close each (x, y) of `cells` with a wall of atlas tile `tile` filling every floor, as a door: nothing
-        walks, shoots or sees through it until open_cells opens it again."""
+    def close_cells(self, cells, tile, floor=None):
+        """Close each (x, y) of `cells` with a wall of atlas tile `tile` on `floor` (None: filling every floor), as a
+        door: nothing walks, shoots or sees through it there until open_cells opens it again. The floors above and
+        below stay open; one closed above the ground hangs into the rooms below it, as a wall painted there does. A
+        higher floor with no room in a cell has nothing there to close."""
         for x, y in cells:
-            if (x, y) in self._opened or not (0 <= x < self.width and 0 <= y < self.height):
+            if not (0 <= x < self.width and 0 <= y < self.height):
                 continue
-            self._opened[(x, y)] = (self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x].copy(),
-                                    self.wall_sides[y, x].copy(), self.pane_tex[y, x], self.light_occluder[y, x])
-            self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x] = 1, tile, 1, 1
+            if floor is not None and not (0 <= floor < self.floors and (floor == 0 or self.span_on[floor, y, x])):
+                continue
+            entry = self._opened.get((x, y))
+            if entry is None:
+                entry = self._opened[(x, y)] = (
+                    (self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x].copy(),
+                     self.wall_sides[y, x].copy(), self.pane_tex[y, x], self.light_occluder[y, x],
+                     self.ceil_plane[:, y, x].copy()), {})
+            if floor in entry[1]:
+                continue                    # (already closed there: keeps the tile it was closed with)
+            entry[1][floor] = tile
+            self._close_cell(x, y)
+        self.revision[0] += 1
+
+    def _close_cell(self, x, y):
+        """Make cell (x, y) what the level made it, closed on each floor close_cells closed it on. Where the level has
+        a wall of its own on another floor of the cell, that wall keeps its look: the door's tile shows on the sides
+        of the cell only across the heights of the floors it closes."""
+        saved, closed = self._opened[(x, y)]
+        (self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x], self.wall_sides[y, x],
+         self.pane_tex[y, x], self.light_occluder[y, x], self.ceil_plane[:, y, x]) = saved
+        own = self.wall_on[:, y, x].copy()              # (the level's walls in the cell, on the floors no door closes)
+        low, high, tile = math.inf, -math.inf, -1
+        for floor, tile in closed.items():
+            if floor is None:
+                own[:] = 0
+                low, high = -1e9, 1e9
+            else:
+                own[floor] = 0
+                low = min(low, self.floor_plane[floor, y, x, 0])
+                high = max(high, self.ceil_plane[floor, y, x, 0])
+        for floor in closed:
+            self.solid[y, x] = 1
+            if floor is None:
+                self.wall_on[:, y, x] = 1
+            else:
+                self.wall_on[floor, y, x] = 1
+            if not floor:                   # (every floor, or the ground floor: its glass and light go too)
+                self.pane_tex[y, x] = -1
+                self.light_occluder[y, x] = 1
+            if floor:                       # (on a higher floor: it hangs into the rooms below, down to its base)
+                base = self.floor_plane[floor, y, x, 0]
+                for s in range(floor):
+                    if self.span_on[s, y, x] and not self.wall_on[s, y, x]:
+                        bottom = self.floor_plane[s, y, x, 0] + 0.1
+                        self.ceil_plane[s, y, x, 0] = min(self.ceil_plane[s, y, x, 0], max(base, bottom))
+        if closed and own.any():            # a wall of the level's own above or below: the door's tile on its band
+            self.wall_sides[y, x, :, 0] = tile
+            self.wall_sides[y, x, :, 1], self.wall_sides[y, x, :, 2] = low, high
+        elif closed:                        # the door is all the wall there is: the whole cell looks like it
+            self.wall_tex[y, x] = tile
             self.wall_sides[y, x, :, 0] = -1
-            self.pane_tex[y, x] = -1
-            self.light_occluder[y, x] = 1
-        self.revision[0] += 1
+        self.blocked[y, x] = self.blocked[y, x] or self.wall_on[:, y, x].all()
 
-    def open_cells(self, cells):
-        """Open cells closed by close_cells: each is again what the level made it."""
+    def open_cells(self, cells, floor=None):
+        """Open cells close_cells closed on `floor` (None: those it closed on every floor): each is again what the
+        level made it, but for any other floor of it still closed."""
         for x, y in cells:
-            saved = self._opened.pop((x, y), None)
-            if saved is None:
+            entry = self._opened.get((x, y))
+            if entry is None or floor not in entry[1]:
                 continue
-            (self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x], self.wall_sides[y, x],
-             self.pane_tex[y, x], self.light_occluder[y, x]) = saved
+            del entry[1][floor]
+            self._close_cell(x, y)
+            if not entry[1]:
+                del self._opened[(x, y)]
         self.revision[0] += 1
 
-    def is_closed(self, x, y):
-        """True if close_cells closed cell (x, y)."""
-        return (x, y) in self._opened
+    def rebuild_cells(self, level, cells):
+        """Make each (x, y) of `cells` what `level` makes it (this world's level, changed: say with walls erased,
+        Level.without_targets), as a World built from it would have it. A door closed over one of them stays closed
+        over what the cell now is; a pane a game mode put there (set_pane: boards, a short door) stays."""
+        fresh = World(level, self.tile_count, self.transparent_tiles)
+        for x, y in cells:
+            if not (0 <= x < self.width and 0 <= y < self.height):
+                continue
+            for name in ("floor_plane", "ceil_plane", "span_on", "floor_tex", "ceil_tex", "wall_on", "climb_on"):
+                getattr(self, name)[:, y, x] = getattr(fresh, name)[:, y, x]
+            for name in ("solid", "wall_tex", "wall_sides", "blocked", "pane_block", "barrier", "light_occluder"):
+                getattr(self, name)[y, x] = getattr(fresh, name)[y, x]
+            if self.pane_block[y, x] or fresh.pane_tex[y, x] >= 0 or self.pane_tex[y, x] < 0:
+                self.pane_tex[y, x], self.pane_top[y, x] = fresh.pane_tex[y, x], fresh.pane_top[y, x]
+            entry = self._opened.get((x, y))
+            if entry is not None:                       # (closed by a door: closed over the new cell)
+                self._opened[(x, y)] = (
+                    (self.solid[y, x], self.wall_tex[y, x], self.blocked[y, x], self.wall_on[:, y, x].copy(),
+                     self.wall_sides[y, x].copy(), self.pane_tex[y, x], self.light_occluder[y, x],
+                     self.ceil_plane[:, y, x].copy()), entry[1])
+                self._close_cell(x, y)
+        self.has_barriers = bool(self.barrier.any())
+        self.revision[0] += 1
+
+    def is_closed(self, x, y, floor=None):
+        """True if close_cells closed cell (x, y) (on `floor`, when given: on it alone or on every floor)."""
+        entry = self._opened.get((x, y))
+        return entry is not None and (floor is None or floor in entry[1] or None in entry[1])
 
     def set_blocks(self, cells, players=None, enemies=None, floor=0):
         """Stop (True) or let through (False) players and/or enemies on `floor` of each (x, y) of `cells`; None
@@ -175,13 +262,14 @@ class World:
         """The extra cost of pathing through floor s of (cx, cy) for this world's movers (only enemies have any)."""
         return int(self.enemy_cost[s, cy, cx]) if self.enemies else 0
 
-    def set_pane(self, x, y, tile, top, shoot_through=False):
-        """Show a see-through pane of atlas tile `tile` in open cell (x, y) of the ground floor up to height `top`,
-        or none (tile -1). It stops bullets (and sight, and blasts) below its top, like glass, unless shoot_through;
-        walking is up to set_blocks."""
+    def set_pane(self, x, y, tile, top, shoot_through=False, floor=0):
+        """Show a see-through pane of atlas tile `tile` in open cell (x, y) of `floor` (its room there), from that
+        floor up to height `top`, or none (tile -1). It stops bullets (and sight, and blasts) on that floor below its
+        top, like glass, unless shoot_through; walking is up to set_blocks."""
         self.pane_tex[y, x] = tile if 0 <= tile < self.tile_count else -1
         self.pane_top[y, x] = top
         self.pane_open[y, x] = shoot_through
+        self.pane_floor[y, x] = floor
 
     def mover_blocked(self, s, cx, cy):
         """True if set_blocks stops this world's movers (players, or enemies in the for_enemies view) on floor `s`
@@ -276,8 +364,9 @@ class World:
         if self.barrier[cy, cx]:
             if self.barred(cx, cy) and z < plane_z(self.ceil_plane, 0, cx, cy, x - cx, y - cy):
                 return False                    # (a barrier fills the ground floor's room, not the floors above)
-        elif self.pane_tex[cy, cx] >= 0 and z < self.pane_top[cy, cx] and not self.pane_open[cy, cx]:
-            return False
+        elif self.pane_tex[cy, cx] >= 0 and z < self.pane_top[cy, cx] and not self.pane_open[cy, cx] and (
+                not self.pane_floor[cy, cx] or z >= self.floor_of(int(self.pane_floor[cy, cx]), x, y)):
+            return False                        # (a pane above the ground floor fills its own floor's room only)
         fx, fy = x - cx, y - cy
         for s in range(self.floors):
             if self.span_on[s, cy, cx] and not self.wall_on[s, cy, cx] and plane_z(self.floor_plane, s, cx, cy, fx, fy) <= z \
@@ -291,7 +380,7 @@ class World:
         if "point_open" in vars(self):
             return None
         return (self.floor_plane, self.ceil_plane, self.span_on, self.wall_on, self.barrier, self.pane_tex,
-                self.pane_top, self.pane_open, NO_TEAM if self.team is None else int(self.team))
+                self.pane_top, self.pane_floor, self.pane_open, NO_TEAM if self.team is None else int(self.team))
 
     def line_clear(self, a, b, step=0.1):
         """True if nothing solid is between points a and b (x, y, z): every sample along the line, `step`
@@ -315,6 +404,27 @@ class World:
     def ceil_of(self, s, x, y):
         cx, cy = math.floor(x), math.floor(y)
         return float(plane_z(self.ceil_plane, s, cx, cy, x - cx, y - cy))
+
+    def eye_span(self, x, y, eye_z, span):
+        """The floor to draw the view from for an eye at (x, y, eye_z) on floor `span`. That is `span` itself when
+        the cell has a room on it, but a camera drawn between two steps of the game is moved back toward where it
+        was while its floor is not, and just past an edge between two floors at the same height (a roof walked
+        onto from a room) the cell it is drawn in can lack it: then it is the floor whose room holds the eye, or
+        failing that the one nearest it. The renderers draw nothing at all from a floor the cell has no room on."""
+        cx, cy = math.floor(x), math.floor(y)
+        if not (0 <= cx < self.width and 0 <= cy < self.height):
+            return span
+        if 0 <= span < self.floors and self.span_on[span, cy, cx]:
+            return span
+        best, gap = span, math.inf
+        for s in range(self.floors):
+            if not self.span_on[s, cy, cx]:
+                continue
+            floor, ceiling = self.floor_of(s, x, y), self.ceil_of(s, x, y)
+            off = 0.0 if floor <= eye_z < ceiling else min(abs(eye_z - floor), abs(eye_z - ceiling))
+            if off < gap:
+                best, gap = s, off
+        return best
 
     def span_at(self, x, y, z, current=None, grounded=True):
         """The floor (span index) a player with feet at height z stands on at (x, y), or -1 if
@@ -354,12 +464,19 @@ class World:
             return -1
         return s
 
+    def onto_wall_top(self, s, current, x, y, z):
+        """A wall fills floor `current` of the cell at (x, y): the mover (feet at z) may only go onto a higher
+        floor there at about their height, which stands on the wall's top (the top of stairs beside a higher
+        floor's room over a wall), never under it into the wall."""
+        return s > current and self.floor_of(s, x, y) >= z - STEP_HEIGHT - EPS
+
     def _span_at(self, x, y, z, current=None, grounded=True):
         cx, cy = math.floor(x), math.floor(y)
         if self.is_blocked(cx, cy):
             return -1
         if current is not None and 0 <= current < self.floors and self.wall_on[current, cy, cx]:
-            return -1                   # a wall fills the cell on this floor
+            s = self._span_at(x, y, z, None, grounded)
+            return s if self.onto_wall_top(s, current, x, y, z) else -1
         reach = [s for s in range(self.span_on.shape[0] - 1, -1, -1)
                  if self.span_on[s, cy, cx] and self.floor_of(s, x, y) <= z + STEP_HEIGHT + EPS]
         if not reach:
@@ -389,7 +506,8 @@ class World:
 
 
 @njit(cache=True)
-def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top, pane_open, team):
+def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top, pane_floor, pane_open,
+               team):
     """World.point_open, compiled: True if (x, y, z) is in open space. The rest are the world's arrays and its team
     (NO_TEAM for none: every barrier stops it), as World.open_arrays gives them."""
     floors, h, w = span_on.shape
@@ -400,7 +518,8 @@ def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane
     if barrier[cy, cx] != 0:
         if barrier[cy, cx] != team and z < plane_z(ceil_plane, 0, cx, cy, fx, fy):
             return False                    # (a barrier fills the ground floor's room, not the floors above)
-    elif pane_tex[cy, cx] >= 0 and z < pane_top[cy, cx] and pane_open[cy, cx] == 0:
+    elif pane_tex[cy, cx] >= 0 and z < pane_top[cy, cx] and pane_open[cy, cx] == 0 and (
+            pane_floor[cy, cx] == 0 or z >= plane_z(floor_plane, pane_floor[cy, cx], cx, cy, fx, fy)):
         return False
     for s in range(floors):
         if span_on[s, cy, cx] != 0 and wall_on[s, cy, cx] == 0 and plane_z(floor_plane, s, cx, cy, fx, fy) <= z \
@@ -411,13 +530,13 @@ def point_open(x, y, z, floor_plane, ceil_plane, span_on, wall_on, barrier, pane
 
 @njit(cache=True)
 def line_clear(ax, ay, az, bx, by, bz, step, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top,
-               pane_open, team):
+               pane_floor, pane_open, team):
     """World.line_clear, compiled (the same points looked at)."""
     dx, dy, dz = bx - ax, by - ay, bz - az
     steps = max(1, int(math.ceil(math.sqrt(dx * dx + dy * dy + dz * dz) / step)))
     for i in range(1, steps):
         if not point_open(ax + dx * i / steps, ay + dy * i / steps, az + dz * i / steps, floor_plane, ceil_plane,
-                          span_on, wall_on, barrier, pane_tex, pane_top, pane_open, team):
+                          span_on, wall_on, barrier, pane_tex, pane_top, pane_floor, pane_open, team):
             return False
     return True
 
@@ -430,8 +549,7 @@ def span_at(x, y, z, current, grounded, blocked, wall_on, span_on, floor_plane, 
     cx, cy = int(math.floor(x)), int(math.floor(y))
     if not (0 <= cx < w and 0 <= cy < h) or blocked[cy, cx] != 0:
         return -1
-    if 0 <= current < floors and wall_on[current, cy, cx] != 0:
-        return -1                       # a wall fills the cell on this floor
+    walled = 0 <= current < floors and wall_on[current, cy, cx] != 0     # a wall fills the cell on this floor
     fx, fy = x - cx, y - cy
     first = -1                          # the highest floor in reach
     keep = False                        # `current` is in reach (and, grounded, does not fall away)
@@ -462,7 +580,11 @@ def span_at(x, y, z, current, grounded, blocked, wall_on, span_on, floor_plane, 
                     inside = s
     if first < 0:
         return -1
-    if grounded:
+    if walled:                          # only onto a higher floor about at the feet: the wall's top (onto_wall_top)
+        s = continuing if grounded else (inside if inside >= 0 else first)
+        if s <= current or plane_z(floor_plane, s, cx, cy, fx, fy) < z - STEP_HEIGHT - EPS:
+            return -1
+    elif grounded:
         s = current if keep else (continuing if continuing >= 0 else first)
     elif inside_current:
         s = current

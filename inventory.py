@@ -127,6 +127,18 @@ class Inventory:
             state.reserve = max(state.reserve, state.gun.start_ammo)
         return state
 
+    def take_gun(self, name):
+        """Take away the gun called `name` (out of the player's hands if it was there; its ammo type's spare rounds
+        stay). Returns whether they had it."""
+        state = self.find_gun(name)
+        if state is None:
+            return False
+        index = self.guns.index(state)
+        del self.guns[index]
+        if self.equipped is not None and self.equipped >= index:
+            self.equipped = None if self.equipped == index else self.equipped - 1
+        return True
+
     def add_ammo(self, ammo_name, rounds):
         """Spare rounds of an ammo type, usable by every gun that fires it, whether the player has one yet or
         not. Returns whether they have a gun that uses it."""

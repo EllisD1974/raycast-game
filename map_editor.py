@@ -96,11 +96,13 @@ New asks for the new map's name and saves a blank map as <name>.json in the fold
 edited, so every new map is its own file (an existing file is never overwritten). Open (Ctrl+O) lists
 the maps in that folder to switch to another one: click one and Open, double-click it, or pick with the
 arrow keys and Enter. Save, Reload and Play work on the map that was made or opened last.
-Import brings prefabs, lights, effects, guns and ammo types in from another map in that folder: pick the map,
-tick what to bring (a group's heading ticks it all), and choose what happens when a name is already used here:
-keep this map's, replace it, or add the imported one as a copy with a new name. Whatever the picked things use
-comes too (a prefab's light and effect, a gun's ammo type and its effects), and anything this map already has
-exactly the same is left alone. One undo step takes the whole import back.
+Import brings prefabs, lights, effects, glows, guns, ammo types, throwables, barricade and door types and enemies
+in from another map in that folder: pick the map, tick what to bring (a group's heading ticks it all), and choose
+what happens when a name is already used here: keep this map's, replace it, or add the imported one as a copy with
+a new name. Whatever the picked things use comes too (a prefab's light and effect, a gun's ammo type and its
+effects, an enemy's death effects and lights), and anything this map already has exactly the same is left alone.
+A map keeps to its most enemies (the rest are left out, and the message says so). One undo step takes the whole
+import back.
 
 Items hang on a wall when added with a click near the side of the cell that has the wall (the edge lights
 up): they are then a flat picture against the wall, facing into the cell, at their Lift above the floor.
@@ -270,7 +272,7 @@ from constants import FOV_DEG, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, PLAYER_HEIG
 from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, EFFECT_LABELS, ENTITY_EFFECTS,
                      ENTITY_MODES, GUN_MODE_LABELS, GUN_MODES, MAP_PATH, MAX_HIT_NAMES, MAX_NAME, MAX_NAME_LENGTH, MIN_WALL_GAP,
                      EFFECT_AIM_LABELS, EFFECT_AIMS, EFFECT_COLOR_LABELS, EFFECT_COLORS, EFFECT_KIND_LABELS, EFFECT_KINDS, MIN_AMBIENT, MODE_LABELS, SHOT_LABELS, SHOT_TYPES, Animation, AmmoType, Effect,
-                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, MAX_REPEAT_LEVEL, LEVEL_TINTS, PunchLevel, POWA_BOOST, SCOPE_ZOOM, ZONE_MULT, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, WALL_LABELS, default_level, mounted_position,
+                     BOX_SPIN, BOX_WAIT, MAX_BOX_GUNS, MAX_POWA_LEVELS, MAX_REPEAT_LEVEL, LEVEL_TINTS, PunchLevel, POWA_BOOST, SCOPE_ZOOM, ZONE_MULT, POWA_STATS, DEFAULT_GLOW, GLOW_PULSE, GLOW_SIZE, Glow, MAX_SPRITE_TILES, Entity, Gun, Level, Light, MAX_ELEVATION, MAX_SPAWN_ORDER, Spawner, SIDE_VECTORS, SIDES, SKY, WALL_LABELS, default_level, mounted_position,
                      IMPORT_KINDS, TAKEN_CHOICES, grid_name, import_things, load_level, save_level, split_grid_name,
                      things_named, with_needs, area_rect, clear_area, copy_area, paste_area,
                      BUY_COST_LABELS, BUY_COSTS, BUY_KIND_LABELS, BUY_KINDS, GAME_MODE_LABELS, GAME_MODES, MAX_BUY_ITEMS,
@@ -284,7 +286,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
                      CURVE_LIMITS, MAX_CURVE_POINTS, MAX_CURVE_X, curve_at, BARRICADE_NUMBERS, MAX_BARRICADE_BOARDS, MAX_BARRICADE_STAGES,
                      REWARD_KINDS,
                      REWARD_KIND_LABELS,
-                     BARRIER_SITES, HILL_SITE, KOTH_NAMES, KOTH_NUMBERS,
+                     BARRIER_SITES, CLIMB_SITE, HILL_SITE, KOTH_NAMES, KOTH_NUMBERS,
                      MAX_MONEY, BuyItem)
 from buymenu import entry_tile, price_text
 import details
@@ -300,6 +302,7 @@ from sound import Audio, sound_names
 from particles import UP, ParticleSystem, placement
 from preview import Preview
 from throwable_editor import THROW_CARD_H, ThrowablesEditor
+from rail_editor import RailEditor
 from trigger_editor import LogicEditor
 from version import label as version_label
 import warmup
@@ -343,8 +346,9 @@ MIN_SPAN = PLAYER_HEIGHT + 0.1                  # smallest room the editor creat
 SLAB = 0.25                                     # thickness of the slab between the floors
 HEIGHT_RANGE = {"floor_h": (-1.0, 3.0), "ceil_h": (0.0, 5.0),
                 "wall_h": (0.0, 3.0)}           # color scale of the height views
-VALUE_LIMITS = {"floor_h": (-4.0, 8.0), "ceil_h": (-4.0, 8.0),
+VALUE_LIMITS = {"floor_h": (-4.0, 64.0), "ceil_h": (-4.0, 64.0),
                 "wall_h": (VALUE_STEP, 8.0)}    # a wall height of 0 would mean "full": erase for that
+SKY_CELL = (120, 170, 230)                      # a cell of open sky on the CeilTex layer
 WALL_FULL = (150, 70, 60)                       # color of a full-height wall on the WallH layer
 SHORT_WALL = (90, 220, 230)                     # the bar on a short wall (and its key icon)
 
@@ -379,11 +383,13 @@ LAYER_LABELS = {"walls": "Walls", "floor_tex": "FloorTex", "ceil_tex": "CeilTex"
                 "floor_h": "FloorH", "ceil_h": "CeilH", "ramp": "Ramps", "site": "Sites", "wall_h": "WallH",
                 "sides": "WallSide"}
 SITE_COLORS = {1: (255, 150, 40), 2: (60, 200, 255), HILL_SITE: (110, 225, 110),      # bomb sites A, B, the hill
-               4: (235, 80, 60), 5: (70, 120, 255)}                                     # and the barriers
-SITE_MARKS = {1: "A", 2: "B", HILL_SITE: "H", 4: "|1", 5: "|2"}  # ... and their marks on the Sites layer
+               4: (235, 80, 60), 5: (70, 120, 255),                                     # and the barriers
+               CLIMB_SITE: (200, 120, 230)}                                             # and where enemies climb
+SITE_MARKS = {1: "A", 2: "B", HILL_SITE: "H", 4: "|1", 5: "|2", CLIMB_SITE: "^"}  # ... their marks on the Sites layer
 SITE_BRUSHES = {1: "bomb site A", 2: "bomb site B", HILL_SITE: "the hill (King of the Hill's capture point)",
                 4: "a barrier only team 1 (T, RED) and its bullets get through (ground floor)",
-                5: "a barrier only team 2 (CT, BLU) and its bullets get through (ground floor)"}
+                5: "a barrier only team 2 (CT, BLU) and its bullets get through (ground floor)",
+                CLIMB_SITE: "where enemies may climb up onto a higher floor beside it (zombies)"}
 SPAWN_TEAM_FILLS = {0: (90, 170, 255), T_TEAM: (235, 160, 60), CT_TEAM: (80, 140, 255),
                     ENEMY_SPAWN: (120, 210, 90)}                                          # spawn points by team
 # Bomb defusal settings in the Map settings section: (label, step) for each number, in the order shown.
@@ -414,7 +420,7 @@ ZOMBIE_FIELDS = (("extra_per_player", "More per extra player", 0.1),
 # An enemy kind's numbers in the Details pane, and its attacks'.
 ENEMY_FIELDS = (("health", "Health", 10.0), ("speed", "Speed (cells/s)", 0.1), ("height", "Height", 0.05),
                 ("radius", "Radius", 0.05), ("kill_reward", "Money / kill", 10.0), ("hit_reward", "Money / hit", 5.0),
-                ("break_rate", "Board pull time (s)", 0.1))
+                ("break_rate", "Board pull time (s)", 0.1), ("climb_speed", "Climb speed (0: never)", 0.1))
 ZONE_ENEMY_FIELDS = (("head_mult", "Head damage x", 0.25), ("head_kill_reward", "Money / head kill", 10.0))  # (hit zones on)
 ATTACK_FIELDS = (("damage", "Damage", 5.0), ("range", "Reach (cells)", 0.05), ("windup", "Wind-up (s)", 0.05),
                  ("cooldown", "Cooldown (s)", 0.1))
@@ -441,11 +447,12 @@ SPAWN_FILL, SPAWN_EDGE = (90, 170, 255), (15, 40, 90)   # a spawn point on the m
 MOUNT_ZONE = 0.3                                # an item clicked this close (in cells) to a walled side hangs on it
 TOOLS = {"paint": "B", "erase": "E", "fill": "F", "pick": "I", "start": "S", "spawn": "O", "stairs": "T",
          "shape": "H", "select": "M", "camera": "C", "entity": "N", "barricade": "U", "door": "D",
-         "interact": "Q"}
+         "interact": "Q", "target": "W", "rail": "A"}
 TOOL_KEYS = {pygame.K_b: "paint", pygame.K_e: "erase", pygame.K_f: "fill",
              pygame.K_i: "pick", pygame.K_s: "start", pygame.K_o: "spawn", pygame.K_t: "stairs", pygame.K_h: "shape",
              pygame.K_m: "select", pygame.K_c: "camera", pygame.K_n: "entity", pygame.K_u: "barricade",
-             pygame.K_d: "door", pygame.K_q: "interact"}
+             pygame.K_d: "door", pygame.K_q: "interact", pygame.K_w: "target",
+             pygame.K_a: "rail"}
 SHAPES = {"line": "Line", "box": "Box", "filled_box": "Filled box", "ellipse": "Ellipse",
           "filled_ellipse": "Filled ellipse"}           # what the Shape tool draws, and its button
 ENTITY_MODE_COLORS = {"once": (255, 255, 255), "respawn": (90, 210, 255), "persistent": (110, 230, 120),
@@ -658,7 +665,7 @@ def save_setting(key, value, settings=SETTINGS_PATH):
         pass
 
 
-class Editor(LogicEditor, ThrowablesEditor):
+class Editor(LogicEditor, ThrowablesEditor, RailEditor):
     def __init__(self, path, settings=None):
         """Edit the map at `path` (a blank one if the file is not there yet). `settings` is the file to remember
         the map being edited in (see last_map), or None not to remember it."""
@@ -745,6 +752,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.place_barricade_kind = ""          # the saved barricade type the Barricade tool places ("": plain)
         self.door_selected = None               # index in level.doors of the door being edited (Door tool)
         self.init_logic_editor()                # the Interact tool and the Triggers section (trigger_editor.py)
+        self.init_rail_editor()                 # the Rail tool (rail_editor.py)
         self.door_drag = None                   # (start cell, current cell) while a new door is dragged out
         self.place_door_kind = ""               # the saved door type the Door tool places ("": plain)
         self.curve_shown = "zombie_count"       # the curve the Waves card shows (CURVE_TABS)
@@ -758,6 +766,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.value = {}                         # height brush per stored grid; see brush()
         self.ramp_dir = 1
         self.site_brush = 1                     # what the Sites layer paints (1 bomb site A, 2 B, HILL_SITE the hill)
+        self.sky_brush = False                  # the CeilTex layer paints open sky (SKY) instead of the selected tile
         self.stair_step = 0.25
         self.atlas_drag = None                  # (start_cell, current_cell) while dragging
         self.atlas_pan = False                  # middle-drag / Space+drag in the zoomed atlas
@@ -770,6 +779,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.spawn_order = 0                    # the order the Spawn tool gives the spawn points it places
         self.spawn_team = 0                     # ... and the team (0 anyone, T_TEAM, CT_TEAM)
         self.spawn_door = ""                    # ... and the door it waits for (zombies' enemy spawn points)
+        self.spawner_selected = None            # index in level.spawners of the spawn point being edited (Spawn tool)
         self.area = None                        # Select tool: the cells selected, (x0, y0, x1, y1), or None
         self.area_drag = None                   # (start cell, current cell) while dragging a selection
         self.clip = None                        # what was copied (mapfile.Area); kept across maps
@@ -1374,13 +1384,13 @@ class Editor(LogicEditor, ThrowablesEditor):
                   or self.selected_effect() or self.selected_glow() or self.selected_light()
                   or (self.ambient_chosen() or None)
                   or self.selected_buy_item() or self.selected_enemy() or self.selected_barricade()
-                  or self.selected_door() or self.logic_chosen()
+                  or self.selected_door() or self.selected_spawner() or self.logic_chosen()
                   or (self.settings_row() or None))
         if (chosen is None and not self.palette_active() and not self.barricade_palette_active()
-                and not self.door_palette_active()):
+                and not self.door_palette_active() and not self.rail_pane_active()):
             return 0
         key = (self.revision, id(self.level), id(chosen), self.section_name(), self.place_prefab,
-               self.place_barricade_kind, self.place_door_kind, self.tool, self._size())
+               self.place_barricade_kind, self.place_door_kind, self.tool, self._size(), self.rail_kind_pick)
         if self._width_cache[0] != key:                 # (asked for all the time: worked out once per change)
             self._width_cache = (key, details.pane_width(self.details_fields(), (self.font, self.small),
                                                          max(PANE_WIDTH, self._size()[0] // 3)))
@@ -1412,6 +1422,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         door = self.selected_door()
         if door is not None:
             return self.door_fields(door)
+        spawner = self.selected_spawner()
+        if spawner is not None:
+            return self.spawner_fields(spawner)
         logic = self.logic_fields()
         if logic is not None:
             return logic
@@ -1438,6 +1451,8 @@ class Editor(LogicEditor, ThrowablesEditor):
         prefab = self.selected_prefab()
         if prefab is not None:
             return self.entity_fields(prefab, is_prefab=True)
+        if self.rail_pane_active():
+            return self.rail_fields()
         if self.barricade_palette_active():
             return self.barricade_palette_fields()
         if self.door_palette_active():
@@ -1629,6 +1644,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                    *(self.offset_fields(field, "emits", ("Offset x (east)", "Offset y (south)", "Offset up")) if e.emits else []),
                    field("light", "Light", "enum", choices=self.light_choices(), labels=self.light_labels()),
                    *self.picture_color_fields(e, self.set_entity), self.own_glow_field(field, e)]
+        fields += self.shootable_fields(e, field)
         fields.append(Field("animations", "Animations (none)" if not e.animations else "Animations",
                             "header", None, None))
         for i, a in enumerate(e.animations):
@@ -2008,6 +2024,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                 for inst in self.level.entities:
                     if inst.prefab == old_name:
                         inst.prefab = value
+                self.level.rename_reference("prefab", old_name, value)      # (its shot and destroyed events)
             self.level.apply_prefabs()                                   # every item made from it follows
 
     def gun_names(self):
@@ -2052,6 +2069,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                     entry.name = value
             settings = self.level.settings
             settings.gun_list = [value if n == g.name else n for n in settings.gun_list]
+            self.level.rename_reference("gun", g.name, value)
         setattr(g, name, value)
 
     def new_ammo_name(self, base="Ammo", skip=None):
@@ -2093,6 +2111,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             for entry in self.level.settings.start_items:
                 if entry.kind == "ammo" and entry.name == a.name:
                     entry.name = value
+            self.level.rename_reference("ammo", a.name, value)
         setattr(a, name, value)
 
     def delete_ammo_type(self):
@@ -2121,6 +2140,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             settings.gun_list = [n for n in settings.gun_list if n != g.name]
             for e in self.level.entities + self.level.prefabs:  # (and no mystery box gives it)
                 e.box_guns = tuple(n for n in e.box_guns if n != g.name)
+            self.level.rename_reference("gun", g.name, "")      # (nor does it strike a target)
             self.gun_selected = None
 
     def add_animation(self, kind):
@@ -2317,6 +2337,7 @@ class Editor(LogicEditor, ThrowablesEditor):
                 t.explosion_effects = tuple(value if n == f.name else n for n in t.explosion_effects)
             for k in self.level.enemies:
                 k.death_effects = tuple(value if n == f.name else n for n in k.death_effects)
+            self.level.rename_reference("effect", f.name, value)
         setattr(f, name, value)
 
     def delete_effect(self):
@@ -2341,6 +2362,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             t.explosion_effects = tuple(n for n in t.explosion_effects if n != f.name)
         for k in self.level.enemies:
             k.death_effects = tuple(n for n in k.death_effects if n != f.name)
+        self.level.rename_reference("effect", f.name, "")
         self.level.effects.remove(f)
         self.effect_selected = None
 
@@ -2589,6 +2611,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             for e in self.level.entities + self.level.prefabs:
                 if e.light == light.name:
                     e.light = value
+            self.level.rename_reference("light", light.name, value)
         setattr(light, name, value)
 
     def delete_light(self):
@@ -2616,6 +2639,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         for e in self.level.entities + self.level.prefabs:
             if e.light == light.name:
                 e.light = ""
+        self.level.rename_reference("light", light.name, "")
         self.level.lights.remove(light)
         self.light_selected = None
 
@@ -2630,14 +2654,24 @@ class Editor(LogicEditor, ThrowablesEditor):
     def selected_door(self):
         """The door being edited with the Door tool, or None."""
         i = self.door_selected
-        if self.tool == "door" and not self.section_open() and i is not None and 0 <= i < len(self.level.doors):
+        if (self.tool == "door" and not self.section_open() and i is not None and 0 <= i < len(self.level.doors)
+                and self.level.doors[i].on_floor(self.floor)):
             return self.level.doors[i]
+        return None
+
+    def selected_spawner(self):
+        """The spawn point being edited with the Spawn tool, or None."""
+        i = self.spawner_selected
+        if (self.tool == "spawn" and not self.section_open() and i is not None and 0 <= i < len(self.level.spawners)
+                and self.level.spawners[i].span == self.floor):
+            return self.level.spawners[i]
         return None
 
     def selected_barricade(self):
         """The barricade being edited with the Barricade tool, or None."""
         i = self.barricade_selected
-        if self.tool == "barricade" and not self.section_open() and i is not None and 0 <= i < len(self.level.barricades):
+        if (self.tool == "barricade" and not self.section_open() and i is not None and 0 <= i < len(self.level.barricades)
+                and self.level.barricades[i].floor == self.floor):
             return self.level.barricades[i]
         return None
 
@@ -3162,7 +3196,8 @@ class Editor(LogicEditor, ThrowablesEditor):
 
     def deselect(self):
         self.selected, self.field_edit, self.menu_open = None, None, None
-        self.barricade_selected = self.door_selected = self.interact_selected = None
+        self.barricade_selected = self.door_selected = self.interact_selected = self.target_selected = None
+        self.spawner_selected = None
         self.triggers_selected = None
         self.gun_selected = self.ammo_selected = self.prefab_selected = self.effect_selected = None
         self.glow_selected = None
@@ -3170,11 +3205,20 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.throwable_selected = None
 
     def delete_selected(self):
+        if self.rail_pane_active():
+            self.delete_rail_kind()
+            return
         if self.selected_buy_item() is not None:
             self.delete_buy_item()
             return
         if self.selected_door() is not None:
             self.delete_door(self.door_selected)
+            return
+        if self.selected_spawner() is not None:
+            self.begin_edit()
+            del self.level.spawners[self.spawner_selected]
+            self.spawner_selected = None
+            self.say(f"Removed a spawn point ({len(self.level.spawners)} left)")
             return
         if self.delete_logic():
             return
@@ -3268,6 +3312,8 @@ class Editor(LogicEditor, ThrowablesEditor):
 
     def details_delete_label(self):
         """Text of the Details pane's delete button for what is selected ('' for none: the palette)."""
+        if self.rail_pane_active():
+            return "Delete this railing type" if self.picked_rail_kind() is not None else ""
         if self.selected_buy_item() is not None:
             return "Remove from the buy menu"
         if self.selected_enemy() is not None:
@@ -3276,6 +3322,8 @@ class Editor(LogicEditor, ThrowablesEditor):
             return "Delete barricade"
         if self.selected_door() is not None:
             return "Delete door"
+        if self.selected_spawner() is not None:
+            return "Delete spawn point"
         if self.logic_delete_label() is not None:
             return self.logic_delete_label()
         if self.settings_row() is not None:
@@ -3435,8 +3483,12 @@ class Editor(LogicEditor, ThrowablesEditor):
                      ("val", f"value {fmt(self.brush(self.gname()))}" if typed is None else typed, "val_type")]
         elif self.layer == "ramp":
             row2 += [("btn", "Rotate(R)", "dir"), ("txt", f"rises {RAMP_NAMES[self.ramp_dir]}", ACCENT)]
+        elif self.layer == "ceil_tex":
+            row2 += [("btn", "Sky: on" if self.sky_brush else "Sky: off", "sky"),
+                     ("txt", "paints open sky: no ceiling, the sky above" if self.sky_brush
+                      else "paints the selected tile (Sky: open sky instead)", ACCENT if self.sky_brush else DIM)]
         elif self.layer == "site":
-            row2 += [("btn", "A / B / Hill / Barrier (R)", "dir"),
+            row2 += [("btn", "A / B / Hill / Barrier / Climb (R)", "dir"),
                      ("txt", f"paints {SITE_BRUSHES[self.site_brush]}", ACCENT), ("txt", "erase (E) clears", DIM)]
         elif self.layer == "sides":
             row2 += [("btn", "From-", "side_from-"), ("btn", "From+", "side_from+"),
@@ -3470,10 +3522,18 @@ class Editor(LogicEditor, ThrowablesEditor):
             row2 += [None, ("txt", "Click an open cell to place an interact point (a button, a generator...), click one "
                                    "to edit it; right-click removes one. Triggers(Y) say what using it does", DIM)]
         if self.tool == "door":
-            row2 += [None, ("txt", "Drag across cells to make a door (a wall until it is opened), click one to edit it; "
+            row2 += [None, ("txt", "Drag across cells to make a door on this floor (a wall until it is opened), click one to edit it; "
                                    "right-click removes one", DIM)]
+        if self.tool == "rail":
+            row2 += [None, ("txt", "Drag between the points where cells meet to lay a railing (a thin wall) of the "
+                                   "type picked on the right; right-drag takes it off; click a piece to pick its type",
+                            DIM)]
+        if self.tool == "target":
+            row2 += [None, ("txt", "Drag across cells (walls, doors...) to make a target that can be shot, or to add "
+                                   "them to the selected one; right-drag takes cells off; click one to edit it. Esc "
+                                   "lets go of it", DIM)]
         if self.tool == "barricade":
-            row2 += [None, ("txt", "Click an open ground floor cell (a gap in a wall) to board it up, or a barricade "
+            row2 += [None, ("txt", "Click an open cell of this floor (a gap in a wall) to board it up, or a barricade "
                                    "to edit it; right-click removes one", DIM)]
         if self.tool == "entity":
             row2 += [None, ("txt", "Pick what to place in the list on the right, click a cell to place it, or click an item to edit it", DIM)]
@@ -3636,7 +3696,10 @@ class Editor(LogicEditor, ThrowablesEditor):
         return self.sheet_base + row * self.atlas_cols + col
 
     def stamp(self):
-        """[(dx, dy, map_id)] for the selection, relative to its bounding box's top-left."""
+        """[(dx, dy, map_id)] for the selection, relative to its bounding box's top-left (the CeilTex layer's Sky
+        brush: one cell of SKY)."""
+        if self.layer == "ceil_tex" and self.sky_brush:
+            return [(0, 0, SKY)]
         points = [(i % self.atlas_cols, i // self.atlas_cols, i + 1) for i in sorted(self.selection)]
         if not points:
             return []
@@ -3644,7 +3707,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         return [(x - min_x, y - min_y, tile_id) for x, y, tile_id in points]
 
     def primary_id(self):
-        """Map id used by single-tile tools (fill, border): the first selected tile."""
+        """Map id used by single-tile tools (fill, border): the first selected tile (or SKY, the Sky brush)."""
+        if self.layer == "ceil_tex" and self.sky_brush:
+            return SKY
         return min(self.selection) + 1 if self.selection else 1
 
     def brush_value(self):
@@ -3861,23 +3926,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         if self.layer == "sides":
             self.set_side(cx, cy, self.painted_side(), 0)
         elif self.layer == "walls":
-            level = self.level
-            if not level.is_solid(cx, cy, self.floor):
-                return                                                  # (another floor's wall stays)
-            mask = level.wall_mask(cx, cy)
-            older = not level.grids["wall_floors"][cy][cx] and level.wall_floor(cx, cy) == self.floor
-            if mask & ~(1 << self.floor) and not older:                 # it fills other floors too: only this one goes
-                level.set_wall_floors(cx, cy, mask & ~(1 << self.floor))
-                return
-            self.open_like_neighbors(cx, cy)
-            for side in SIDES:                                          # ... and its sides' own tiles
-                for name in (f"side_{side}", f"side_{side}_from", f"side_{side}_to"):
-                    self.level.set(name, cx, cy, DEFAULTS[name])
-            self.level.set("wall_h", cx, cy, DEFAULTS["wall_h"])       # an erased wall forgets its height
-            self.level.set("wall_ceil", cx, cy, DEFAULTS["wall_ceil"])  # ... and its ceiling
-            self.level.set("wall_floor", cx, cy, DEFAULTS["wall_floor"])
-            self.level.set("wall_floors", cx, cy, DEFAULTS["wall_floors"])
-            self.level.set("walls", cx, cy, DEFAULTS["walls"])
+            self.level.erase_wall(cx, cy, self.floor)                  # (another floor's wall stays)
         elif self.edits_wall_ceiling(cx, cy):
             self.level.set("wall_ceil", cx, cy, DEFAULTS["wall_ceil"])  # back to the automatic ceiling
         elif self.edits_upper_wall(cx, cy):
@@ -3886,23 +3935,6 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.remove_room(cx, cy)                    # erasing a higher floor's height removes the room
         else:
             self.level.set(self.gname(), cx, cy, DEFAULTS[self.gname()])   # (wall height: back to full)
-
-    def open_like_neighbors(self, x, y):
-        """Before a ground wall is erased, give its cell the room around it: the floor and ceiling
-        stored under a wall are never seen, so left as they are they could leave a sunken pocket
-        (say floor 0, ceiling 1 beside a floor at 2) that still looks and blocks like a wall. A wall
-        with its own ceiling (a short wall's, say a step's) leaves that ceiling, which is the one
-        you could see over it, not the lower one of a room beside it."""
-        level = self.level
-        if not level.in_bounds(x, y) or not level.walls[y][x] or level.wall_floor(x, y):
-            return
-        if not level._beside(x, y, "floor_h"):          # boxed in by walls: nothing to match
-            return
-        level.set("floor_h", x, y, level.wall_base(x, y))
-        level.set("ceil_h", x, y, level.wall_ceiling(x, y))
-        for name in ("floor_tex", "ceil_tex"):          # the most common texture beside it
-            values = level._beside(x, y, name)
-            level.set(name, x, y, max(set(values), key=values.count))
 
     def stroke_cell(self, cell):
         (self.erase_at if self.stroke == "erase" else self.paint_at)(*cell)
@@ -3959,8 +3991,14 @@ class Editor(LogicEditor, ThrowablesEditor):
         if self.tool == "interact":
             (self.remove_interact if button == 3 else self.place_interact)(cell)
             return
+        if self.tool == "target":
+            self.target_press(cell, button)
+            return
+        if self.tool == "rail":
+            self.rail_press(self.mouse, button)
+            return
         if self.tool == "door":
-            found = self.level.door_at(*cell) if self.level.in_bounds(*cell) else None
+            found = self.level.door_at(*cell, self.floor) if self.level.in_bounds(*cell) else None
             if button == 3:
                 if found is not None:
                     self.delete_door(found)
@@ -4091,6 +4129,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.select_entity(thing)
         elif self.tool == "spawn" and self.spawners_in(cell):
             kind, thing = "spawn", self.spawners_in(cell)[0]
+            self.select_spawner(thing)
         elif self.tool == "start" and cell == (int(level.start_x), int(level.start_y)) and level.start_span == self.floor:
             kind = "start"
         if kind is None:
@@ -4201,6 +4240,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             door = self.spawn_door if self.spawn_team == ENEMY_SPAWN else ""
             level.spawners.append(Spawner(cell[0] + 0.5, cell[1] + 0.5, self.floor, 0.0, self.spawn_order,
                                           self.spawn_team, door))
+            self.select_spawner(level.spawners[-1])
             self.say(f"Spawn point {len(level.spawners)}, order {self.spawn_order}, {team} (click it again to turn it)")
         elif (found[0].order != self.spawn_order or found[0].team != self.spawn_team
               or found[0].door != (self.spawn_door if self.spawn_team == ENEMY_SPAWN else "")):
@@ -4211,14 +4251,58 @@ class Editor(LogicEditor, ThrowablesEditor):
             found[0].angle = (found[0].angle + math.pi / 2) % math.tau
             self.say(f"Spawn point faces {math.degrees(found[0].angle):.0f} deg")
 
+    def select_spawner(self, spawner):
+        self.spawner_selected = next((i for i, s in enumerate(self.level.spawners) if s is spawner), None)
+        self.field_edit = self.menu_open = None
+
+    def spawner_fields(self, spawner):
+        """One spawn point, for the Details pane (Spawn tool): the name triggers turn it on and off by, and whether it
+        is on when a game starts."""
+        def field(name, label, kind, **options):
+            return Field(name, label, kind, (lambda n=name: getattr(spawner, n)),
+                         (lambda v, n=name: self.set_spawner(n, v)), **options)
+
+        def about():
+            door = f", waits for {spawner.door}" if spawner.door else ""
+            return f"{self.spawn_team_label(spawner.team)}, order {spawner.order}{door}"
+
+        fields = [Field("spawn_where", "Where", "info", (lambda: f"{math.floor(spawner.x)}, {math.floor(spawner.y)} "
+                                                                 f"on {self.level.names[spawner.span]}"), None),
+                  Field("spawn_for", "For", "info", about, None),
+                  field("name", "Name (for triggers)", "text"),
+                  field("enabled", "At the start", "enum", choices=(True, False),
+                        labels={True: "On", False: "Off (until a trigger turns it on)"})]
+        if spawner.name:
+            same = sum(1 for s in self.level.spawners if s.name == spawner.name)
+            fields.append(Field("spawn_group", "Named so", "info",
+                                (lambda: f"{same} spawn point{'s' if same != 1 else ''}, turned on and off together"),
+                                None))
+        return fields
+
+    def set_spawner(self, name, value):
+        """Change one setting of the selected spawn point (one undo step). Renaming the only one of its name renames
+        it in the triggers too."""
+        spawner = self.selected_spawner()
+        if spawner is None:
+            return
+        if name == "name":
+            value = str(value).strip()[:MAX_NAME]
+        if getattr(spawner, name) == value:
+            return
+        self.begin_edit()
+        if name == "name" and spawner.name and value and not any(
+                s.name == spawner.name for s in self.level.spawners if s is not spawner):
+            self.level.rename_reference("spawner", spawner.name, value)
+        setattr(spawner, name, value)
+
     def finish_door(self):
-        """The Door tool's drag let go: a new door over the cells dragged across (unless another door has one), plain
-        or of the saved type picked to place."""
+        """The Door tool's drag let go: a new door on the floor being edited over the cells dragged across (unless
+        another door has one there), plain or of the saved type picked to place."""
         x0, y0, x1, y1 = area_rect(self.level, *self.door_drag)
         self.door_drag = None
         level = self.level
-        cells = [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]
-        if any(level.door_at(x, y) is not None for x, y in cells):
+        door = Door("Door", x0, y0, x1 - x0 + 1, y1 - y0 + 1, floor=self.floor)
+        if level.door_overlaps(door):
             self.say("Doors cannot overlap")
             return
         if len(level.doors) >= MAX_DOORS:
@@ -4226,13 +4310,13 @@ class Editor(LogicEditor, ThrowablesEditor):
             return
         self.begin_edit()
         kind = self.place_door_kind if level.door_kind_named(self.place_door_kind) else ""
-        name = self.new_door_name(kind or "Door")
-        level.doors.append(Door(name, x0, y0, x1 - x0 + 1, y1 - y0 + 1, kind=kind))
+        door.name, door.kind = self.new_door_name(kind or "Door"), kind
+        name = door.name
+        level.doors.append(door)
         level.apply_door_kinds()
         self.door_selected = len(level.doors) - 1
         self.field_edit = self.menu_open = None
-        note = "" if level.settings.mode == "zombies" else " (doors are only used in Zombies)"
-        self.say(f"{name}: a wall until opened; set it up in the Details pane, or save it as a type{note}")
+        self.say(f"{name}: a wall until opened; set it up in the Details pane, or save it as a type")
 
     def new_door_name(self, base="Door", skip=None):
         taken = {d.name for d in self.level.doors if d is not skip}
@@ -4276,7 +4360,9 @@ class Editor(LogicEditor, ThrowablesEditor):
                          (lambda v, n=name: self.set_door(n, v)), **options)
 
         fields = [field("name", "Name", "text"),
-                  Field("cells", "Cells", "info", (lambda: f"{door.x}, {door.y}: {door.width} x {door.height}"), None)]
+                  Field("cells", "Cells", "info", (lambda: f"{door.x}, {door.y}: {door.width} x {door.height}"), None),
+                  field("all_floors", "Fills", "enum", choices=(False, True),
+                        labels={False: f"Its floor ({self.level.names[door.floor]})", True: "Every floor"})]
         index = self.level.doors.index(door)
         group = next(g for g in self.level.door_groups() if index in g)
         if len(group) > 1:
@@ -4325,6 +4411,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         elif name == "prompt":
             value = str(value).strip()[:MAX_NAME * 2]
         if getattr(target, name) == value:
+            return
+        if name == "all_floors" and value and self.level.door_overlaps(replace(door, all_floors=True), skip=door):
+            self.say("Another door covers some of its cells on another floor")
             return
         self.begin_edit()
         if name == "name":
@@ -4401,10 +4490,13 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.say(f"Removed {door.name} ({len(self.level.doors)} left)")
 
     def draw_doors(self, screen):
-        """Doors: a blue box over their cells with their name and price (on every floor: a door fills them all)."""
+        """Doors on the floor being edited (their own, or every floor): a blue box over their cells with their name
+        and price."""
         z = self.zoom
         leaders = {g[0] for g in self.level.door_groups()}           # (one name and price per group)
         for i, door in enumerate(self.level.doors):
+            if not door.on_floor(self.floor):
+                continue
             box = self.area_screen_rect(door.x, door.y, door.x + door.width - 1, door.y + door.height - 1)
             shade = pygame.Surface(box.size, pygame.SRCALPHA)
             shade.fill((*DOOR_FILL, 140))
@@ -4421,25 +4513,22 @@ class Editor(LogicEditor, ThrowablesEditor):
             pygame.draw.rect(screen, ACCENT, self.area_screen_rect(*area_rect(self.level, *self.door_drag)), 2)
 
     def place_barricade(self, cell):
-        """Barricade tool: board up an open ground floor cell with what is picked to place (a plain barricade, or one
-        of the saved types) and select it, or select the one there."""
+        """Barricade tool: board up an open cell of the floor being edited with what is picked to place (a plain
+        barricade, or one of the saved types) and select it, or select the one there."""
         level = self.level
         if not level.in_bounds(*cell):
             return
-        found = level.barricade_at(*cell)
+        found = level.barricade_at(*cell, self.floor)
         if found is not None:
             self.barricade_selected = found
             self.field_edit = self.menu_open = None
             return
-        if self.floor != 0:
-            self.say("Barricades go on the ground floor")
-            return
-        if level.is_solid(*cell) or not level.span_present(0, *cell):
-            self.say("A barricade goes in an open cell: the gap in a wall that enemies come through")
+        if level.is_solid(*cell, self.floor) or not level.span_present(self.floor, *cell):
+            self.say("A barricade goes in an open cell of this floor: the gap in a wall that enemies come through")
             return
         self.begin_edit()
         kind = self.place_barricade_kind if level.barricade_kind_named(self.place_barricade_kind) else ""
-        level.barricades.append(Barricade(*cell, kind=kind))
+        level.barricades.append(Barricade(*cell, kind=kind, floor=self.floor))
         level.apply_barricade_kinds()
         self.barricade_selected = len(level.barricades) - 1
         self.field_edit = self.menu_open = None
@@ -4449,8 +4538,8 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.say(f"{what}: set it up in the Details pane, or save it as a type to place more{note}")
 
     def remove_barricade(self, cell):
-        found = self.level.barricade_at(*cell)
-        if found is not None and self.floor == 0:
+        found = self.level.barricade_at(*cell, self.floor)
+        if found is not None:
             self.begin_edit()
             del self.level.barricades[found]
             self.barricade_selected = None
@@ -4494,7 +4583,8 @@ class Editor(LogicEditor, ThrowablesEditor):
                          (lambda v, n=name: self.set_barricade(n, v)), **options)
 
         names = ("",) + tuple(k.name for k in self.level.barricade_kinds)
-        fields = [Field("where", "Cell", "info", (lambda: f"{barricade.x}, {barricade.y} (ground floor)"), None)]
+        fields = [Field("where", "Cell", "info",
+                        (lambda: f"{barricade.x}, {barricade.y} ({self.level.names[barricade.floor]})"), None)]
         group = next(g for g in self.level.barricade_groups() if self.barricade_selected in g)
         if len(group) > 1:
             first = self.level.barricades[group[0]]
@@ -4637,6 +4727,7 @@ class Editor(LogicEditor, ThrowablesEditor):
         if found:
             self.begin_edit()
             self.level.spawners = [s for s in self.level.spawners if s not in found]
+            self.spawner_selected = None
             self.say(f"Removed a spawn point ({len(self.level.spawners)} left)")
 
     def place_start(self, cell):
@@ -4672,6 +4763,8 @@ class Editor(LogicEditor, ThrowablesEditor):
         if self.edits_wall_ceiling(*cell):
             value = self.level.wall_ceiling(*cell)                      # the ceiling over the wall, as it is now
         if self.layer in STAMP_LAYERS:
+            if self.layer == "ceil_tex":
+                self.sky_brush = value == SKY                   # (Pick on open sky picks the Sky brush)
             if value > 0:
                 self.selection = {min(value, len(self.tiles)) - 1}
                 self.follow_selection()
@@ -4762,6 +4855,7 @@ class Editor(LogicEditor, ThrowablesEditor):
     def finish_atlas_drag(self):
         picked, ctrl = self.drag_indices(), bool(self.mods() & pygame.KMOD_CTRL)
         single = self.atlas_drag[0] == self.atlas_drag[1]
+        self.sky_brush = False                          # (a tile picked: the Sky brush is off)
         if not ctrl:
             self.selection = picked
         elif single and picked <= self.selection:
@@ -4769,6 +4863,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         else:
             self.selection |= picked
         self.atlas_drag = None
+        if self.rail_pane_active():                     # the Rail tool: the picked railing type's pictures
+            self.rail_atlas_pick(min(picked))
+            return
         if self.prefabs_mode:                           # the Prefabs section: the prefab's icon
             if self.selected_prefab() is not None:
                 self.set_entity("tile", min(picked))
@@ -5014,6 +5111,10 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.say(f"Painting {SITE_BRUSHES[self.site_brush]}")
         elif action == "dir":
             self.ramp_dir = self.ramp_dir % 4 + 1
+        elif action == "sky":
+            self.sky_brush = not self.sky_brush
+            self.say("CeilTex paints open sky: no ceiling is drawn there, and above it only sky" if self.sky_brush
+                     else "CeilTex paints the selected tile")
         elif action == "spawn_door":
             names = [""] + [d.name for d in self.level.doors]
             self.spawn_door = names[(names.index(self.spawn_door) + 1) % len(names) if self.spawn_door in names else 0]
@@ -5653,6 +5754,10 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.finish_shape()
         if self.door_drag and e.button == 1:
             self.finish_door()
+        if self.target_drag and e.button == (3 if self.target_drag[2] else 1):
+            self.finish_target_drag()
+        if self.rail_drag and e.button == (3 if self.rail_drag[2] else 1):
+            self.finish_rail_drag(e.pos)
         if self.area_drag and e.button == 1:
             self.area = area_rect(self.level, *self.area_drag)
             self.area_drag = None
@@ -5697,6 +5802,10 @@ class Editor(LogicEditor, ThrowablesEditor):
             self.area_drag = (self.area_drag[0], self.cell_at(e.pos))
         elif self.door_drag:
             self.door_drag = (self.door_drag[0], self.cell_at(e.pos))
+        elif self.target_drag:
+            self.target_drag = (self.target_drag[0], self.cell_at(e.pos), self.target_drag[2])
+        elif self.rail_drag:
+            self.rail_move(e.pos)
         elif self.pan_drag:
             self.pan[0] += e.rel[0]
             self.pan[1] += e.rel[1]
@@ -5838,6 +5947,11 @@ class Editor(LogicEditor, ThrowablesEditor):
         g = self.gname
         if layer in ("walls", "sides"):
             pygame.draw.rect(screen, EMPTY_CELL, rect)
+        elif layer == "ceil_tex" and grids[g()][y][x] == SKY:
+            pygame.draw.rect(screen, SKY_CELL, rect)                    # open sky
+            if self.zoom >= 18:
+                label = self.small.render("sky", True, (20, 30, 60))
+                screen.blit(label, label.get_rect(center=rect.center))
         elif layer in ("floor_tex", "ceil_tex"):
             screen.blit(self.tile_surface(grids[g()][y][x] - 1), rect)
         else:
@@ -5941,6 +6055,8 @@ class Editor(LogicEditor, ThrowablesEditor):
         self.draw_barricades(screen)
         self.draw_doors(screen)
         self.draw_interacts(screen)
+        self.draw_targets(screen)
+        self.draw_rails(screen)
         self.draw_start(screen)
         self.draw_camera(screen)
         self.draw_cursor(screen, area)
@@ -7578,10 +7694,15 @@ class Editor(LogicEditor, ThrowablesEditor):
                      "and blasts do not hurt (your own do).", "Knocking out an opponent earns the",
                      "Score / Money per kill. Score and money", "stay when a player is knocked out.")
         elif self.selected_door() is not None:
-            notes = ("Zombies: a door is a wall (on every", "floor of its cells) until it opens, for",
-                     "good: a player pressing E beside it",
-                     "who can pay, or a trigger. Enemy spawn", "points can wait for it (Spawn tool:",
-                     "Door), so rooms behind it fill only", "once it is open.")
+            notes = ("A door is a wall (on its floor, or", "every floor if Fills says so) until",
+                     "it opens, for good: a player pressing E", "beside it on its floor",
+                     "who can pay, or a trigger. Zombies:", "enemy spawn points can wait for it",
+                     "(Spawn tool: Door), so rooms behind it", "fill only once it is open.")
+        elif self.selected_spawner() is not None:
+            notes = ("Name spawn points to turn them on and", "off with triggers (Turn spawn points",
+                     "on / off): all of one name go together.", "One that is off at the start is not",
+                     "used until a trigger turns it on.", "Enemies can come in on any floor (a",
+                     "roof too) and drop through holes to", "reach the players.")
         elif self.selected_barricade() is not None:
             notes = ("Zombies: players can never walk", "through a barricade; enemies tear its",
                      "boards off, then climb through.", "Players hold E beside it to put boards",
@@ -7661,14 +7782,18 @@ class Editor(LogicEditor, ThrowablesEditor):
             return "Barricade", notes
         if self.selected_door() is not None:
             return "Door", notes
+        if self.selected_spawner() is not None:
+            return "Spawn point", notes
         if self.logic_text() is not None:
             return self.logic_text()
+        if self.rail_pane_active():
+            return self.rail_text()
         if self.door_palette_active():
             return "Door to place", ("Drag across cells to make a door of what", "is picked here. Select a door and Save",
                                      "as a type to place more like it; Import", "brings types in from other maps.",
                                      "Right-click removes one.")
         if self.barricade_palette_active():
-            return "Barricade to place", ("Click an open ground floor cell (a gap", "in a wall) to board it up with what is",
+            return "Barricade to place", ("Click an open cell of this floor (a gap", "in a wall) to board it up with what is",
                                           "picked here. Select a barricade and", "Save as a type to place more like it;",
                                           "Import brings types in from other", "maps. Right-click removes one.")
         title = ("Game rules" if rules_row == RULES_ROW else "Buy menu" if rules_row == BUY_ROW
@@ -7725,12 +7850,12 @@ class Editor(LogicEditor, ThrowablesEditor):
                 screen.blit(label, (cx + size // 2 + 2, cy - size // 2 - label.get_height() // 2))
 
     def draw_barricades(self, screen):
-        """Barricades (ground floor only): a brown cell crossed by planks, with its number of boards."""
-        if self.floor != 0:
-            return
+        """Barricades on the floor being edited: a brown cell crossed by planks, with its number of boards."""
         z = self.zoom
         leaders = {g[0] for g in self.level.barricade_groups()}       # (one count of boards per group)
         for i, b in enumerate(self.level.barricades):
+            if b.floor != self.floor:
+                continue
             rect = self.cell_rect(b.x, b.y)
             inset = rect.inflate(-max(2, z // 8), -max(2, z // 8))
             pygame.draw.rect(screen, BARRICADE_FILL, inset)
@@ -7754,8 +7879,12 @@ class Editor(LogicEditor, ThrowablesEditor):
                 pygame.draw.circle(screen, SPAWN_TEAM_FILLS.get(s.team, SPAWN_FILL), (cx, cy), radius, 2)
                 continue
             tip = (cx + math.cos(s.angle) * z * 0.45, cy + math.sin(s.angle) * z * 0.45)
-            pygame.draw.circle(screen, SPAWN_TEAM_FILLS.get(s.team, SPAWN_FILL), (cx, cy), radius)
-            pygame.draw.circle(screen, SPAWN_EDGE, (cx, cy), radius, 2)
+            fill = SPAWN_TEAM_FILLS.get(s.team, SPAWN_FILL)
+            if not s.enabled:                       # (off at the start: dimmed)
+                fill = tuple(c // 3 for c in fill)
+            selected = self.selected_spawner() is s
+            pygame.draw.circle(screen, fill, (cx, cy), radius)
+            pygame.draw.circle(screen, ACCENT if selected else SPAWN_EDGE, (cx, cy), radius, 3 if selected else 2)
             pygame.draw.line(screen, (255, 255, 255), (cx, cy), tip, max(2, z // 12))
             if z >= 16:
                 label = self.small.render(str(s.order), True, SPAWN_EDGE)
@@ -7840,6 +7969,7 @@ class Editor(LogicEditor, ThrowablesEditor):
             entries.append(("site_hill", "Hill: King of the Hill point"))
             entries.append(("site_bar1", "Barrier: only team 1 passes"))
             entries.append(("site_bar2", "Barrier: only team 2 passes"))
+            entries.append(("site_climb", "Climb: enemies climb up from"))
         if self.layer in VALUE_LAYERS or self.layer in ("ramp", "site"):
             entries.append(("heat", "Height: blue low, yellow high"))
         return entries
@@ -7940,8 +8070,9 @@ class Editor(LogicEditor, ThrowablesEditor):
         elif kind == "ramp":
             pygame.draw.rect(screen, tuple(c // 2 for c in heat(1.0, *HEIGHT_RANGE["floor_h"])), box)
             self.draw_arrow(screen, box, 1, ACCENT)
-        elif kind in ("site_a", "site_b", "site_hill", "site_bar1", "site_bar2"):
-            site = {"site_a": 1, "site_b": 2, "site_hill": HILL_SITE, "site_bar1": 4, "site_bar2": 5}[kind]
+        elif kind in ("site_a", "site_b", "site_hill", "site_bar1", "site_bar2", "site_climb"):
+            site = {"site_a": 1, "site_b": 2, "site_hill": HILL_SITE, "site_bar1": 4, "site_bar2": 5,
+                    "site_climb": CLIMB_SITE}[kind]
             pygame.draw.rect(screen, SITE_COLORS[site], box)
             text = self.small.render(SITE_MARKS[site], True, (10, 10, 20))
             screen.blit(text, text.get_rect(center=box.center))
@@ -8426,7 +8557,7 @@ class ImportDialog:
     def icon(self, kind, name):
         """The small picture of a thing in the map imported from: its tile (a prefab's icon, a gun's picture, an
         ammo type's bullet, an effect's particle) cropped to what is drawn in it and made to fit, or for a light a
-        swatch of its color at full strength. None when there is nothing to show."""
+        swatch of its color at full strength (for an enemy, of its shirt). None when there is nothing to show."""
         key = (kind, name)
         if key not in self._icons:
             thing = things_named(self.source, kind)[name]
@@ -8436,8 +8567,13 @@ class ImportDialog:
                 picture = pygame.Surface((IMPORT_ICON, IMPORT_ICON))
                 picture.fill(tuple(round(c * 255 / bright) for c in (thing.r, thing.g, thing.b)))
                 pygame.draw.rect(picture, GRID, picture.get_rect(), 1)
+            elif kind == "enemies":
+                picture = pygame.Surface((IMPORT_ICON, IMPORT_ICON))
+                picture.fill(tuple(max(0, min(255, int(c))) for c in thing.color[:3]))
+                pygame.draw.rect(picture, GRID, picture.get_rect(), 1)
             elif self.tiles:
-                icon = barricade_icon(thing) if kind == "barricade_kinds" else thing.tile   # (a door type: its tile)
+                icon = (barricade_icon(thing) if kind == "barricade_kinds" else thing.left if kind == "rail_kinds"
+                        else thing.tile)                        # (a door type: its tile; a railing type: its left end)
                 tile = self.tiles[max(0, min(icon, len(self.tiles) - 1))]
                 box = tile.get_bounding_rect()                  # just what is drawn in the tile, made to fit
                 if box.w and box.h:

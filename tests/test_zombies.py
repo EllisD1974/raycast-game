@@ -779,6 +779,85 @@ def test_the_downed_hud_draws_for_everyone():
                     game.level)
 
 
+def upstairs_barricade_game(**kwargs):
+    """The zombie room with a second floor over all of it (1.5 to 3.0) and a barricade at WINDOW on that floor."""
+    from mapfile import Barricade
+    level = zombie_level(spawners=(), **kwargs)
+    level.add_floor()
+    for y in range(12):
+        for x in range(20):
+            level.set("floor_h2", x, y, 1.5)
+            level.set("ceil_h2", x, y, 3.0)
+    level.barricades = [Barricade(*WINDOW, boards=3, repair_time=0.5, reward=10, floor=1)]
+    game = Game(level, World(level, 32), random.Random(1), character_tile=FIRST_CHARACTER)
+    game.add_player(0)
+    return game
+
+
+def test_a_barricade_on_the_floor_above_stops_that_floor_only():
+    game = upstairs_barricade_game()
+    world = game.world
+    x, y = WINDOW
+    assert world.span_at(x + 0.5, y + 0.5, 1.5, current=1) == -1                    # players upstairs
+    assert world.for_enemies().span_at(x + 0.5, y + 0.5, 1.5, current=1) == -1      # enemies upstairs, boarded
+    assert world.span_at(x + 0.5, y + 0.5, 0.0, current=0) == 0                     # the ground floor is open
+    assert world.for_enemies().span_at(x + 0.5, y + 0.5, 0.0, current=0) == 0
+    assert world.pane_floor[y, x] == 1 and world.pane_top[y, x] == pytest.approx(3.0)
+    assert world.enemy_cost[1, y, x] > 0 and world.enemy_cost[0, y, x] == 0
+
+
+def test_a_barricade_on_the_floor_above_is_rebuilt_from_that_floor():
+    game = upstairs_barricade_game()
+    game.round.start_round()
+    game.round.boards[0] = 0
+    me = game.players[0]
+    place(me.body, WINDOW[0] - 0.5, WINDOW[1] + 0.5)                # under it, on the ground floor
+    play(game, 1.0, {0: Inputs(use=True)})
+    assert game.round.boards[0] == 0
+    play(game, DT, {0: Inputs()})
+    place(me.body, WINDOW[0] - 0.5, WINDOW[1] + 0.5)
+    me.body.z, me.body.span = 1.5, 1                                # beside it, upstairs
+    play(game, 0.6, {0: Inputs(use=True)})
+    assert game.round.boards[0] == 1
+
+
+def test_an_opaque_pane_on_the_floor_above_stops_only_what_is_on_that_floor():
+    from world import point_open
+    level = Level.blank(10, 10, floors=2)
+    for y in range(10):
+        for x in range(10):
+            level.set("floor_h2", x, y, 1.5)
+            level.set("ceil_h2", x, y, 3.0)
+    world = World(level, 32)
+    world.set_pane(5, 5, 2, 2.5, floor=1)
+    for z, open_ in ((0.5, True), (1.7, False), (2.7, True)):       # below it, in it, over its top
+        assert world.point_open(5.5, 5.5, z) is open_
+        assert point_open(5.5, 5.5, z, *world.open_arrays()) is open_
+
+
+def test_the_barricade_tool_places_barricades_on_the_floor_being_edited(ed, tmp_path):
+    from mapfile import load_level, save_level
+    ed.do("tool:barricade")
+    ed.map_click((5, 4), 1)
+    ed.add_floor()
+    ed.map_click((5, 4), 1)
+    assert "open cell" in ed.message and len(ed.level.barricades) == 1      # (no room up here yet)
+    ed.level.set("floor_h2", 5, 4, 1.5)
+    ed.level.set("ceil_h2", 5, 4, 3.0)
+    ed.map_click((5, 4), 1)
+    assert [(b.x, b.y, b.floor) for b in ed.level.barricades] == [(5, 4, 0), (5, 4, 1)]
+    assert ed.selected_barricade() is ed.level.barricades[1]
+    assert ed.level.barricade_groups() == [[0], [1]]                        # (one floor apart: not one)
+    ed.draw(pygame.display.get_surface())
+    save_level(tmp_path / "upstairs.json", ed.level)
+    assert [b.floor for b in load_level(tmp_path / "upstairs.json").barricades] == [0, 1]
+    ed.map_click((5, 4), 3)
+    assert [b.floor for b in ed.level.barricades] == [0]
+    ed.do("undo")
+    ed.level.remove_floor(1)
+    assert [b.floor for b in ed.level.barricades] == [0]
+
+
 def test_the_barricade_tool_boards_up_gaps_and_edits_them(ed):
     from mapfile import Barricade
     ed.level.set("walls", 4, 4, 1)
@@ -814,6 +893,15 @@ def test_barricades_move_with_the_map_and_are_copied_with_an_area():
     assert sorted((b.x, b.y) for b in level.barricades) == [(5, 4), (8, 7)]
     level.resize(6, 6)
     assert [(b.x, b.y) for b in level.barricades] == [(5, 4)]
+
+
+def test_a_barricade_is_copied_with_an_area_of_its_own_floor():
+    from mapfile import Barricade, copy_area, paste_area
+    level = Level.blank(10, 10, floors=2)
+    level.barricades = [Barricade(3, 3), Barricade(4, 3, floor=1)]
+    assert [(b.x, b.floor) for b in copy_area(level, (2, 2), (5, 5), 0).barricades] == [(1, 0)]
+    paste_area(level, copy_area(level, (2, 2), (5, 5), 1), 6, 6, 1)
+    assert sorted((b.x, b.y, b.floor) for b in level.barricades) == [(3, 3, 0), (4, 3, 1), (8, 7, 1)]
 
 
 def test_a_barricade_with_stages_shows_the_one_for_how_torn_down_it_is():
@@ -961,6 +1049,41 @@ def test_the_import_dialog_lists_and_pictures_barricade_types(ed):
     dialog.source_name = "other"
     assert dialog.rows() == [("kind", "barricade_kinds"), ("thing", ("barricade_kinds", "Steel"))]
     assert dialog.icon("barricade_kinds", "Steel") is not None                 # (its whole stage's picture)
+    dialog.draw(pygame.display.get_surface(), pygame.display.get_surface().get_size(), (0, 0))
+
+
+def test_enemies_can_be_imported_from_another_map_with_their_death_effects_and_lights():
+    from mapfile import MAX_ENEMIES, Effect, Light, import_things
+    source = Level.blank(8, 8)
+    source.effects = [Effect(name="Gore")]
+    source.lights = [Light(name="Flash")]
+    source.enemies = [Enemy(name="Brute", health=400, attacks=[Attack(damage=50)], death_effects=("Gore",),
+                            death_lights=("Flash",)), Enemy(name="Walker")]
+    level = Level.blank(8, 8)
+    level.enemies = [Enemy(name="Walker", speed=1.0)]
+    result = import_things(level, source, {("enemies", "Brute"), ("enemies", "Walker")}, taken="copy")
+    assert [e.name for e in level.enemies] == ["Walker", "Brute", "Walker 2"]
+    brute = level.enemies[1]
+    assert brute.health == 400 and brute.attacks[0].damage == 50 and brute.death_effects == ("Gore",)
+    assert [e.name for e in level.effects] == ["Gore"] and [li.name for li in level.lights] == ["Flash"]
+    assert result.needed == 2
+    source.enemies[0].attacks[0].damage = 1                         # (a copy, not the source's own)
+    assert brute.attacks[0].damage == 50
+    level.enemies += [Enemy(name=f"E{i}") for i in range(MAX_ENEMIES - len(level.enemies))]
+    source.enemies.append(Enemy(name="One more"))
+    result = import_things(level, source, {("enemies", "One more")})
+    assert len(level.enemies) == MAX_ENEMIES and result.full == [("enemies", "One more")]
+    assert "left out" in result.summary()
+
+
+def test_the_import_dialog_lists_and_pictures_enemies(ed):
+    import map_editor
+    dialog = map_editor.ImportDialog("", [], ed.level, ed.font, ed.small, ed.tiles)
+    dialog.source = Level.blank(6, 6)
+    dialog.source.enemies = [Enemy(name="Brute", color=[200, 40, 40])]
+    dialog.source_name = "other"
+    assert dialog.rows() == [("kind", "enemies"), ("thing", ("enemies", "Brute"))]
+    assert dialog.icon("enemies", "Brute").get_at((8, 8))[:3] == (200, 40, 40)     # (a swatch of its shirt)
     dialog.draw(pygame.display.get_surface(), pygame.display.get_surface().get_size(), (0, 0))
 
 
@@ -1233,7 +1356,7 @@ def test_pressing_e_beside_a_door_buys_it_open():
         for events in game.tick({0: Inputs(use=True)}, DT).values():
             said += events.picked
     assert game.round.doors[0] and me.stats.money == 300 and "Opened the door" in said
-    assert game.world.span_at(12.5, 5.5, 0.0) == 0 and game.round.view().doors == [True]
+    assert game.world.span_at(12.5, 5.5, 0.0) == 0 and game.logic.view().doors == [True]
 
 
 def test_a_door_only_a_trigger_opens_and_a_free_door():
@@ -1281,7 +1404,7 @@ def test_a_joiner_sees_a_door_open():
         run([host, client], lambda: client.ready and isinstance(client.round, ZombieView))
         assert client.world.span_at(12.5, 5.5, 0.0) == -1
         game.round.open_door(0)
-        run([host, client], lambda: client.round.doors == [True])
+        run([host, client], lambda: client.logic.doors == [True])
         assert client.world.span_at(12.5, 5.5, 0.0) == 0
     finally:
         client.close()
@@ -1311,6 +1434,23 @@ def test_the_door_tool_drags_out_doors_and_edits_them(ed):
     assert ed.level.doors[0].name == "Vault" and ed.level.spawners[0].door == "Vault"
 
 
+def test_the_door_tool_places_a_door_on_the_floor_being_edited(ed):
+    ed.do("tool:door")
+    ed.door_drag = ((2, 2), (3, 2))
+    ed.finish_door()
+    ed.add_floor()
+    assert ed.floor == 1 and ed.selected_door() is None             # (the ground floor's door is not on this one)
+    ed.map_click((2, 2), 1)
+    assert ed.door_drag == ((2, 2), (2, 2))                         # its cells are free to place another door
+    ed.door_drag = ((2, 2), (3, 2))
+    ed.finish_door()
+    assert [(d.floor, d.all_floors) for d in ed.level.doors] == [(0, False), (1, False)]
+    assert ed.level.door_groups() == [[0], [1]]
+    ed.set_door("all_floors", True)
+    assert not ed.level.doors[1].all_floors and "Another door" in ed.message
+    ed.draw(pygame.display.get_surface())
+
+
 def test_the_spawn_tool_gives_enemy_spawn_points_a_door_to_wait_for(ed):
     from mapfile import Door
     ed.level.doors = [Door("Gate", 1, 1)]
@@ -1331,9 +1471,9 @@ def test_the_door_prompt_draws_beside_a_door():
     picture = pygame.Surface((640, 360))
     font = pygame.font.Font(None, 22)
     place(me.body, 3.5, 5.5)
-    draw_doors(picture, font, game.round.view(), 0, me, game.level)        # (too far: nothing)
+    draw_doors(picture, font, game.round.view(), 0, me, game.level, game.logic.view())   # (too far)
     place(me.body, 11.5, 5.5)
-    draw_doors(picture, font, game.round.view(), 0, me, game.level)
+    draw_doors(picture, font, game.round.view(), 0, me, game.level, game.logic.view())
 
 
 def test_clicking_an_atlas_tile_sets_the_selected_doors_picture(ed):
@@ -1497,3 +1637,70 @@ def test_the_height_rows_are_in_the_details_pane(ed):
     ed.map_click((5, 5), 1)
     ed.set_barricade("tall", 0.75)
     assert ed.level.barricades[0].tall == 0.75 and "tall" in [r.field.key for r in ed.details_rows()]
+
+
+# ------------------------------------------------------------------ enemy spawn points on a roof, and turned on and off
+
+HOLE = ((9, 5), (10, 5))                        # the cells of the roof's hole
+
+
+def roof_game(on_roof=True, ground=False, covered=False, **kwargs):
+    """The zombie room with a third floor over it as a roof (3.0 up) with a hole at HOLE, where the room below
+    reaches up through it (unless `covered`: its ceiling is still there), a floor between with no room, and enemies
+    coming in on the roof at (17.5, 9.5) (and on the ground at (17.5, 5.5) with `ground`)."""
+    level = zombie_level(spawners=(), **kwargs)
+    level.add_floor()
+    roof = level.add_floor("Roof")
+    for y in range(12):
+        for x in range(20):
+            level.set("ceil_h", x, y, 10.0 if (x, y) in HOLE and not covered else 2.5)
+            if (x, y) not in HOLE:
+                level.set("floor_h3", x, y, 3.0)
+                level.set("ceil_h3", x, y, 10.0)
+    level.fill_border(1)
+    level.spawners += [Spawner(17.5, 9.5, span=roof, team=ENEMY_SPAWN)] if on_roof else []
+    level.spawners += [Spawner(17.5, 5.5, team=ENEMY_SPAWN)] if ground else []
+    game = Game(level, World(level, 32), random.Random(1), character_tile=FIRST_CHARACTER)
+    game.add_player(0)
+    return game
+
+
+def test_enemies_come_in_on_the_roof_and_drop_through_its_hole_to_the_players():
+    game = roof_game(zombie_count=[[1, 1]])
+    go_live(game)
+    assert play(game, 1.0, until=lambda: game.round.enemies)
+    enemy = next(iter(game.round.enemies.values()))
+    assert enemy.body.span == 2 and enemy.body.z == pytest.approx(3.0)
+    me = game.players[0].body
+    assert play(game, 20.0, until=lambda: enemy.body.span == 0 and math.hypot(enemy.body.x - me.x,
+                                                                              enemy.body.y - me.y) < 1.5)
+
+
+def test_enemies_on_the_roof_find_no_way_down_where_the_room_below_has_its_ceiling():
+    from pathing import Pathing
+    for covered in (False, True):
+        game = roof_game(covered=covered)
+        paths = Pathing(game.world.for_enemies())
+        field = paths.field((0, 2, 5))
+        assert field.reachable(2, 17, 9) != covered
+
+
+def test_a_spawn_point_off_at_the_start_waits_for_a_trigger_to_turn_it_on():
+    from mapfile import Action, Door, Trigger
+    game = roof_game(ground=True, zombie_count=[[1, 20]], max_alive=24)
+    roof, ground = game.level.spawners[1:]
+    roof.name, roof.enabled = "Roof", False
+    game.level.doors = [Door("Gate", 3, 1)]
+    game.level.triggers = [Trigger("roof on", "door:Gate", [], [Action("enable_spawner", "Roof")]),
+                           Trigger("roof off", "shut", [], [Action("disable_spawner", "Roof")])]
+    game.round.new_game()                       # (the spawn points as the map now starts them)
+    assert game.round.spawners() == [ground]
+    go_live(game)
+    play(game, 1.0)
+    assert all(e.body.span == 0 for e in game.round.enemies.values())
+    game.logic.open_door(0, True, 0)
+    assert game.round.spawners() == [roof, ground]
+    play(game, 1.0)
+    assert any(e.body.span == 2 for e in game.round.enemies.values())
+    game.logic.fire("shut")
+    assert game.round.spawners() == [ground]

@@ -54,7 +54,7 @@ from character import character_tiles, sheet_tiles
 from constants import FPS_CAP, GAME_NAME, HEIGHT, MOUSE_SENSITIVITY, TURN_SPEED, WIDTH
 from frametime import STEP, FixedSteps, FramePacer, FrameTimes
 from game import NO_TEAM, Events, Game, Inputs, eye, next_watch
-from hud import (KICK_DECAY, draw_blind, draw_chat, draw_doors, draw_downed, draw_hit_marker, draw_hud, draw_hurt,
+from hud import (KICK_DECAY, draw_blind, draw_chat, draw_counters, draw_doors, draw_downed, draw_hit_marker, draw_hud, draw_hurt,
                  draw_interact, draw_names, draw_offer, draw_rebuild, draw_round, draw_scope, draw_smoke, hit_marker,
                  hurt_flash, scope_zoom)
 from home import Home
@@ -776,8 +776,10 @@ def play(screen, clock, graphics, settings, session, map_path, from_home=False, 
             if hidden is None:
                 draw_downed(picture, font, big_font, graphics.renderer, camera, view, session.id, me, session.level)
                 draw_rebuild(picture, font, view, session.id, me, session.level)
-                draw_doors(picture, font, view, session.id, me, session.level)
-                draw_interact(picture, font, view, session.id, me, session.level)
+                logic = session.logic_view()
+                draw_counters(picture, logic, session.level)
+                draw_doors(picture, font, view, session.id, me, session.level, logic)
+                draw_interact(picture, font, view, session.id, me, session.level, logic)
                 draw_offer(picture, font, session.items, view, session.id, me)
             if typing is not None and not (session.level.settings.has_teams() and me.team != NO_TEAM):
                 typing.team_only = False                        # (no teams to keep it to: it goes to everyone)

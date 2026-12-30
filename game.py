@@ -6,7 +6,7 @@ only reads the keyboard into an Inputs and draws what the Game holds.
 """
 import math
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from bomb import Round
 from character import (SHIRTS, VIEWS, character_view, frame_row, player_actions, player_look_row, player_pictures,
@@ -17,6 +17,7 @@ from explosions import blast_results
 from inventory import Inventory
 from gungame import GunGameRound
 from koth import HillRound
+from logic import Logic
 from lobby import LobbyRound
 from mopowa import glow_sprites, held_glow, picture_color, powa_sprites
 from respawn import RESPAWN_MODES, Respawns
@@ -24,9 +25,9 @@ from sound import REACH, fire_sound, hit_sound, steps_taken
 from throwables import BURN_TICK, age as age_clouds, blinding, burning, cloud_from, in_fire, smoke_between
 from throwables import sprites as cloud_sprites
 from zombies import ZombieRound
-from mapfile import ENEMY_SPAWN, MAX_BUY_ITEMS, MAX_MONEY
+from mapfile import ENEMY_SPAWN, MAX_BUY_ITEMS, MAX_MONEY, AmmoType
 from physics import look, spawn, spawn_at, step
-from projectiles import MUZZLE, Projectiles, melee_strike, muzzle_shift
+from projectiles import MAX_STEP, MUZZLE, Hit, Projectiles, melee_strike, muzzle_shift
 from tracers import tracer_event
 
 
@@ -132,6 +133,19 @@ def muzzle_event(effect, body, offset=None, shift=(0.0, 0.0, 0.0)):
     event = (effect, body.x + dx * MUZZLE + shift[0], body.y + dy * MUZZLE + shift[1],
              body.eye_z - 0.03 + dz * MUZZLE + shift[2], dx, dy, dz)
     return event + tuple(offset) if offset is not None else event
+
+
+def struck_cell(world, hit):
+    """(x, y, floor) of the cell whose wall, floor or ceiling a bullet or swing struck at `hit` (the last open point
+    before it, heading dx, dy, dz), the floor being the one whose room it was flying through; None if nothing solid
+    is just ahead of it."""
+    floor = max(0, world.span_at(hit.x, hit.y, hit.z, grounded=False))
+    for i in range(1, 9):
+        ahead = MAX_STEP * i / 4
+        x, y, z = hit.x + hit.dx * ahead, hit.y + hit.dy * ahead, hit.z + hit.dz * ahead
+        if not world.point_open(x, y, z):
+            return math.floor(x), math.floor(y), floor
+    return None
 
 
 def eye(body):
@@ -261,10 +275,12 @@ class SpawnOrder:
     has been used, a new round starts at the lowest order again. So two order-0 spawners take the first two
     players in a random order, an order-1 spawner the third, and the fourth starts the round over. Joining,
     coming back after being knocked out and a map reload all take the next place. A map without spawners
-    puts everyone at its start."""
+    puts everyone at its start. Spawners turned off (mapfile.Spawner.enabled, or a trigger: `on` says which are on)
+    are left out, unless every one a player could use is off."""
 
-    def __init__(self, level, rng):
+    def __init__(self, level, rng, on=None):
         self.level, self.rng = level, rng
+        self.on = on or (lambda index: True)    # whether the spawner of that index is on
         self.used = {}                      # team -> indices of the spawners used in this round
 
     def restart(self):
@@ -275,6 +291,7 @@ class SpawnOrder:
         """The spawners a player of `team` may come in at: their team's and those for anyone, or all of them when
         there are none of those (and for a player on no team). Never the enemies' (ENEMY_SPAWN)."""
         players = [i for i, s in enumerate(self.level.spawners) if s.team != ENEMY_SPAWN]
+        players = [i for i in players if self.on(i)] or players     # (all off: as if all were on)
         if team:
             mine = [i for i in players if self.level.spawners[i].team in (0, team)]
             if mine:
@@ -373,7 +390,7 @@ class Game:
         self.items = Entities(level, world)
         self.rng = rng or random.Random()
         self.projectiles = Projectiles(self.rng)
-        self.spawns = SpawnOrder(level, self.rng)       # where players come in
+        self.spawns = SpawnOrder(level, self.rng, self.spawner_on)       # where players come in
         self.players = {}           # player id -> PlayerState
         self.fx = []                # particle effects to play, (name, x, y, z, dx, dy, dz[, ox, oy, oz]), until take_fx()
         self.hurts = {}             # player id -> damage taken, until take_hurts()
@@ -388,7 +405,14 @@ class Game:
         self.clouds = []            # smoke and fire left where thrown things went off (throwables.Cloud)
         self.next_cloud = 1
         self.lobby = lobby          # waiting in a lobby map (round is then a LobbyRound)
+        self.round = None
+        self.logic = Logic(self)            # the map's triggers, counters, doors and targets (every mode)
         self.round = make_round(self)       # bomb defusal's or King of the Hill's rounds (None in the other modes)
+
+    def spawner_on(self, index):
+        """Whether the level's spawn point `index` is in use (see Logic.spawner_on)."""
+        logic = getattr(self, "logic", None)
+        return logic is None or logic.spawner_on(index)
 
     def load_level(self, level, world, character_tile=None, lobby=False):
         """Swap in a new map while the game runs. Everything in flight is dropped and every player is back at
@@ -401,7 +425,7 @@ class Game:
         self.items = Entities(level, world)
         self.projectiles.bullets, self.projectiles.bounces, self.clouds = [], [], []
         self.fx, self.flashes, self.tracers, self.sounds = [], [], [], []
-        self.spawns = SpawnOrder(level, self.rng)       # a new round of the new map's spawners
+        self.spawns = SpawnOrder(level, self.rng, self.spawner_on)       # a new round of the new map's spawners
         self.notes = {}
         for state in self.players.values():             # in place: sessions hold on to these PlayerStates
             state.team = NO_TEAM
@@ -409,6 +433,8 @@ class Game:
         for pid, state in sorted(self.players.items()):
             state.team = self.team_for(pid)
             self.respawn(state)
+        self.round = None
+        self.logic = Logic(self)                        # (the new map's triggers, from the start)
         self.round = make_round(self)                   # a new match
 
     def add_player(self, player_id):
@@ -533,6 +559,9 @@ class Game:
             bought = self.items.buy(body, state.stats, inventory, who=player_id)
             if bought is not None:
                 self.notes.setdefault(player_id, []).append(bought)
+            may_use = getattr(self.round, "may_use", None)
+            if may_use is None or may_use(player_id):       # (an interact point, else a door: see logic.Logic.use)
+                self.logic.use(player_id)
         (self.using.add if wish.use else self.using.discard)(player_id)
         for slot in wish.equip:
             inventory.equip(slot)
@@ -673,11 +702,19 @@ class Game:
             if (seconds > state.blind and self.world.line_clear(at, (x, y, z))
                     and not smoke_between(self.clouds, at, (x, y, z))):
                 state.blind = seconds
-    def explode(self, hit):
-        """A bullet that explodes struck at `hit`: play its explosion, then hurt and throw every player it reaches.
-        A player thrown into the air loses the ground under them, so their own momentum takes over."""
+    def explode_at(self, blast, x, y, z, owner=None, hurts="everyone"):
+        """An explosion of `blast` (an AmmoType) at (x, y, z) that no bullet set off (a trigger's): see explode. Its
+        effects spray up."""
+        self.explode(Hit(x, y, z, 0.0, owner, None, dz=-1.0, blast=blast), hurts)
+
+    def explode(self, hit, hurts="everyone"):
+        """A bullet that explodes struck at `hit`: play its explosion, then hurt and throw every player it reaches
+        (`hurts`: everyone, only "enemies", only "players", or "nobody"). A player thrown into the air loses the
+        ground under them, so their own momentum takes over."""
         self.burst(hit.blast, hit)
-        bodies = [(pid, state.body) for pid, state in self.players.items() if state.alive] + self.other_targets()
+        bodies = ([(pid, state.body) for pid, state in self.players.items() if state.alive]
+                  if hurts in ("everyone", "players") else [])
+        bodies += self.other_targets() if hurts in ("everyone", "enemies") else []
         for pid, damage, (vx, vy, vz) in blast_results(self.world, hit.blast, hit.x, hit.y, hit.z, hit.owner, bodies):
             if pid not in self.players:
                 self.round.hurt_target(pid, damage, hit.owner, (vx, vy, vz))
@@ -704,15 +741,30 @@ class Game:
 
     def targets(self):
         """What a bullet or a swing can strike: (id, x, y, z of the feet, height[, radius]) of every player in the
-        game and of the round's other targets (see projectiles.struck_player)."""
+        game, of the round's other targets (see projectiles.struck_player) and of the shootable items."""
         targets = [(pid, state.body.x, state.body.y, state.body.z, state.body.height)
                    for pid, state in self.players.items() if state.alive]
-        return targets + [(tid, body.x, body.y, body.z, body.height, body.radius) for tid, body in self.other_targets()]
+        return (targets + [(tid, body.x, body.y, body.z, body.height, body.radius) for tid, body in self.other_targets()]
+                + self.item_targets())
+
+    def item_targets(self):
+        """(("item", index), x, y, z, height, radius) of each shootable item there (mapfile.Entity.shootable), as an
+        upright body as tall as its picture and half as wide."""
+        out = []
+        for i, item in enumerate(self.items.items):
+            e = item.entity
+            if item.present and e.shootable:
+                width = e.size * e.tiles_across / max(1, e.tiles_down)
+                out.append((("item", i), e.x, e.y, item.z, e.size, max(0.05, min(0.5, width / 2))))
+        return out
 
     def strike(self, hit):
         """A bullet or a melee swing struck something: play its effects and lights, and hurt whoever it struck. A thrown
         thing hurts a player it hits by its damage (and plays its hit sound), or goes off (see go_off)."""
+        item = hit.target[1] if isinstance(hit.target, tuple) and hit.target[0] == "item" else None
         if hit.thrown is not None:
+            if item is not None:
+                hit = replace(hit, target=None)         # (a thrown thing only bounces off an item)
             if hit.went_off:
                 self.go_off(hit)
                 return
@@ -725,6 +777,9 @@ class Game:
             else:
                 self.round.hurt_target(hit.target, hit.damage, hit.owner, None)
             return
+        if item is not None:                            # (an item is struck as a wall is, but tells its round)
+            ammo = hit.ammo or AmmoType()
+            hit = replace(hit, target=None, effects=ammo.world_hit_effects, lights=ammo.world_hit_lights, zone="")
         for effect in hit.effects:                      # sprays back the way the bullet came
             self.fx.append((effect, hit.x, hit.y, hit.z, -hit.dx, -hit.dy, -hit.dz))
         for light in hit.lights:
@@ -738,8 +793,23 @@ class Game:
                 self.dealt_hit(hit.owner, zone, self.hurt(hit.target, damage, hit.owner))
         elif hit.target is not None:
             self.dealt_hit(hit.owner, zone, bool(self.round.hurt_target(hit.target, damage, hit.owner, None, zone)))
+        elif item is not None:
+            self.logic.strike_item(item, hit.damage, hit.owner, hit.gun)
+        else:
+            self.struck_world(hit)
         if hit.blast is not None:
             self.explode(hit)
+
+    def struck_world(self, hit):
+        """A bullet or a swing struck a wall, floor or ceiling at `hit`: every target with the cell it struck (on the
+        floor it struck it on) is shot (logic.Logic.strike)."""
+        if not self.level.targets:
+            return
+        cell = struck_cell(self.world, hit)
+        if cell is not None:
+            x, y, floor = cell
+            for i in self.level.targets_struck(x, y, floor):
+                self.logic.strike(self.level.targets[i].name, hit.damage, hit.owner, hit.gun)
 
     def dealt_hit(self, owner, zone, killed):
         """Player `owner`'s shot struck someone, in `zone` ("" if none counts), and `killed` them: for their hit
@@ -795,8 +865,12 @@ class Game:
         for cloud in burning(self.clouds, dt):
             self.burn(cloud)
         self.items.advance(dt)
+        self.logic.step()
         if self.round is not None:
             self.round.update(dt)
+        if not self.logic.started and getattr(self.round, "phase", None) != "over":
+            self.logic.started = True
+            self.logic.fire("game_start")
         notes, self.notes = self.notes, {}
         said = {pid: notes.get(pid, []) + (self.items.touch(state.body, state.stats, state.inventory, who=pid)
                                            if state.alive else [])
@@ -805,9 +879,11 @@ class Game:
         for who, _entity in picked:
             if who in self.players:
                 self.sound("pickup", eye(self.players[who].body), REACH["pickup"])
-        hook = getattr(self.round, "picked", None)          # (zombies: pickups set off triggers)
-        for who, entity in picked if hook is not None else ():
-            hook(who, entity)
+        hook = getattr(self.round, "picked", None)          # (zombies: a Next round item)
+        for who, entity in picked:
+            self.logic.picked(who, entity)                  # (pickups set off triggers and add to counters)
+            if hook is not None:
+                hook(who, entity)
         return said
 
     def burn(self, cloud):
@@ -855,6 +931,7 @@ class Game:
                 + self.player_sprites(viewer, hide)
                 + self.held_sprites(viewer, hide)
                 + (self.round.sprites(self.clock) if self.round is not None else [])
+                + self.logic.sprites()
                 + (enemies(self.character_tile, looking) if enemies is not None else []))
 
     def enemy_arrays(self, viewer=None):

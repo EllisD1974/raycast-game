@@ -497,6 +497,23 @@ def test_a_ground_wall_lets_floor_2_have_a_room_over_it(ed):
     assert world.wall_on[:, 5, 5].tolist() == [1, 0] and world.span_on[1, 5, 5]
 
 
+def test_erasing_floor_2s_part_of_a_wall_leaves_a_gap_of_the_room_beside_it_not_a_slab(ed):
+    from world import World
+    level = two_storeys(ed)
+    ed.do("floor:0")
+    ed.do("layer:walls")
+    ed.paint_at(4, 4)
+    ed.do("floor:1")
+    ed.paint_at(4, 4)                                           # a wall up through both floors
+    assert level.is_solid(4, 4, 0) and level.is_solid(4, 4, 1) and not level.span_present(1, 4, 4)
+    ed.erase_at(4, 4)                                           # off floor 2 only: a gap upstairs
+    assert level.is_solid(4, 4, 0) and level.span_present(1, 4, 4)
+    assert level.get("floor_h2", 4, 4) == level.get("floor_h2", 5, 4)
+    assert level.get("ceil_h2", 4, 4) == level.get("ceil_h2", 5, 4)
+    world = World(level, 4)
+    assert world.span_at(4.5, 4.5, level.get("floor_h2", 4, 4), current=1) == 1
+
+
 def test_painting_the_same_cell_on_both_floors_carries_the_wall_up_and_erasing_takes_one_floor_off(ed):
     level = ed.level
     ed.do("layer:walls")

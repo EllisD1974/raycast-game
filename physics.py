@@ -161,6 +161,12 @@ def push_out(world, p, dt):
         p.y += uy * m
 
 
+def rail_stops(world, body, x, y, height):
+    """True if a railing (rails.py) stops `body` moving to (x, y) in `world`."""
+    rails = getattr(world, "rails", None)
+    return rails is not None and rails.count > 0 and rails.stops(body, x, y, height)
+
+
 def step(world, p, forward, strafe, turn, jump, dt, sprint=False, crouch=False, speed=MOVE_SPEED):
     """Advance the player by dt seconds. forward/strafe/turn are in -1..1. `speed` is the walking speed in cells per
     second (enemies have their own; players walk at MOVE_SPEED).
@@ -203,11 +209,13 @@ def step(world, p, forward, strafe, turn, jump, dt, sprint=False, crouch=False, 
 
     dx, dy = p.vx * dt, p.vy * dt
     was_x, was_y = p.x, p.y
-    if can_stand(world, p.x + dx, p.y, p.z, p.span, p.on_ground, height):   # axes separately: slide along walls
+    if can_stand(world, p.x + dx, p.y, p.z, p.span, p.on_ground, height) \
+            and not rail_stops(world, p, p.x + dx, p.y, height):    # axes separately: slide along walls
         p.x += dx
     else:
         p.vx = 0.0
-    if can_stand(world, p.x, p.y + dy, p.z, p.span, p.on_ground, height):
+    if can_stand(world, p.x, p.y + dy, p.z, p.span, p.on_ground, height) \
+            and not rail_stops(world, p, p.x, p.y + dy, height):
         p.y += dy
     else:
         p.vy = 0.0

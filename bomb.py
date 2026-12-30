@@ -275,6 +275,7 @@ class Round:
         filled up again) and hand one T the bomb."""
         game, settings = self.game, self.settings
         if self.new_match:
+            game.logic.reset()                          # (a new match: the map's triggers start over)
             self.number = 0
             self.score = {T_TEAM: 0, CT_TEAM: 0}
             self.losses = {T_TEAM: 0, CT_TEAM: 0}
@@ -312,6 +313,7 @@ class Round:
             self.phase, self.clock = "freeze", settings.freeze_time
         else:
             self.phase, self.clock = "live", settings.round_time
+        game.logic.fire("round_start")              # (the map's triggers waiting for a round)
 
     def end_round(self, winner, reason):
         """The round is decided: score it, pay everyone, and pause before the next one (or the next match)."""

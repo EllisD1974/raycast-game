@@ -160,8 +160,11 @@ def test_money_stays_between_none_and_the_most_a_player_may_have():
     ("/give Bazooka", "This map has no gun or throwable called Bazooka"),
     ("/fly", "No command /fly (/help lists them)"),
     ("/speed fast", "Usage: /speed <times>  (1 is usual)"),
-    ("/tp 3", "Usage: /tp <x> <y> [floor]"),
-    ("/tp 3 4 0.5", "Usage: /tp <x> <y> [floor]"),
+    ("/tp 3", "Usage: /tp <x> <y> [floor] | /tp forward <cells>"),
+    ("/tp 3 4 0.5", "Usage: /tp <x> <y> [floor] | /tp forward <cells>"),
+    ("/tp forward", "Usage: /tp forward <cells>"),
+    ("/tp forward far", "Usage: /tp forward <cells>"),
+    ("/tp forward 50", "That is off the map (it is 12 by 12)"),
     ("/tp 30 4", "That is off the map (it is 12 by 12)"),
     ("/tp 3 4 2", "This map's floors are 0 to 0"),
     ("/tp 0.5 0.5", "Something is in the way at x 0.5 y 0.5"),
@@ -337,7 +340,8 @@ def test_help_with_a_command_says_how_it_is_typed_and_what_it_does():
     session = alone()
     session.say("/help /tp")
     session.say("/help fly")
-    assert answers(session) == ["/tp <x> <y> [floor]", "Move there (floors count from 0)",
+    assert answers(session) == ["/tp <x> <y> [floor] | /tp forward <cells>",
+                                "Move there (floors count from 0), or that far the way you face",
                                 "No command /fly (/help lists them)"]
 
 
@@ -422,6 +426,24 @@ def test_pos_says_where_the_player_is_and_tp_moves_them_there():
     body.angle = math.pi / 2
     session.say("/pos")
     assert answers(session)[-1] == "x 7.50  y 3.25  floor 0  facing 90 degrees"
+
+
+def test_tp_forward_moves_the_player_that_far_the_way_they_face():
+    session = alone()
+    body = session.me.body
+    session.say("/tp 3.5 5.5")
+    body.angle = 0.0
+    session.say("/tp forward 4")
+    assert (body.x, body.y, body.span) == (7.5, 5.5, 0)
+    assert answers(session)[-1] == "Moved to x 7.50  y 5.50  floor 0"
+    body.angle = math.pi / 2                                        # facing +y
+    session.say("/tp forward 2.5")
+    assert body.x == pytest.approx(7.5) and body.y == pytest.approx(8.0)
+    session.say("/tp forward -2.5")                                 # (backward)
+    assert body.y == pytest.approx(5.5)
+    session.say("/tp forward 30")
+    assert answers(session)[-1] == "That is off the map (it is 12 by 12)" and body.y == pytest.approx(5.5)
+    assert suggestions("/tp f", None) == [("/tp forward ", "/tp forward <cells>")]
 
 
 # ------------------------------------------------------------------ zombies

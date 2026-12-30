@@ -59,10 +59,12 @@ class Renderer:
 
     def draw(self, world, player, sprites=(), lighting=None, lines=(), particles=None, crowd=None):
         """Render the view from `player` and return the WIDTH x HEIGHT picture. `sprites` are
-        (x, y, z, size, tile[, spin[, alpha[, glow[, color[, facing[, (across, down)]]]]]]) items drawn as flat
-        pictures that face the player, or with a facing (map angle) hung flat on a wall facing that way (color None:
-        its own colors, or see color_rows; facing None: faces the player). (across, down) makes the picture that many
-        atlas tiles, `tile` being the top left one (see raykernel.draw_sprites).
+        (x, y, z, size, tile[, spin[, alpha[, glow[, color[, facing[, (across, down)[, width]]]]]]]) items drawn as
+        flat pictures that face the player, or with a facing (map angle) hung flat on a wall facing that way (color
+        None: its own colors, or see color_rows; facing None: faces the player). (across, down) makes the picture that
+        many atlas tiles, `tile` being the top left one (see raykernel.draw_sprites); `width` (above 0, for one with a
+        facing) makes it that wide whatever its height, its picture stretched to fit. The world's railings (rails.py)
+        are drawn among them.
         `lighting` (lighting.Lighting, or None for a map with no lights and full ambient) lights the picture.
         `particles` (particles.Sprites, or None) are more sprites that face the player, given as arrays (the
         particles: hundreds of them, so no tuple each), drawn soft: one right in front of the camera fades out (see
@@ -85,18 +87,19 @@ class Renderer:
             clock = now
 
         dir_x, dir_y = math.cos(player.angle), math.sin(player.angle)
+        span = world.eye_span(player.x, player.y, player.eye_z, player.span)
         scene = (world.floor_plane, world.ceil_plane, world.span_on, world.wall_on, world.pane_tex,
-                 world.pane_top, world.wall_tex, world.wall_sides, world.floor_tex, world.ceil_tex)
+                 world.pane_top, world.pane_floor, world.wall_tex, world.wall_sides, world.floor_tex, world.ceil_tex)
         if abs(player.pitch) < SHEAR_PITCH:
             pitch, horizon = 0.0, self.horizon(player)  # (lighting and sprites: a level camera with the horizon moved)
             render_scene_depth(
-                self.framebuffer, self.depth, player.x, player.y, player.eye_z, player.span, dir_x, dir_y,
+                self.framebuffer, self.depth, player.x, player.y, player.eye_z, span, dir_x, dir_y,
                 -dir_y * self.half_fov_tan, dir_x * self.half_fov_tan,   # camera plane: right vector
                 horizon, self.focal, *scene, self.textures, MAX_DEPTH, FOG_DIST, BACKGROUND)
         else:
             pitch, horizon = player.pitch, HEIGHT / 2
             render_scene_tilt(
-                self.framebuffer, self.depth, player.x, player.y, player.eye_z, player.span, dir_x, dir_y,
+                self.framebuffer, self.depth, player.x, player.y, player.eye_z, span, dir_x, dir_y,
                 player.pitch, self.focal, *scene, self.textures, MAX_DEPTH, FOG_DIST, BACKGROUND, self.tilt_scratch)
         done("scene")
         ambient = 1.0
@@ -105,6 +108,9 @@ class Renderer:
             apply_lights(self.framebuffer, self.depth, player.x, player.y, player.eye_z, dir_x, dir_y, pitch, horizon,
                          self.focal, lighting.lights, lighting.vis, lighting.occluder, ambient, FOG_DIST)
             done("lights")
+        rails = getattr(world, "rails", None)
+        if rails is not None and rails.sprites:         # (thin walls: railings, see rails.py)
+            sprites = list(sprites) + rails.sprites
         if sprites or particles is not None or crowd is not None:
             self._draw_sprites(player, dir_x, dir_y, pitch, horizon, sprites, particles, lighting, ambient, crowd)
             done("sprites")
@@ -125,6 +131,7 @@ class Renderer:
                            for s in sprites], np.float64).reshape(-1, 3, 4)
         faces = np.array([s[9] if len(s) > 9 and s[9] is not None else math.nan for s in sprites], np.float64)
         spans = np.array([s[10] if len(s) > 10 else (1, 1) for s in sprites], np.int64).reshape(-1, 2)
+        wides = np.array([s[11] if len(s) > 11 else 0.0 for s in sprites], np.float64)
         soft = np.zeros(n, np.bool_)
         for more_of, is_soft in ((crowd, False), (particles, True)):
             if more_of is None:
@@ -137,12 +144,14 @@ class Renderer:
             colors = np.concatenate([colors, more_of.colors])
             faces = np.concatenate([faces, np.full(m, math.nan)])
             spans = np.concatenate([spans, np.ones((m, 2), np.int64)])
+            wides = np.concatenate([wides, np.zeros(m)])
             soft = np.concatenate([soft, np.full(m, is_soft)])
         if not len(cols):
             return
         # (a stable sort: sprites as far away as each other keep the order they were given in)
         order = np.argsort(-((cols[:, 0] - player.x) ** 2 + (cols[:, 1] - player.y) ** 2), kind="stable")
         cols, colors, faces, soft = cols[order], np.ascontiguousarray(colors[order]), faces[order], soft[order]
+        wides = wides[order]
         spans = np.maximum(spans[order], 1)
         xs, ys, zs, sizes = (np.ascontiguousarray(cols[:, i]) for i in range(4))
         lit = np.zeros((len(cols), 3), np.float64)
@@ -153,7 +162,8 @@ class Renderer:
                      np.clip(cols[:, 4], 0, len(self.textures) - 1).astype(np.int64),
                      np.ascontiguousarray(cols[:, 5]), faces, np.ascontiguousarray(cols[:, 6]), lit,
                      np.ascontiguousarray(cols[:, 7]), colors, ambient, self.textures, MAX_DEPTH, FOG_DIST,
-                     np.ascontiguousarray(spans[:, 0]), np.ascontiguousarray(spans[:, 1]), ATLAS_COLUMNS, soft)
+                     np.ascontiguousarray(spans[:, 0]), np.ascontiguousarray(spans[:, 1]), ATLAS_COLUMNS, soft,
+                     np.ascontiguousarray(wides))
 
 
 def fit_rect(window_size, logical=(WIDTH, HEIGHT)):

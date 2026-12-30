@@ -72,6 +72,7 @@ class Projectile:
     struck: tuple = ()          # thrown: the ids of the players it has hit (each is hurt by it once)
     head_mult: float = 1.0      # its damage is multiplied by these striking a head or legs (the gun's, see Hit.zone)
     legs_mult: float = 1.0
+    gun: str = ""               # the name of the gun that fired it ("" for none)
 
 
 class Targets:
@@ -145,6 +146,8 @@ class Hit:
     zone: str = ""              # a bullet that struck a target: where on its body, "head", "body" or "legs" (hit_zone);
                                 # "" for anything else (a melee swing, a thrown thing, a wall)
     zone_mult: float = 1.0      # what the gun multiplies its damage by for that zone (Gun.head_mult, legs_mult)
+    gun: str = ""               # the name of the gun (or melee weapon) that fired it ("" for none: a thrown thing, a
+                                # trigger's explosion)
 
 
 def zone_mult(gun, zone):
@@ -160,11 +163,35 @@ def _clear_between(space, x0, y0, z0, x1, y1, z1):
                for i in range(1, steps))
 
 
+def rail_crossing(space, a, b):
+    """The share of the way from point a to point b at which a railing bullets do not pass stands across it
+    (rails.RailMap.crossing), or None."""
+    rails = getattr(space, "rails", None)
+    return rails.crossing(a, b) if rails is not None and rails.count else None
+
+
 def travel(space, x, y, z, heading, distance, targets=(), owner=None):
     """Move a bullet at (x, y, z) `distance` cells along `heading` (a unit vector), in small steps so it cannot skip
     through a thin wall. Returns where it ends up and what it struck: ((x, y, z), None) if nothing, else (where it
     stopped, ((x, y, z) of the hit, the id of the target it struck or None for a wall, floor or ceiling)). A wall
-    hit is reported at the last open point before it; a target at the point inside its body."""
+    hit is reported at the last open point before it; a target at the point inside its body. A railing bullets do
+    not pass (rails.py) is struck as a wall is, just in front of it."""
+    end, struck = _travel_open(space, x, y, z, heading, distance, targets, owner)
+    stop = struck[0] if struck is not None else end
+    t = rail_crossing(space, (x, y, z), stop)
+    if t is None:
+        return end, struck
+    hx, hy, hz = heading
+    back = max(0.0, t * math.dist((x, y, z), stop) - RAIL_GAP)
+    at = (x + hx * back, y + hy * back, z + hz * back)
+    return at, (at, None)
+
+
+RAIL_GAP = 0.02                                 # how far in front of a railing a bullet striking it stops
+
+
+def _travel_open(space, x, y, z, heading, distance, targets=(), owner=None):
+    """travel, through everything but railings."""
     arrays = space.open_arrays() if hasattr(space, "open_arrays") else None
     if arrays is not None:
         targets = targets if isinstance(targets, Targets) else Targets(targets)
@@ -193,7 +220,7 @@ FLEW, WALL, BODY = 0, 1, 2       # what _travel says a bullet did
 
 @njit(cache=True)
 def _travel(x, y, z, hx, hy, hz, distance, bodies, skip, max_step, floor_plane, ceil_plane, span_on, wall_on, barrier,
-            pane_tex, pane_top, pane_open, team):
+            pane_tex, pane_top, pane_floor, pane_open, team):
     """travel, compiled: the same steps and the same tests (point_open, then struck_player's). Returns (FLEW, WALL or
     BODY, x, y, z where it is, the index in `bodies` of the one it struck). Only the bodies the line can come near
     are looked at on each step."""
@@ -220,7 +247,7 @@ def _travel(x, y, z, hx, hy, hz, distance, bodies, skip, max_step, floor_plane, 
     for _ in range(steps):
         nx, ny, nz = x + hx * move, y + hy * move, z + hz * move
         if not point_open(nx, ny, nz, floor_plane, ceil_plane, span_on, wall_on, barrier, pane_tex, pane_top,
-                          pane_open, team):
+                          pane_floor, pane_open, team):
             return WALL, x, y, z, -1
         for k in range(count):
             i = near[k]
@@ -257,7 +284,8 @@ def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
             sx, sy = tx - (tx - ex) / across * radius, ty - (ty - ey) / across * radius     # its near side
         else:
             sx, sy = ex, ey
-        if not _clear_between(space, ex, ey, ez, sx, sy, near_z):
+        if not _clear_between(space, ex, ey, ez, sx, sy, near_z) or rail_crossing(space, (ex, ey, ez),
+                                                                                  (sx, sy, near_z)) is not None:
             continue
         best = (gap, pid, sx, sy, near_z)
     cp = math.cos(player.pitch)
@@ -267,14 +295,15 @@ def melee_strike(space, player, gun, ammo=None, targets=(), owner=None):
     if best is not None:
         _, pid, hx, hy, hz = best
         return Hit(hx, hy, hz, damage, owner, pid, ammo.player_hit_effects, ammo.player_hit_lights, dx, dy, dz, blast,
-                   ammo)
+                   ammo, gun=gun.name)
     steps = max(1, math.ceil(gun.reach / (MAX_STEP / 2)))
     px, py, pz = ex, ey, ez
+    railing = rail_crossing(space, (ex, ey, ez), (ex + dx * gun.reach, ey + dy * gun.reach, ez + dz * gun.reach))
     for i in range(1, steps + 1):
         nx, ny, nz = ex + dx * gun.reach * i / steps, ey + dy * gun.reach * i / steps, ez + dz * gun.reach * i / steps
-        if not space.point_open(nx, ny, nz):
+        if not space.point_open(nx, ny, nz) or (railing is not None and i / steps >= railing):
             return Hit(px, py, pz, damage, owner, None, ammo.world_hit_effects, ammo.world_hit_lights, dx, dy, dz,
-                       blast, ammo)
+                       blast, ammo, gun=gun.name)
         px, py, pz = nx, ny, nz
     return None
 
@@ -412,7 +441,7 @@ class Projectiles:
             ammo.tile, ammo.size, gun.damage * ammo.damage_mult, ammo.range, self.next_ident, ammo.trail, ammo.light,
             (ammo.trail_offset_x, ammo.trail_offset_y, ammo.trail_offset_z) if ammo.trail_override else None, owner,
             ammo.player_hit_effects, ammo.player_hit_lights, ammo.world_hit_effects, ammo.world_hit_lights,
-            blast_of(gun, ammo), team, ammo, head_mult=gun.head_mult, legs_mult=gun.legs_mult))
+            blast_of(gun, ammo), team, ammo, head_mult=gun.head_mult, legs_mult=gun.legs_mult, gun=gun.name))
         self.next_ident += 1
 
     def throw(self, player, thrown, owner=None, team=None):
@@ -447,7 +476,7 @@ class Projectiles:
                                    else (ammo.player_hit_effects, ammo.player_hit_lights))
                 zone = "" if target is None else targets.zone(target, hz)
                 hit = Hit(hx, hy, hz, gun.damage * ammo.damage_mult, owner, target, effects, lights, *heading,
-                          blast_of(gun, ammo), ammo, zone=zone, zone_mult=zone_mult(gun, zone))
+                          blast_of(gun, ammo), ammo, zone=zone, zone_mult=zone_mult(gun, zone), gun=gun.name)
             shots.append((start, end, hit))
         return shots
 
@@ -480,7 +509,7 @@ class Projectiles:
                 zone = "" if target is None else packed.zone(target, hz)
                 mult = b.head_mult if zone == "head" else b.legs_mult if zone == "legs" else 1.0
                 hits.append(Hit(hx, hy, hz, b.damage, b.owner, target, effects, lights, *heading, b.blast, b.ammo,
-                                zone=zone, zone_mult=mult))
+                                zone=zone, zone_mult=mult, gun=b.gun))
                 continue
             b.range_left -= distance
             if b.range_left > 1e-9:

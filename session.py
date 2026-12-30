@@ -8,6 +8,7 @@ No pygame. The three sessions look the same to main.py:
     session.clouds()                    # the smoke and fire in the world (throwables.Cloud), for the smoke veil
     session.ended                       # None, or why the game is over for them (host left, kicked...)
     session.round_view()                # the round as they are shown it (bomb.RoundView, koth.HillView), else None
+    session.logic_view()                # the map's triggers as they are shown them (logic.LogicView: doors, counters)
     session.watchable()                 # [(id, body, name)] of the players the map's death camera lets us watch when out
     session.watch(pid)                  # who we watch now (None: nobody), so a host knows whose HUD to send us
     session.watched(pid)                # their PlayerState for the HUD (stats, inventory), or None if not known yet
@@ -43,7 +44,8 @@ from lobby import LobbyRound, LobbyView
 from respawn import RespawnView
 from sound import MAX_FILE, MAX_FILES, VARIANT, fire_sound, level_sounds, sound_files, steps_taken
 from sound import valid_event as valid_sound
-from zombies import (ZombieView, apply_boards, apply_doors, drop_sprites, enemy_arrays, enemy_sprites,
+from logic import LogicView
+from zombies import (ZombieView, apply_boards, apply_doors, apply_removed, drop_sprites, enemy_arrays, enemy_sprites,
                      interact_sprites)
 from character import Strides
 from constants import CROUCH_HEIGHT, PLAYER_HEIGHT
@@ -52,7 +54,7 @@ from game import (MAX_STEP_DT, NO_TEAM, Events, Inputs, PlayerState, character_s
 from inventory import GunState, Inventory
 from lighting import LightSystem, follow as follow_lights, item_lights
 from mapfile import MAX_NAME, MAX_REPEAT_LEVEL, PERKS, POWA_BOOST, level_text, parse_level
-from particles import ParticleSystem, emitters_in_view, follow
+from particles import ParticleSystem, damaged_in_view, emitters_in_view, follow
 from physics import Player, look
 from projectiles import HIT_ZONES
 from throwables import MAX_CLOUDS, Cloud, attach_effects, smoke_between
@@ -189,6 +191,9 @@ class LocalSession:
                    for b in self.game.projectiles.bullets]
         keys = follow(self.particles, bullets, dt=dt)
         keys += emitters_in_view(self.particles, self.game.items, (self.me.body.x, self.me.body.y), dt)
+        logic = self.game.logic                         # (the targets and shootable items struck)
+        keys += damaged_in_view(self.particles, self.game.level, self.game.world, self.game.items, logic.damaged,
+                                logic.items_damaged, (self.me.body.x, self.me.body.y), dt)
         keys += attach_effects(self.particles, self.game.clouds, dt)
         self.particles.keep(keys)
         self.particles.update(dt)
@@ -255,6 +260,9 @@ class LocalSession:
 
     def round_view(self):
         return self.game.round.view() if self.game.round is not None else None
+
+    def logic_view(self):
+        return self.game.logic.view()
 
     def watchable(self):
         players = self.game.players
@@ -431,6 +439,7 @@ class HostSession(LocalSession):
         }
         if self.game.round is not None:
             common["round"] = self.game.round.view().to_dict()
+        common["logic"] = self.game.logic.view().to_dict()
         for peer, owed in self.owed.items():
             sounds = [[name, round(x, 3), round(y, 3), round(z, 3), reach]     # (not what they play for themselves)
                       for name, x, y, z, reach, owner, predicted in self.sounds_out
@@ -524,6 +533,7 @@ class ClientSession:
         self.sent_at = {}                       # seq -> when it was sent, until the host acknowledges it
         self.ping = 0.0                         # seconds from sending a step to hearing the host has run it
         self.round = None                       # the last RoundView / HillView the host sent (None in other modes)
+        self.logic = LogicView()                # ... and what it sent of the map's triggers (doors, counters...)
         self.watching = None                    # who we last told the host we watch
         self.watched_state = None               # (id, PlayerState) of who we watch, from the last snapshot
         self.chat = ChatLog()                   # the chat lines the host has sent us
@@ -563,6 +573,8 @@ class ClientSession:
             viewer = (self.me.body.x, self.me.body.y)
             keys = follow(self.particles, bullets, dt=dt)
             keys += emitters_in_view(self.particles, self.items, viewer, dt)
+            keys += damaged_in_view(self.particles, self.level, self.world, self.items, self.logic.damaged,
+                                    self.logic.damaged_items, viewer, dt)     # (what the host says is struck)
             keys += attach_effects(self.particles, self.smoke, dt)
             self.particles.keep(keys)
             self.particles.update(dt)
@@ -778,9 +790,12 @@ class ClientSession:
             self.me.alive = self.round is None or self.id in self.round.alive
             if isinstance(self.round, ZombieView):
                 apply_boards(self.world, self.level, self.round.boards)     # (the boards the host says are left)
-                apply_doors(self.world, self.level, self.round.doors)       # (and which doors are open)
         else:
             self.round, self.me.alive = None, True
+        self.logic = LogicView.from_dict(message.get("logic", {})) if isinstance(message.get("logic"), dict) \
+            else LogicView()
+        apply_doors(self.world, self.level, self.logic.doors)               # (which doors the host says are open)
+        apply_removed(self.world, self.level, self.logic.removed_names(self.level))     # (and which targets are gone)
         self.watched_state = watched_from(message.get("watched"), self.level, self.names)
         self.ready = True
 
@@ -817,6 +832,7 @@ class ClientSession:
         sprites = self.items.sprites(self.me.body.angle)
         for bullet, (x, y, z) in self.bullets_now():
             sprites.append((x, y, z - bullet[6] / 2, bullet[6], bullet[7], 0.0, 1.0, 1.0 if bullet[10] else 0.0))
+        sprites += interact_sprites(self.level, self.world, self.logic.used)
         if isinstance(self.round, RoundView):
             bomb = bomb_sprite(self.round.bomb, BOMB_TILE, self.game_time or 0.0)
             if bomb:
@@ -828,7 +844,6 @@ class ClientSession:
         elif isinstance(self.round, ZombieView):
             if enemies:
                 sprites += enemy_sprites(self.level, self.round.enemies, self.character_tile, self.me.body.angle)
-            sprites += interact_sprites(self.level, self.world, self.round.used)
             sprites += drop_sprites(self.level, self.round.drops, self.game_time or 0.0)
         if self.character_tile is not None and self.game_time is not None:
             for pid, samples in self.history.items():
@@ -854,6 +869,9 @@ class ClientSession:
         if self.particles is not None and particles:
             sprites += self.particles.sprites()
         return sprites
+
+    def logic_view(self):
+        return self.logic
 
     def particle_sprites(self):
         if self.particles is None or self.items is None:
