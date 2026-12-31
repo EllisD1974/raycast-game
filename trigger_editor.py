@@ -32,7 +32,8 @@ ACTION_NAMES = {"open_door": "door", "close_door": "door", "add_counter": "count
                 "message": None, "win": None, "next_round": None, "damage_target": "target",
                 "repair_target": "target", "remove_target": "target", "give_gun": "gun", "take_gun": "gun",
                 "give_throwable": "throwable", "take_throwable": "throwable", "give_ammo": "ammo",
-                "give_health": None, "explode": None, "remove_item": None}
+                "give_health": None, "explode": None, "remove_item": None, "enable_spawner": "spawner",
+                "disable_spawner": "spawner"}
 AMOUNT_ACTIONS = ("add_counter", "set_counter", "give_money", "give_score", "give_item", "take_item",
                   "spawn_enemies", "damage_target", "repair_target", "give_throwable", "take_throwable", "give_ammo",
                   "give_health", "explode")
@@ -132,6 +133,8 @@ def action_text(a):
         return f"remove {a.name or '?'}"
     if a.kind == "remove_item":
         return "remove the item shot"
+    if a.kind in ("enable_spawner", "disable_spawner"):
+        return f"turn spawn points {a.name or '?'} {'on' if a.kind == 'enable_spawner' else 'off'}"
     if a.kind == "explode":
         hurts = {"everyone": "", "enemies": ", enemies only", "players": ", players only", "nobody": ", harmless"}
         return f"explode ({a.amount:g} damage, {a.radius:g} cells{hurts[a.hurts]})" + at_text(a.at)
@@ -735,6 +738,7 @@ class LogicEditor:
                 "effect": [e.name for e in level.effects], "light": [light.name for light in level.lights],
                 "enemy": [""] + [e.name for e in level.enemies], "gun": [g.name for g in level.guns],
                 "throwable": [t.name for t in level.throwables],
+                "spawner": sorted({s.name for s in level.spawners if s.name}),
                 "ammo": [""] + [a.name for a in level.ammo_types if a.name]}.get(what)
 
     def name_field(self, key, label, what, get, set_):
@@ -812,7 +816,8 @@ class LogicEditor:
                         labels=ACTION_LABELS)]
         what = ACTION_NAMES[action.kind]
         if what is not None:
-            label = {"enemy": "Kind of enemy", "event": "Event name", "ammo": "Ammo type"}.get(what, what.capitalize())
+            label = {"enemy": "Kind of enemy", "event": "Event name", "ammo": "Ammo type",
+                     "spawner": "Spawn points named"}.get(what, what.capitalize())
             fields.append(self.name_field(f"a{j}_name", label, what, get("name"), put("name")))
         if action.kind in AMOUNT_ACTIONS:
             fields.append(Field(f"a{j}_amount", AMOUNT_LABELS.get(action.kind, "How many"), "num", get("amount"),

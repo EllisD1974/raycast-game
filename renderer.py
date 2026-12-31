@@ -87,18 +87,19 @@ class Renderer:
             clock = now
 
         dir_x, dir_y = math.cos(player.angle), math.sin(player.angle)
+        span = world.eye_span(player.x, player.y, player.eye_z, player.span)
         scene = (world.floor_plane, world.ceil_plane, world.span_on, world.wall_on, world.pane_tex,
                  world.pane_top, world.pane_floor, world.wall_tex, world.wall_sides, world.floor_tex, world.ceil_tex)
         if abs(player.pitch) < SHEAR_PITCH:
             pitch, horizon = 0.0, self.horizon(player)  # (lighting and sprites: a level camera with the horizon moved)
             render_scene_depth(
-                self.framebuffer, self.depth, player.x, player.y, player.eye_z, player.span, dir_x, dir_y,
+                self.framebuffer, self.depth, player.x, player.y, player.eye_z, span, dir_x, dir_y,
                 -dir_y * self.half_fov_tan, dir_x * self.half_fov_tan,   # camera plane: right vector
                 horizon, self.focal, *scene, self.textures, MAX_DEPTH, FOG_DIST, BACKGROUND)
         else:
             pitch, horizon = player.pitch, HEIGHT / 2
             render_scene_tilt(
-                self.framebuffer, self.depth, player.x, player.y, player.eye_z, player.span, dir_x, dir_y,
+                self.framebuffer, self.depth, player.x, player.y, player.eye_z, span, dir_x, dir_y,
                 player.pitch, self.focal, *scene, self.textures, MAX_DEPTH, FOG_DIST, BACKGROUND, self.tilt_scratch)
         done("scene")
         ambient = 1.0

@@ -13,6 +13,10 @@ so), and enemies leave them alone. A teammate holding the use key (E) beside the
 they bleed out and are out until the next round. When nobody is left standing, the game is over: after a moment a new
 game starts at round 1. (Alone, going down is the end.)
 
+Where the map lets them (the site layer's CLIMB_SITE cells), enemies whose kind has a climb_speed climb up walls onto
+floors too high to step onto: a wall's top, or a barricaded window up the side of a building, where they hang on at
+the top tearing the boards off before climbing in (pathing.py finds those ways; ZombieRound.climb climbs them).
+
 Barricades (mapfile.Barricade) board up openings on their floor: players can never walk through one, enemies only
 once its boards are all torn off; bullets go through. Barricades that touch (side by side or corner to corner, on one
 floor) are one
@@ -20,7 +24,7 @@ floor) are one
 
 Doors (mapfile.Door) are walls (on their own floor) until they are opened, for good, by a player pressing the use key beside one and
 paying its cost, or by a trigger. Doors that touch are one (Level.door_groups): they open together. Enemy spawn points can wait for a door (Spawner.door), so the rooms behind it only
-fill with enemies once it is open. apply_doors keeps a world showing which doors are open.
+fill with enemies once it is open, and triggers can turn spawn points on and off (Spawner.name, Logic.spawner_on). apply_doors keeps a world showing which doors are open.
 
 Interact points (mapfile.Interact) are used by pressing the use key beside one (paying, and handing over items, if it
 asks); the map's triggers (logic.Logic) make things happen when they are used, items are picked up, doors open,
@@ -53,7 +57,7 @@ from mapfile import ENEMY_SPAWN, MAX_MONEY, POWER_UP_LABELS, POWER_UPS, Enemy, c
 from entities import lose_perks
 from particles import IDENTITY, Sprites, color_rows
 from pathing import Pathing, STRAIGHT
-from physics import CORNER_ARRAY, Player, _can_stand, spawn_at, step
+from physics import CORNER_ARRAY, SKIN, Player, _can_stand, spawn_at, step
 
 RETHINK = 0.25                  # seconds between an enemy looking again at who to chase
 SHIRT = ENEMY_SHIRT             # the character pictures' shirt color enemies are drawn in (green)
@@ -79,6 +83,7 @@ DROP_LIFT = 0.3                 # ... floating this far above where the enemy di
 DROP_BLINK = 5.0                # the last seconds a power-up lies there it blinks
 NUKE_MONEY = 400.0              # what every player earns when the nuke power-up is picked up
 CARPENTER_MONEY = 200.0         # ... and the carpenter
+CLIMB_REACH = 0.1               # how close (cells) an enemy's edge has to be to a wall it climbs to start climbing
 
 
 @dataclass
@@ -109,6 +114,7 @@ class EnemyState:
     hit: float = 0.0            # seconds left of showing red
     struck: float = 0.0         # seconds left of showing it strike (STRIKE_SHOWN)
     tear: float = 0.0           # seconds into tearing the next board off a barricade
+    climb: tuple = None         # climbing a wall: ((floor, x, y) it climbs onto, dx, dy), else None
 
 
 @dataclass
@@ -489,7 +495,7 @@ class ZombieRound:
         self.enemies = {}                       # ident -> EnemyState
         self.next_ident = 1
         self.message, self.message_left = "", 0.0
-        self.paths = {}                         # body height -> Pathing (the places differ with height)
+        self.paths = {}                         # (body height, climbs) -> Pathing (the places differ with those)
         self.spawn_turn = 0                     # which spawner the next enemy comes in at
         self.spawned = {}                       # kind index -> how many of it came in this round
         self.downed = {}                        # player id -> seconds until they bleed out
@@ -695,10 +701,11 @@ class ZombieRound:
 
     def tear(self, enemy, kind, goal, dt):
         """If `enemy`'s way to `goal` (a body) goes next through a boarded barricade it is at, tear at it (a board off
-        every break_rate seconds) and say so (True): it stays where it is meanwhile."""
-        paths = self.pathing(kind.height)
+        every break_rate seconds) and say so (True): it stays where it is meanwhile. One climbing a wall tears at what
+        it climbs into, once it is up at it."""
+        paths = self.pathing(kind)
         here = paths.place_of(enemy.body)
-        to = paths.next_place(paths.field(paths.place_of(goal)), here)
+        to = enemy.climb[0] if enemy.climb is not None else paths.next_place(paths.field(paths.place_of(goal)), here)
         index = self.barricade_cells.get(tuple(int(v) for v in to)) if to is not None else None
         if index is None or self.boards[index] <= 0:
             enemy.tear = 0.0
@@ -706,6 +713,9 @@ class ZombieRound:
         cx, cy = to[1] + 0.5, to[2] + 0.5                   # (the cell of the group in its way)
         if math.hypot(cx - enemy.body.x, cy - enemy.body.y) > TEAR_REACH + kind.radius:
             return False
+        if ((enemy.climb is not None or paths.climbs_to(here, to))
+                and enemy.body.z < self.climb_top(enemy.body, to) - 1e-6):
+            return False                                    # (up a wall from it: it climbs up to it first)
         enemy.body.angle = math.atan2(cy - enemy.body.y, cx - enemy.body.x)
         enemy.tear += dt
         if enemy.tear >= kind.break_rate:
@@ -981,10 +991,11 @@ class ZombieRound:
     # ------------------------------------------------------------------ enemies
 
     def spawners(self):
-        """The enemy spawn points in use: those that wait for no door, or for one that is open."""
+        """The enemy spawn points in use: those that are on (see Logic.spawner_on) and wait for no door, or for one
+        that is open."""
         level = self.game.level
         names = {d.name: i for i, d in enumerate(level.doors)}
-        return [s for s in level.spawners if s.team == ENEMY_SPAWN
+        return [s for i, s in enumerate(level.spawners) if s.team == ENEMY_SPAWN and self.game.spawner_on(i)
                 and (not s.door or s.door not in names or self.doors[names[s.door]])]
 
     def player_scale(self):
@@ -1051,11 +1062,71 @@ class ZombieRound:
         self.number = max(0, number - 1)
         self.start_round()
 
-    def pathing(self, height):
-        paths = self.paths.get(height)
+    def pathing(self, kind):
+        """The Pathing for enemies of `kind` (by its height, and whether it climbs)."""
+        key = (kind.height, kind.climb_speed > 0)
+        paths = self.paths.get(key)
         if paths is None:
-            paths = self.paths[height] = Pathing(self.game.world.for_enemies(), height)
+            paths = self.paths[key] = Pathing(self.game.world.for_enemies(), *key)
         return paths
+
+    def climb_top(self, body, to):
+        """The height of the floor of place `to` (floor, x, y) where `body` climbs onto it: at the edge it climbs, in
+        line with the body."""
+        s, nx, ny = to
+        x = min(max(body.x, nx + 0.001), nx + 0.999)
+        y = min(max(body.y, ny + 0.001), ny + 0.999)
+        return self.game.world.floor_of(s, x, y)
+
+    def climb(self, enemy, kind, goal, dt):
+        """Climb the wall on `enemy`'s way to `goal` (a body), if its way goes next up one and it is at its foot or
+        already climbing it, and say so (True): it goes up the side of its cell at its kind's climb_speed (without
+        falling: the step is skipped meanwhile), then over the top onto the floor there, and walks on from there.
+        Once started it climbs all the way unless the place above stops being one (then it lets go and falls)."""
+        body = enemy.body
+        paths = self.pathing(kind)
+        if enemy.climb is None:
+            if kind.climb_speed <= 0:
+                return False
+            here = paths.place_of(body)
+            to = paths.next_place(paths.field(paths.place_of(goal)), here)
+            if to is None or not paths.climbs_to(here, to):
+                return False
+            dx, dy = to[1] - here[1], to[2] - here[2]
+            gap = (here[1] + 1 - body.x if dx > 0 else body.x - here[1] if dx < 0
+                   else here[2] + 1 - body.y if dy > 0 else body.y - here[2])
+            if gap > kind.radius + CLIMB_REACH:
+                return False                                # (it walks up to the wall first)
+            enemy.climb = (to, dx, dy)
+        to, dx, dy = enemy.climb
+        if not paths.is_place(to):
+            enemy.climb = None
+            body.on_ground = False
+            return False
+        side = min(kind.radius + SKIN, 0.5)                 # (the body keeps inside its column of cells as it climbs)
+        if dx:
+            body.y = min(max(body.y, to[2] + side), to[2] + 1 - side)
+        else:
+            body.x = min(max(body.x, to[1] + side), to[1] + 1 - side)
+        body.angle = math.atan2(dy, dx)
+        body.vx = body.vy = body.vz = 0.0
+        body.on_ground = False
+        top = self.climb_top(body, to)
+        if body.z < top:                                    # up the wall
+            rise = min(top - body.z, kind.climb_speed * dt)
+            body.z += rise
+            body.walked, body.walking = body.walked + rise, True
+            return True
+        body.z = top                                        # over the top
+        edge = to[1] + (0 if dx > 0 else 1) if dx else to[2] + (0 if dy > 0 else 1)
+        past = (body.x - edge) * dx if dx else (body.y - edge) * dy
+        move = min(kind.speed * dt, max(0.0, side - past))
+        body.x, body.y = body.x + dx * move, body.y + dy * move
+        body.walked, body.walking = body.walked + move, True
+        if past + move >= side - 1e-9:                      # all of it on the floor up there: it walks on
+            body.span, body.z, body.on_ground = to[0], self.game.world.floor_of(to[0], body.x, body.y), True
+            enemy.climb = None
+        return True
 
     def choose_target(self, enemy, kind, dt):
         """Who `enemy` chases: the standing player nearest along the way, and with sticky pathing the one it already
@@ -1069,7 +1140,7 @@ class ZombieRound:
         if enemy.rethink > 0 and enemy.target is not None:
             return
         enemy.rethink = RETHINK
-        paths = self.pathing(kind.height)
+        paths = self.pathing(kind)
         here = paths.place_of(enemy.body)
 
         def cost(pid):
@@ -1110,6 +1181,8 @@ class ZombieRound:
             enemy.hit = max(0.0, enemy.hit - dt)
             enemy.struck = max(0.0, enemy.struck - dt)
             enemy.cooldown = max(0.0, enemy.cooldown - dt)
+            if enemy.climb is not None:
+                enemy.body.walking = False              # (climbing shows walking only while it moves: see climb)
             self.choose_target(enemy, kind, dt)
             target = game.players.get(enemy.target)
             forward = 0
@@ -1130,13 +1203,17 @@ class ZombieRound:
                         enemy.attack, enemy.attack_left = ready, kind.attacks[ready].windup
                     elif ready is None and self.tear(enemy, kind, body, dt):
                         pass                            # (tearing the boards off a barricade on its way)
+                    elif ready is None and self.climb(enemy, kind, body, dt):
+                        pass                            # (climbing a wall on its way)
                     elif ready is None:
-                        point = self.pathing(kind.height).steer(enemy.body, body)
+                        point = self.pathing(kind).steer(enemy.body, body)
                         if point is not None:
                             enemy.body.angle = math.atan2(point[1] - enemy.body.y, point[0] - enemy.body.x)
                             forward = 1
                     if ready is not None:               # (facing whoever it attacks)
                         enemy.body.angle = math.atan2(body.y - enemy.body.y, body.x - enemy.body.x)
+            if enemy.climb is not None:                 # (on a wall: it neither walks nor falls, it climbs or hangs on)
+                continue
             step(world, enemy.body, forward, 0, 0.0, False, dt, speed=kind.speed)
         self.crowd(world)
 
@@ -1155,7 +1232,9 @@ class ZombieRound:
                np.array([e.ident for e in self.enemies.values()], np.int64), CROWD, CORNER_ARRAY,
                *world.move_arrays())
         rails = world.rails if getattr(world, "rails", None) is not None and world.rails.count else None
-        for body, x, y in zip(bodies, xs.tolist(), ys.tolist()):
+        for enemy, body, x, y in zip(self.enemies.values(), bodies, xs.tolist(), ys.tolist(), strict=True):
+            if enemy.climb is not None:
+                continue                                # (never pushed off a wall it is climbing)
             if rails is None or not rails.stops(body, x, y, body.height):     # (never pushed through a railing)
                 body.x, body.y = x, y
 

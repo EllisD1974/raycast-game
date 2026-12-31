@@ -286,7 +286,7 @@ from mapfile import (ANIMATION_KINDS, ANIMATION_LABELS, DEFAULTS, EDIT_LAYERS, E
                      CURVE_LIMITS, MAX_CURVE_POINTS, MAX_CURVE_X, curve_at, BARRICADE_NUMBERS, MAX_BARRICADE_BOARDS, MAX_BARRICADE_STAGES,
                      REWARD_KINDS,
                      REWARD_KIND_LABELS,
-                     BARRIER_SITES, HILL_SITE, KOTH_NAMES, KOTH_NUMBERS,
+                     BARRIER_SITES, CLIMB_SITE, HILL_SITE, KOTH_NAMES, KOTH_NUMBERS,
                      MAX_MONEY, BuyItem)
 from buymenu import entry_tile, price_text
 import details
@@ -383,11 +383,13 @@ LAYER_LABELS = {"walls": "Walls", "floor_tex": "FloorTex", "ceil_tex": "CeilTex"
                 "floor_h": "FloorH", "ceil_h": "CeilH", "ramp": "Ramps", "site": "Sites", "wall_h": "WallH",
                 "sides": "WallSide"}
 SITE_COLORS = {1: (255, 150, 40), 2: (60, 200, 255), HILL_SITE: (110, 225, 110),      # bomb sites A, B, the hill
-               4: (235, 80, 60), 5: (70, 120, 255)}                                     # and the barriers
-SITE_MARKS = {1: "A", 2: "B", HILL_SITE: "H", 4: "|1", 5: "|2"}  # ... and their marks on the Sites layer
+               4: (235, 80, 60), 5: (70, 120, 255),                                     # and the barriers
+               CLIMB_SITE: (200, 120, 230)}                                             # and where enemies climb
+SITE_MARKS = {1: "A", 2: "B", HILL_SITE: "H", 4: "|1", 5: "|2", CLIMB_SITE: "^"}  # ... their marks on the Sites layer
 SITE_BRUSHES = {1: "bomb site A", 2: "bomb site B", HILL_SITE: "the hill (King of the Hill's capture point)",
                 4: "a barrier only team 1 (T, RED) and its bullets get through (ground floor)",
-                5: "a barrier only team 2 (CT, BLU) and its bullets get through (ground floor)"}
+                5: "a barrier only team 2 (CT, BLU) and its bullets get through (ground floor)",
+                CLIMB_SITE: "where enemies may climb up onto a higher floor beside it (zombies)"}
 SPAWN_TEAM_FILLS = {0: (90, 170, 255), T_TEAM: (235, 160, 60), CT_TEAM: (80, 140, 255),
                     ENEMY_SPAWN: (120, 210, 90)}                                          # spawn points by team
 # Bomb defusal settings in the Map settings section: (label, step) for each number, in the order shown.
@@ -418,7 +420,7 @@ ZOMBIE_FIELDS = (("extra_per_player", "More per extra player", 0.1),
 # An enemy kind's numbers in the Details pane, and its attacks'.
 ENEMY_FIELDS = (("health", "Health", 10.0), ("speed", "Speed (cells/s)", 0.1), ("height", "Height", 0.05),
                 ("radius", "Radius", 0.05), ("kill_reward", "Money / kill", 10.0), ("hit_reward", "Money / hit", 5.0),
-                ("break_rate", "Board pull time (s)", 0.1))
+                ("break_rate", "Board pull time (s)", 0.1), ("climb_speed", "Climb speed (0: never)", 0.1))
 ZONE_ENEMY_FIELDS = (("head_mult", "Head damage x", 0.25), ("head_kill_reward", "Money / head kill", 10.0))  # (hit zones on)
 ATTACK_FIELDS = (("damage", "Damage", 5.0), ("range", "Reach (cells)", 0.05), ("windup", "Wind-up (s)", 0.05),
                  ("cooldown", "Cooldown (s)", 0.1))
@@ -777,6 +779,7 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
         self.spawn_order = 0                    # the order the Spawn tool gives the spawn points it places
         self.spawn_team = 0                     # ... and the team (0 anyone, T_TEAM, CT_TEAM)
         self.spawn_door = ""                    # ... and the door it waits for (zombies' enemy spawn points)
+        self.spawner_selected = None            # index in level.spawners of the spawn point being edited (Spawn tool)
         self.area = None                        # Select tool: the cells selected, (x0, y0, x1, y1), or None
         self.area_drag = None                   # (start cell, current cell) while dragging a selection
         self.clip = None                        # what was copied (mapfile.Area); kept across maps
@@ -1381,7 +1384,7 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
                   or self.selected_effect() or self.selected_glow() or self.selected_light()
                   or (self.ambient_chosen() or None)
                   or self.selected_buy_item() or self.selected_enemy() or self.selected_barricade()
-                  or self.selected_door() or self.logic_chosen()
+                  or self.selected_door() or self.selected_spawner() or self.logic_chosen()
                   or (self.settings_row() or None))
         if (chosen is None and not self.palette_active() and not self.barricade_palette_active()
                 and not self.door_palette_active() and not self.rail_pane_active()):
@@ -1419,6 +1422,9 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
         door = self.selected_door()
         if door is not None:
             return self.door_fields(door)
+        spawner = self.selected_spawner()
+        if spawner is not None:
+            return self.spawner_fields(spawner)
         logic = self.logic_fields()
         if logic is not None:
             return logic
@@ -2653,6 +2659,14 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
             return self.level.doors[i]
         return None
 
+    def selected_spawner(self):
+        """The spawn point being edited with the Spawn tool, or None."""
+        i = self.spawner_selected
+        if (self.tool == "spawn" and not self.section_open() and i is not None and 0 <= i < len(self.level.spawners)
+                and self.level.spawners[i].span == self.floor):
+            return self.level.spawners[i]
+        return None
+
     def selected_barricade(self):
         """The barricade being edited with the Barricade tool, or None."""
         i = self.barricade_selected
@@ -3183,6 +3197,7 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
     def deselect(self):
         self.selected, self.field_edit, self.menu_open = None, None, None
         self.barricade_selected = self.door_selected = self.interact_selected = self.target_selected = None
+        self.spawner_selected = None
         self.triggers_selected = None
         self.gun_selected = self.ammo_selected = self.prefab_selected = self.effect_selected = None
         self.glow_selected = None
@@ -3198,6 +3213,12 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
             return
         if self.selected_door() is not None:
             self.delete_door(self.door_selected)
+            return
+        if self.selected_spawner() is not None:
+            self.begin_edit()
+            del self.level.spawners[self.spawner_selected]
+            self.spawner_selected = None
+            self.say(f"Removed a spawn point ({len(self.level.spawners)} left)")
             return
         if self.delete_logic():
             return
@@ -3301,6 +3322,8 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
             return "Delete barricade"
         if self.selected_door() is not None:
             return "Delete door"
+        if self.selected_spawner() is not None:
+            return "Delete spawn point"
         if self.logic_delete_label() is not None:
             return self.logic_delete_label()
         if self.settings_row() is not None:
@@ -3465,7 +3488,7 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
                      ("txt", "paints open sky: no ceiling, the sky above" if self.sky_brush
                       else "paints the selected tile (Sky: open sky instead)", ACCENT if self.sky_brush else DIM)]
         elif self.layer == "site":
-            row2 += [("btn", "A / B / Hill / Barrier (R)", "dir"),
+            row2 += [("btn", "A / B / Hill / Barrier / Climb (R)", "dir"),
                      ("txt", f"paints {SITE_BRUSHES[self.site_brush]}", ACCENT), ("txt", "erase (E) clears", DIM)]
         elif self.layer == "sides":
             row2 += [("btn", "From-", "side_from-"), ("btn", "From+", "side_from+"),
@@ -4106,6 +4129,7 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
             self.select_entity(thing)
         elif self.tool == "spawn" and self.spawners_in(cell):
             kind, thing = "spawn", self.spawners_in(cell)[0]
+            self.select_spawner(thing)
         elif self.tool == "start" and cell == (int(level.start_x), int(level.start_y)) and level.start_span == self.floor:
             kind = "start"
         if kind is None:
@@ -4216,6 +4240,7 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
             door = self.spawn_door if self.spawn_team == ENEMY_SPAWN else ""
             level.spawners.append(Spawner(cell[0] + 0.5, cell[1] + 0.5, self.floor, 0.0, self.spawn_order,
                                           self.spawn_team, door))
+            self.select_spawner(level.spawners[-1])
             self.say(f"Spawn point {len(level.spawners)}, order {self.spawn_order}, {team} (click it again to turn it)")
         elif (found[0].order != self.spawn_order or found[0].team != self.spawn_team
               or found[0].door != (self.spawn_door if self.spawn_team == ENEMY_SPAWN else "")):
@@ -4225,6 +4250,50 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
         else:
             found[0].angle = (found[0].angle + math.pi / 2) % math.tau
             self.say(f"Spawn point faces {math.degrees(found[0].angle):.0f} deg")
+
+    def select_spawner(self, spawner):
+        self.spawner_selected = next((i for i, s in enumerate(self.level.spawners) if s is spawner), None)
+        self.field_edit = self.menu_open = None
+
+    def spawner_fields(self, spawner):
+        """One spawn point, for the Details pane (Spawn tool): the name triggers turn it on and off by, and whether it
+        is on when a game starts."""
+        def field(name, label, kind, **options):
+            return Field(name, label, kind, (lambda n=name: getattr(spawner, n)),
+                         (lambda v, n=name: self.set_spawner(n, v)), **options)
+
+        def about():
+            door = f", waits for {spawner.door}" if spawner.door else ""
+            return f"{self.spawn_team_label(spawner.team)}, order {spawner.order}{door}"
+
+        fields = [Field("spawn_where", "Where", "info", (lambda: f"{math.floor(spawner.x)}, {math.floor(spawner.y)} "
+                                                                 f"on {self.level.names[spawner.span]}"), None),
+                  Field("spawn_for", "For", "info", about, None),
+                  field("name", "Name (for triggers)", "text"),
+                  field("enabled", "At the start", "enum", choices=(True, False),
+                        labels={True: "On", False: "Off (until a trigger turns it on)"})]
+        if spawner.name:
+            same = sum(1 for s in self.level.spawners if s.name == spawner.name)
+            fields.append(Field("spawn_group", "Named so", "info",
+                                (lambda: f"{same} spawn point{'s' if same != 1 else ''}, turned on and off together"),
+                                None))
+        return fields
+
+    def set_spawner(self, name, value):
+        """Change one setting of the selected spawn point (one undo step). Renaming the only one of its name renames
+        it in the triggers too."""
+        spawner = self.selected_spawner()
+        if spawner is None:
+            return
+        if name == "name":
+            value = str(value).strip()[:MAX_NAME]
+        if getattr(spawner, name) == value:
+            return
+        self.begin_edit()
+        if name == "name" and spawner.name and value and not any(
+                s.name == spawner.name for s in self.level.spawners if s is not spawner):
+            self.level.rename_reference("spawner", spawner.name, value)
+        setattr(spawner, name, value)
 
     def finish_door(self):
         """The Door tool's drag let go: a new door on the floor being edited over the cells dragged across (unless
@@ -4658,6 +4727,7 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
         if found:
             self.begin_edit()
             self.level.spawners = [s for s in self.level.spawners if s not in found]
+            self.spawner_selected = None
             self.say(f"Removed a spawn point ({len(self.level.spawners)} left)")
 
     def place_start(self, cell):
@@ -7628,6 +7698,11 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
                      "it opens, for good: a player pressing E", "beside it on its floor",
                      "who can pay, or a trigger. Zombies:", "enemy spawn points can wait for it",
                      "(Spawn tool: Door), so rooms behind it", "fill only once it is open.")
+        elif self.selected_spawner() is not None:
+            notes = ("Name spawn points to turn them on and", "off with triggers (Turn spawn points",
+                     "on / off): all of one name go together.", "One that is off at the start is not",
+                     "used until a trigger turns it on.", "Enemies can come in on any floor (a",
+                     "roof too) and drop through holes to", "reach the players.")
         elif self.selected_barricade() is not None:
             notes = ("Zombies: players can never walk", "through a barricade; enemies tear its",
                      "boards off, then climb through.", "Players hold E beside it to put boards",
@@ -7707,6 +7782,8 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
             return "Barricade", notes
         if self.selected_door() is not None:
             return "Door", notes
+        if self.selected_spawner() is not None:
+            return "Spawn point", notes
         if self.logic_text() is not None:
             return self.logic_text()
         if self.rail_pane_active():
@@ -7802,8 +7879,12 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
                 pygame.draw.circle(screen, SPAWN_TEAM_FILLS.get(s.team, SPAWN_FILL), (cx, cy), radius, 2)
                 continue
             tip = (cx + math.cos(s.angle) * z * 0.45, cy + math.sin(s.angle) * z * 0.45)
-            pygame.draw.circle(screen, SPAWN_TEAM_FILLS.get(s.team, SPAWN_FILL), (cx, cy), radius)
-            pygame.draw.circle(screen, SPAWN_EDGE, (cx, cy), radius, 2)
+            fill = SPAWN_TEAM_FILLS.get(s.team, SPAWN_FILL)
+            if not s.enabled:                       # (off at the start: dimmed)
+                fill = tuple(c // 3 for c in fill)
+            selected = self.selected_spawner() is s
+            pygame.draw.circle(screen, fill, (cx, cy), radius)
+            pygame.draw.circle(screen, ACCENT if selected else SPAWN_EDGE, (cx, cy), radius, 3 if selected else 2)
             pygame.draw.line(screen, (255, 255, 255), (cx, cy), tip, max(2, z // 12))
             if z >= 16:
                 label = self.small.render(str(s.order), True, SPAWN_EDGE)
@@ -7888,6 +7969,7 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
             entries.append(("site_hill", "Hill: King of the Hill point"))
             entries.append(("site_bar1", "Barrier: only team 1 passes"))
             entries.append(("site_bar2", "Barrier: only team 2 passes"))
+            entries.append(("site_climb", "Climb: enemies climb up from"))
         if self.layer in VALUE_LAYERS or self.layer in ("ramp", "site"):
             entries.append(("heat", "Height: blue low, yellow high"))
         return entries
@@ -7988,8 +8070,9 @@ class Editor(LogicEditor, ThrowablesEditor, RailEditor):
         elif kind == "ramp":
             pygame.draw.rect(screen, tuple(c // 2 for c in heat(1.0, *HEIGHT_RANGE["floor_h"])), box)
             self.draw_arrow(screen, box, 1, ACCENT)
-        elif kind in ("site_a", "site_b", "site_hill", "site_bar1", "site_bar2"):
-            site = {"site_a": 1, "site_b": 2, "site_hill": HILL_SITE, "site_bar1": 4, "site_bar2": 5}[kind]
+        elif kind in ("site_a", "site_b", "site_hill", "site_bar1", "site_bar2", "site_climb"):
+            site = {"site_a": 1, "site_b": 2, "site_hill": HILL_SITE, "site_bar1": 4, "site_bar2": 5,
+                    "site_climb": CLIMB_SITE}[kind]
             pygame.draw.rect(screen, SITE_COLORS[site], box)
             text = self.small.render(SITE_MARKS[site], True, (10, 10, 20))
             screen.blit(text, text.get_rect(center=box.center))

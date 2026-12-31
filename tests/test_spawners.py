@@ -169,3 +169,59 @@ def test_a_spawner_needs_open_floor(ed):
     ed.do("tool:spawn")
     click(ed, (0, 5))                                                  # the border wall
     assert ed.level.spawners == []
+
+
+# ------------------------------------------------------------------ turned on and off
+
+def test_a_spawn_points_name_and_whether_it_starts_on_are_kept_with_the_map():
+    level = arena(Spawner(2.5, 2.5, name="Roof", enabled=False), Spawner(9.5, 9.5))
+    again = parse_level(json.loads(level_text(level)))
+    assert [(s.name, s.enabled) for s in again.spawners] == [("Roof", False), ("", True)]
+    old = parse_level({**json.loads(level_text(arena(Spawner(2.5, 2.5)))), "version": 6})
+    assert (old.spawners[0].name, old.spawners[0].enabled) == ("", True)          # (older maps: on, no name)
+
+
+def test_players_skip_spawn_points_that_are_off_until_a_trigger_turns_them_on():
+    from mapfile import Action, Trigger
+    level = arena(Spawner(2.5, 2.5), Spawner(9.5, 9.5, name="Late", enabled=False))
+    level.triggers = [Trigger("on", "late", [], [Action("enable_spawner", "Late")]),
+                      Trigger("off", "early", [], [Action("disable_spawner", "Late")])]
+    game = Game(level, World(level, 16), random.Random(0))
+    assert {game.spawns.next_index() for _ in range(6)} == {0}
+    game.logic.fire("late")
+    assert {game.spawns.next_index() for _ in range(6)} == {0, 1}
+    game.logic.fire("early")
+    assert {game.spawns.next_index() for _ in range(6)} == {0}
+    game.logic.reset()                                                 # (a new game: as the map starts them)
+    assert not game.logic.spawner_on(1)
+
+
+def test_when_every_players_spawn_point_is_off_they_are_used_anyway():
+    level = arena(Spawner(2.5, 2.5, enabled=False), Spawner(9.5, 9.5, enabled=False))
+    game = Game(level, World(level, 16), random.Random(0))
+    assert {game.spawns.next_index() for _ in range(6)} == {0, 1}
+
+
+def test_the_editor_names_a_spawn_point_and_renaming_the_last_of_a_name_follows_through_the_triggers(tmp_path):
+    from mapfile import Action, Trigger
+    ed = map_editor.Editor(str(tmp_path / "m.json"))
+    ed.level = arena()
+    ed.level.triggers = [Trigger("t", "go", [], [Action("enable_spawner", "Roof")])]
+    ed.tool = "spawn"
+    ed.place_spawner((3, 3))
+    ed.place_spawner((5, 5))
+    assert ed.selected_spawner() is ed.level.spawners[1]
+    keys = [f.key for f in ed.details_fields()]
+    assert "name" in keys and "enabled" in keys and ed.details_delete_label() == "Delete spawn point"
+    for s in ed.level.spawners:
+        ed.select_spawner(s)
+        ed.set_spawner("name", "Roof")
+    ed.set_spawner("enabled", False)
+    assert not ed.level.spawners[1].enabled and ed.level.spawners[0].enabled
+    ed.set_spawner("name", "Attic")                                    # (another is still called Roof)
+    assert ed.level.triggers[0].actions[0].name == "Roof"
+    ed.select_spawner(ed.level.spawners[0])
+    ed.set_spawner("name", "Up top")                                   # (the last one called Roof)
+    assert ed.level.triggers[0].actions[0].name == "Up top"
+    ed.delete_selected()
+    assert len(ed.level.spawners) == 1 and ed.selected_spawner() is None

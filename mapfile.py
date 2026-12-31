@@ -31,7 +31,9 @@ cells where you give it a room; between two floors lies solid material (the floo
     site          0 = none, else the bomb site the floor belongs to (bomb defusal): 1 A, 2 B. The bomb can be
                   planted standing on it. 3 (HILL_SITE): the capture point of King of the Hill. 4 / 5
                   (BARRIER_SITES, ground floor only): a barrier only team 1 / team 2, and its bullets, get through
-                  (spawn protection; see world.World).
+                  (spawn protection; see world.World). 6 (CLIMB_SITE, zombies): enemies standing on it may climb up
+                  onto a floor beside it too high to step onto: a wall's top, a ledge, a window up the side of a
+                  building (see pathing.py; Enemy.climb_speed).
 
 Entities (items in the world) are not a grid: the level keeps a list of them, each with a position,
 the floor it stands on, a sprite tile, what happens when the player touches it and how it behaves
@@ -62,10 +64,11 @@ MIN_WALL_GAP = 0.05             # a wall this close to the ceiling is just a ful
 
 SPAN_LAYERS = ("floor_tex", "ceil_tex", "floor_h", "ceil_h", "ramp", "site")
 SKY = 0                                                         # the ceil_tex of open sky (tile ids start at 1)
-SITE_NAMES = {1: "A", 2: "B", 3: "Hill", 4: "Barrier 1", 5: "Barrier 2"}    # values of the site layer (0: none)
+SITE_NAMES = {1: "A", 2: "B", 3: "Hill", 4: "Barrier 1", 5: "Barrier 2", 6: "Climb"}   # site layer values (0: none)
 BOMB_SITES = (1, 2)                                             # ... where the bomb can be planted
 HILL_SITE = 3                                                   # ... King of the Hill's capture point
 BARRIER_SITES = {4: 1, 5: 2}                                    # ... and barriers: value -> the team they let through
+CLIMB_SITE = 6                                                  # ... and where enemies may climb up from
 SIDES = "nesw"                                                  # the four sides of a cell: north, east, south, west
 SIDE_LAYERS = tuple(f"side_{side}" for side in SIDES)           # a wall's own texture on one side (0: the wall's tile)
 # The heights above the wall's base that a side's own texture covers, from and to (to 0: up to the top).
@@ -167,7 +170,11 @@ class Spawner:
              team with no spawn points of its own uses the others); ENEMY_SPAWN: enemies come in here (zombies),
              players never do
     door     zombies: the name of a Door that has to be open before enemies come in here ("" for always), so the
-             rooms behind a door only fill with enemies once the players have opened it"""
+             rooms behind a door only fill with enemies once the players have opened it
+    name     what triggers call it ("" for nothing): the "enable_spawner" and "disable_spawner" actions turn every
+             spawn point of that name on or off, so several can share one and go together
+    enabled  whether it is on when a game starts; one that is off is not used (by players or enemies) until a
+             trigger turns it on"""
     x: float
     y: float
     span: int = 0
@@ -175,13 +182,16 @@ class Spawner:
     order: int = 0
     team: int = 0
     door: str = ""
+    name: str = ""
+    enabled: bool = True
 
     @classmethod
     def from_dict(cls, data):
         team = data.get("team", 0)
         return cls(float(data["x"]), float(data["y"]), max(0, int(data.get("span", 0))),
                    float(data.get("angle", 0.0)), max(0, min(MAX_SPAWN_ORDER, int(data.get("order", 0)))),
-                   team if team in SPAWNER_TEAMS else 0, str(data.get("door", ""))[:MAX_NAME])
+                   team if team in SPAWNER_TEAMS else 0, str(data.get("door", ""))[:MAX_NAME],
+                   str(data.get("name", ""))[:MAX_NAME], bool(data.get("enabled", True)))
 
 
 DOOR_TILE = 2                                   # the atlas's wood (make_atlas.py): what a door looks like by default
@@ -308,7 +318,7 @@ MAX_ENEMIES = 32                                # enemy kinds a map may define
 ENEMY_NUMBERS = {"health": (1.0, 100000.0), "speed": (0.1, 12.0), "height": (0.2, 3.0), "radius": (0.1, 1.0),
                  "switch_margin": (0.0, 50.0), "switch_delay": (0.0, 30.0), "kill_reward": (0.0, 1000000.0),
                  "hit_reward": (0.0, 1000000.0), "break_rate": (0.1, 60.0), "max_per_round": (0.0, 10000.0),
-                 "head_mult": (0.0, 100.0), "head_kill_reward": (0.0, 1000000.0)}
+                 "climb_speed": (0.0, 12.0), "head_mult": (0.0, 100.0), "head_kill_reward": (0.0, 1000000.0)}
 ATTACK_NUMBERS = {"damage": (0.0, 100000.0), "range": (0.05, 10.0), "windup": (0.0, 10.0), "cooldown": (0.0, 60.0)}
 
 
@@ -368,6 +378,8 @@ class Enemy:
                    does is multiplied by this as well as by the gun's own head_mult (below 1: a helmeted kind), and
                    a kill by a shot to the head earns head_kill_reward instead of kill_reward
     break_rate     seconds it takes to tear one board off a barricade
+    climb_speed    cells per second it climbs up a wall where the map lets enemies climb (the site layer's
+                   CLIMB_SITE cells); 0 for a kind that never climbs
     color          [red, green, blue] 0-255 its picture is tinted with (white: as drawn)
     sheet          the sprite sheet it is drawn from: the name of a picture in assets/ laid out like character.png
                    (character.sheet_names), or "" for the players' own character in a green shirt
@@ -395,6 +407,7 @@ class Enemy:
     head_mult: float = 1.0
     head_kill_reward: float = 100.0
     break_rate: float = 1.0
+    climb_speed: float = 1.0
     color: list = field(default_factory=lambda: list(DEFAULT_ENEMY_COLOR))
     sheet: str = DEFAULT_ENEMY_SHEET
     weight: list = field(default_factory=lambda: [[1, 1.0]])
@@ -540,7 +553,8 @@ class Condition:
 ACTION_KINDS = ("open_door", "close_door", "add_counter", "set_counter", "give_money", "give_score", "give_item",
                 "take_item", "message", "effect", "light", "spawn_enemies", "next_round", "event", "win",
                 "damage_target", "repair_target", "remove_target", "give_gun", "take_gun", "give_throwable",
-                "take_throwable", "give_ammo", "give_health", "explode", "remove_item")
+                "take_throwable", "give_ammo", "give_health", "explode", "remove_item", "enable_spawner",
+                "disable_spawner")
 ACTION_LABELS = {"open_door": "Open a door", "close_door": "Close a door", "add_counter": "Add to a counter",
                  "set_counter": "Set a counter", "give_money": "Give money", "give_score": "Give score",
                  "give_item": "Give an item", "take_item": "Take an item", "message": "Show a message",
@@ -550,7 +564,8 @@ ACTION_LABELS = {"open_door": "Open a door", "close_door": "Close a door", "add_
                  "repair_target": "Repair a target", "remove_target": "Remove a target", "give_gun": "Give a gun",
                  "take_gun": "Take a gun", "give_throwable": "Give throwables", "take_throwable": "Take throwables",
                  "give_ammo": "Give ammo", "give_health": "Give health", "explode": "Make an explosion",
-                 "remove_item": "Remove the item shot"}
+                 "remove_item": "Remove the item shot", "enable_spawner": "Turn spawn points on",
+                 "disable_spawner": "Turn spawn points off"}
 SHOT_ITEM = "@shot"                             # Action.at: the shootable item whose strike set the trigger off
 ACTION_WHO = ("player", "everyone")
 EXPLODE_HURTS = ("everyone", "enemies", "players", "nobody")       # who an explosion action hurts and throws
@@ -567,7 +582,8 @@ class Action:
     (negative takes away; for a target, the damage, or the health a repair gives back, 0 for all of it; for
     throwables, 0 for as many as can be carried, or all of them taken; for ammo, spare rounds, 0 to fill every gun
     of that ammo type); `text` a message (or the winning one);
-    `who` gets it: the player who set the trigger off, or everyone; `at` is the interact point or target an effect,
+    `who` gets it: the player who set the trigger off, or everyone; for "enable_spawner" and "disable_spawner",
+    `name` is the spawn points' (Spawner.name: every one of that name); `at` is the interact point or target an effect,
     light or explosion plays at ("" for where the player is; SHOT_ITEM for the shootable item that set the trigger
     off, see Entity.shootable). "remove_item" takes that item out of the map until a new game.
 
@@ -2537,19 +2553,20 @@ class Level:
 
     def rename_reference(self, kind, old, new):
         """Something a trigger can name was renamed: "door", "interact", "counter", "item", "target", "gun",
-        "throwable", "ammo" or "event". Every
+        "throwable", "ammo", "spawner" or "event". Every
         trigger's event, conditions and actions that named it name the new one ("" for deleted: those keep the old
         name, which no longer matches anything)."""
         events = {"door": ("door:",), "interact": ("used:",), "counter": ("counter:",), "item": ("picked:",),
                   "event": ("",), "target": ("shot:", "destroyed:"), "gun": (), "throwable": (), "ammo": (),
-                  "effect": (), "light": (), "prefab": ("shot:", "destroyed:")}
+                  "effect": (), "light": (), "prefab": ("shot:", "destroyed:"), "spawner": ()}
         about = {"door": ("door_open", "door_closed", "open_door", "close_door"),
                  "counter": ("counter_at_least", "counter_below", "add_counter", "set_counter"),
                  "item": ("player_has", "team_has", "give_item", "take_item"), "event": ("event",), "interact": (),
                  "target": ("target_destroyed", "target_intact", "target_health_below", "damage_target",
                             "repair_target", "remove_target"),
                  "gun": ("player_has_gun", "give_gun", "take_gun"), "throwable": ("give_throwable", "take_throwable"),
-                 "ammo": ("give_ammo",), "effect": ("effect",), "light": ("light",), "prefab": ()}
+                 "ammo": ("give_ammo",), "effect": ("effect",), "light": ("light",), "prefab": (),
+                 "spawner": ("enable_spawner", "disable_spawner")}
         if kind == "gun" and not new:
             self.rename_weapon(old, new)
         if kind == "effect":                            # (targets' and items' While damaged effects too)

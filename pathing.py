@@ -6,6 +6,12 @@ place to each of the 8 cells around it when the floor at the edge between them i
 or any distance down (stepping off a ledge), landing on the floor World.span_at would put it on. A diagonal needs
 both cells beside it passable too, so nothing cuts a wall's corner.
 
+Bodies that climb (Pathing's `climbs`: enemies whose kind has a climb_speed) can also go straight (not diagonally)
+from a place the map lets them climb from (World.climb_on: the site layer's CLIMB_SITE) up onto a floor of the cell
+beside it too high to step onto, when there is room to climb up the side of their own cell and to stand up there.
+Such a move costs a cell more per cell climbed, so a way round on foot is taken when it is not much longer; `climb`
+marks those moves (enemies climb them instead of walking them: see zombies.ZombieRound.climb).
+
 A FlowField is the distance from every place to one target, worked out once by searching outwards from the target.
 Every enemy chasing that target then only looks at the places around it and heads for the nearest one, so many
 enemies cost one search per target, not one each. Pathing keeps the graph and the fields, and works them out again
@@ -59,13 +65,15 @@ class Pathing:
     """The places of `world` (the for_enemies view, for enemies) for bodies `height` tall, and the flow fields to
     targets in it."""
 
-    def __init__(self, world, height=PLAYER_HEIGHT):
+    def __init__(self, world, height=PLAYER_HEIGHT, climbs=False):
         self.world = world
         self.height = height
+        self.climbs = climbs                    # whether bodies climb where the map lets them (see above)
         self.revision = None
         self.open_at = None                     # bool [floor, y, x]: a body can be in that place
         self.dest = None                        # int [floor, y, x, move]: the floor that move lands on, -1: none
         self.step = None                        # int [floor, y, x, move]: what that move costs
+        self.climb = None                       # bool [floor, y, x, move]: that move climbs up a wall
         self._moves = None                      # (moves, worked out from the arrays when asked for)
         self.fields = {}                        # target place -> FlowField
 
@@ -81,10 +89,13 @@ class Pathing:
         w = self.world
         enemies = bool(getattr(w, "enemies", False))
         team = NO_TEAM if getattr(w, "team", None) is None else int(w.team)
-        self.open_at, self.dest, self.step = _build(
+        climb_on = getattr(w, "climb_on", None)
+        if not self.climbs or climb_on is None:
+            climb_on = np.zeros_like(w.span_on)
+        self.open_at, self.dest, self.step, self.climb = _build(
             w.span_on, w.wall_on, w.blocked, w.pane_block, w.enemy_block if enemies else w.player_block,
             w.enemy_cost if enemies else np.zeros_like(w.enemy_cost), w.barrier, team, bool(w.has_barriers),
-            w.floor_plane, w.ceil_plane, float(self.height), MOVE_ARRAY)
+            w.floor_plane, w.ceil_plane, float(self.height), MOVE_ARRAY, climb_on)
         rails = getattr(w, "rails", None)
         if rails is not None and rails.count:
             rails.block_moves(self.dest, self.height)       # (no way across a railing)
@@ -101,6 +112,17 @@ class Pathing:
                 self._moves[(s, cx, cy)] = [((int(dest[k]), cx + dx, cy + dy), int(step[k]))
                                             for k, (dx, dy, _cost) in enumerate(MOVES) if dest[k] >= 0]
         return self._moves
+
+    def climbs_to(self, place, to):
+        """True if the move from `place` to the place `to` beside it (each (floor, x, y)) is one climbed up a wall."""
+        self.refresh()
+        if not self.is_place(place):
+            return False
+        s, cx, cy = place
+        for k, (dx, dy, _cost) in enumerate(MOVES):
+            if (cx + dx, cy + dy) == (to[1], to[2]):
+                return bool(self.climb[s, cy, cx, k]) and int(self.dest[s, cy, cx, k]) == to[0]
+        return False
 
     def is_place(self, place):
         """True if `place` (floor, x, y) is one a body can be in."""
@@ -200,9 +222,11 @@ def _edge(d):
 
 
 @njit(cache=True)
-def _land(span_on, wall_on, floor_plane, open_at, s, cx, cy, dx, dy):
-    """The floor a body on floor s of (cx, cy) lands on moving (dx, dy) one cell, or -1 if it cannot (see
-    Pathing: the floor it keeps or steps up or down onto at the edge between the cells, as World.span_at picks it)."""
+def _land(span_on, wall_on, floor_plane, ceil_plane, height, open_at, s, cx, cy, dx, dy):
+    """The floor a body `height` tall on floor s of (cx, cy) lands on moving (dx, dy) one cell, or -1 if it cannot (see
+    Pathing: the floor it keeps or steps up or down onto at the edge between the cells, as World.span_at picks it). A
+    floor whose ceiling there is too low for the body coming in at its height is no way in (physics.can_stand): a roof
+    over a room below is only a hole when that room's ceiling is open above it."""
     floors, h, w = span_on.shape
     nx, ny = cx + dx, cy + dy
     if not (0 <= nx < w and 0 <= ny < h):
@@ -217,6 +241,8 @@ def _land(span_on, wall_on, floor_plane, open_at, s, cx, cy, dx, dy):
         there = plane_z(floor_plane, t, nx, ny, tx, ty)
         if there > z + STEP_HEIGHT + EPS:
             continue                                        # (too high a step up)
+        if plane_z(ceil_plane, t, nx, ny, tx, ty) - max(z, there) < height - EPS:
+            continue                                        # (no room for the body there: a ceiling in the way)
         if first < 0:
             first = t
         if there >= z - STEP_HEIGHT - EPS:
@@ -235,6 +261,33 @@ def _land(span_on, wall_on, floor_plane, open_at, s, cx, cy, dx, dy):
 
 
 @njit(cache=True)
+def _climb(span_on, floor_plane, ceil_plane, height, open_at, s, cx, cy, dx, dy):
+    """The floor a body `height` tall on floor s of (cx, cy) climbs up onto moving (dx, dy) one (straight) cell, or -1
+    if none: the lowest floor of the cell beside it more than a step above where it leaves, with room to stand on it
+    and room above its own floor there to climb that high."""
+    floors, h, w = span_on.shape
+    nx, ny = cx + dx, cy + dy
+    if not (0 <= nx < w and 0 <= ny < h):
+        return -1
+    fx, tx = _edge(dx)
+    fy, ty = _edge(dy)
+    z = plane_z(floor_plane, s, cx, cy, fx, fy)
+    room = plane_z(ceil_plane, s, cx, cy, fx, fy)           # (the top of the climb, on its own side)
+    best, best_z = -1, 0.0
+    for t in range(floors):
+        if span_on[t, ny, nx] == 0 or not open_at[t, ny, nx]:
+            continue
+        there = plane_z(floor_plane, t, nx, ny, tx, ty)
+        if there <= z + STEP_HEIGHT + EPS or room - there < height - EPS:
+            continue
+        if plane_z(ceil_plane, t, nx, ny, tx, ty) - there < height - EPS:
+            continue
+        if best < 0 or there < best_z:
+            best, best_z = t, there
+    return best
+
+
+@njit(cache=True)
 def _drops(floor_plane, s, cx, cy, dx, dy, to):
     """True if moving (dx, dy) one cell from floor s of (cx, cy) onto floor `to` falls: it lands more than a step below
     where it leaves."""
@@ -246,8 +299,8 @@ def _drops(floor_plane, s, cx, cy, dx, dy, to):
 
 @njit(cache=True)
 def _build(span_on, wall_on, blocked, pane_block, mover_block, cost, barrier, team, has_barriers, floor_plane,
-           ceil_plane, height, moves):
-    """The graph (see Pathing): (open_at, dest, step)."""
+           ceil_plane, height, moves, climb_on):
+    """The graph (see Pathing): (open_at, dest, step, climb)."""
     floors, h, w = span_on.shape
     open_at = np.zeros((floors, h, w), np.bool_)
     for s in range(floors):
@@ -257,6 +310,7 @@ def _build(span_on, wall_on, blocked, pane_block, mover_block, cost, barrier, te
                                            has_barriers, floor_plane, ceil_plane, height, s, cx, cy)
     dest = np.full((floors, h, w, 8), -1, np.int32)
     step = np.zeros((floors, h, w, 8), np.int32)
+    climb = np.zeros((floors, h, w, 8), np.bool_)
     for s in range(floors):
         for cy in range(h):
             for cx in range(w):
@@ -271,14 +325,27 @@ def _build(span_on, wall_on, blocked, pane_block, mover_block, cost, barrier, te
                         side_y = 2 if dy > 0 else 3
                         if dest[s, cy, cx, side_x] < 0 or dest[s, cy, cx, side_y] < 0:
                             continue
+                        if climb[s, cy, cx, side_x] or climb[s, cy, cx, side_y]:
+                            continue                        # (nor round the corner of a wall climbed)
                         if (_drops(floor_plane, s, cx, cy, dx, 0, dest[s, cy, cx, side_x])
                                 or _drops(floor_plane, s, cx, cy, 0, dy, dest[s, cy, cx, side_y])):
                             continue
-                    to = _land(span_on, wall_on, floor_plane, open_at, s, cx, cy, dx, dy)
+                    to = _land(span_on, wall_on, floor_plane, ceil_plane, height, open_at, s, cx, cy, dx, dy)
                     if to >= 0:
                         dest[s, cy, cx, k] = to
                         step[s, cy, cx, k] = moves[k, 2] + cost[to, cy + dy, cx + dx]   # (more through a barricade)
-    return open_at, dest, step
+                    elif k < 4 and climb_on[s, cy, cx] != 0:
+                        to = _climb(span_on, floor_plane, ceil_plane, height, open_at, s, cx, cy, dx, dy)
+                        if to >= 0:
+                            fx, tx = _edge(dx)
+                            fy, ty = _edge(dy)
+                            rise = (plane_z(floor_plane, to, cx + dx, cy + dy, tx, ty)
+                                    - plane_z(floor_plane, s, cx, cy, fx, fy))
+                            dest[s, cy, cx, k] = to
+                            climb[s, cy, cx, k] = True
+                            step[s, cy, cx, k] = (moves[k, 2] + int(math.ceil(rise * STRAIGHT))
+                                                  + cost[to, cy + dy, cx + dx])
+    return open_at, dest, step, climb
 
 
 STRAIGHT_STEP = 0.05                            # cells between the points along a straight walk looked at

@@ -13,7 +13,7 @@ import pytest
 import map_editor
 import net
 from game import Game, Inputs, move_body
-from mapfile import BARRIER_SITES, AmmoType, Gun, Level, MapSettings, Spawner, StartItem, load_level, save_level
+from mapfile import BARRIER_SITES, CLIMB_SITE, AmmoType, Gun, Level, MapSettings, Spawner, StartItem, load_level, save_level
 from physics import Player
 from projectiles import Projectiles
 from session import ClientSession, HostSession
@@ -185,5 +185,7 @@ def test_the_sites_layer_paints_barriers_on_the_ground_floor_only(tmp_path):
     assert ed.level.get("site", 3, 3) == TEAM_1_BARRIER
     ed.do("dir")
     assert ed.brush_value() == TEAM_1_BARRIER + 1
+    ed.do("dir")
+    assert ed.brush_value() == CLIMB_SITE                                  # ... then climb sites (zombies)
     ed.do("dir")
     assert ed.brush_value() == 1                                           # R goes round A, B, the hill, the barriers

@@ -8,7 +8,7 @@ point), "picked:<item>" (picked up, or bought, an item: mapfile.pickup_name), "d
 (mapfile.Counter) are numbers kept through a game that actions change and conditions test.
 
 Logic belongs to a game.Game, whatever its mode, and keeps what the triggers work with: the counters, the interact
-points used up, which doors are open, the targets' and shootable items' health. What only a mode's rounds have (the
+points used up, which doors are open, which spawn points are on, the targets' and shootable items' health. What only a mode's rounds have (the
 zombies' enemies and rounds, a round's message) it asks of the game's round, when it has one. Events set off by
 actions are handled at once (an action can open a door whose opening sets off another trigger), but no deeper than
 MAX_DEPTH and no more than MAX_PER_STEP in one step of the game, so triggers that set each other off cannot hang it.
@@ -82,6 +82,8 @@ class Logic:
         self.started = False                    # "game_start" has been fired (Game.advance_world fires it)
         self.doors = [d.open_at_start for d in self.level.doors]       # whether each of the level's doors is open
         self.counters = {c.name: c.start for c in self.level.counters}
+        self.spawners_on = [s.enabled for s in self.level.spawners]    # whether each of the level's spawn points is on
+        self.spawners_of = self.level           # (the map those are of: a new map's start before its Logic is made)
         self.done = set()                       # indices of the once-only triggers that have run
         self.used = set()                       # indices of the once-only interact points that have been used
         self.health = {t.name: t.health for t in self.level.targets}   # each target's health left
@@ -100,6 +102,13 @@ class Logic:
         self.ran = 0                            # triggers run this step
         apply_doors(self.game.world, self.level, self.doors)
         self.show_removed()
+
+    def spawner_on(self, index):
+        """Whether the level's spawn point `index` is in use: on at the start, or turned on by a trigger since."""
+        spawners = self.level.spawners
+        if not 0 <= index < len(spawners):
+            return True
+        return self.spawners_on[index] if self.spawners_of is self.level else spawners[index].enabled
 
     def view(self):
         level = self.level
@@ -187,6 +196,10 @@ class Logic:
             index = next((i for i, d in enumerate(self.level.doors) if d.name == name), None)
             if index is not None:
                 self.open_door(index, kind == "open_door", pid)
+        elif kind in ("enable_spawner", "disable_spawner"):
+            for i, spawner in enumerate(self.level.spawners):
+                if name and spawner.name == name and self.spawners_of is self.level:
+                    self.spawners_on[i] = kind == "enable_spawner"
         elif kind in ("add_counter", "set_counter"):
             self.set_counter(name, (self.counters.get(name, 0.0) if kind == "add_counter" else 0.0) + amount, pid)
         elif kind == "give_money":

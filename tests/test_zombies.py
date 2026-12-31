@@ -1637,3 +1637,70 @@ def test_the_height_rows_are_in_the_details_pane(ed):
     ed.map_click((5, 5), 1)
     ed.set_barricade("tall", 0.75)
     assert ed.level.barricades[0].tall == 0.75 and "tall" in [r.field.key for r in ed.details_rows()]
+
+
+# ------------------------------------------------------------------ enemy spawn points on a roof, and turned on and off
+
+HOLE = ((9, 5), (10, 5))                        # the cells of the roof's hole
+
+
+def roof_game(on_roof=True, ground=False, covered=False, **kwargs):
+    """The zombie room with a third floor over it as a roof (3.0 up) with a hole at HOLE, where the room below
+    reaches up through it (unless `covered`: its ceiling is still there), a floor between with no room, and enemies
+    coming in on the roof at (17.5, 9.5) (and on the ground at (17.5, 5.5) with `ground`)."""
+    level = zombie_level(spawners=(), **kwargs)
+    level.add_floor()
+    roof = level.add_floor("Roof")
+    for y in range(12):
+        for x in range(20):
+            level.set("ceil_h", x, y, 10.0 if (x, y) in HOLE and not covered else 2.5)
+            if (x, y) not in HOLE:
+                level.set("floor_h3", x, y, 3.0)
+                level.set("ceil_h3", x, y, 10.0)
+    level.fill_border(1)
+    level.spawners += [Spawner(17.5, 9.5, span=roof, team=ENEMY_SPAWN)] if on_roof else []
+    level.spawners += [Spawner(17.5, 5.5, team=ENEMY_SPAWN)] if ground else []
+    game = Game(level, World(level, 32), random.Random(1), character_tile=FIRST_CHARACTER)
+    game.add_player(0)
+    return game
+
+
+def test_enemies_come_in_on_the_roof_and_drop_through_its_hole_to_the_players():
+    game = roof_game(zombie_count=[[1, 1]])
+    go_live(game)
+    assert play(game, 1.0, until=lambda: game.round.enemies)
+    enemy = next(iter(game.round.enemies.values()))
+    assert enemy.body.span == 2 and enemy.body.z == pytest.approx(3.0)
+    me = game.players[0].body
+    assert play(game, 20.0, until=lambda: enemy.body.span == 0 and math.hypot(enemy.body.x - me.x,
+                                                                              enemy.body.y - me.y) < 1.5)
+
+
+def test_enemies_on_the_roof_find_no_way_down_where_the_room_below_has_its_ceiling():
+    from pathing import Pathing
+    for covered in (False, True):
+        game = roof_game(covered=covered)
+        paths = Pathing(game.world.for_enemies())
+        field = paths.field((0, 2, 5))
+        assert field.reachable(2, 17, 9) != covered
+
+
+def test_a_spawn_point_off_at_the_start_waits_for_a_trigger_to_turn_it_on():
+    from mapfile import Action, Door, Trigger
+    game = roof_game(ground=True, zombie_count=[[1, 20]], max_alive=24)
+    roof, ground = game.level.spawners[1:]
+    roof.name, roof.enabled = "Roof", False
+    game.level.doors = [Door("Gate", 3, 1)]
+    game.level.triggers = [Trigger("roof on", "door:Gate", [], [Action("enable_spawner", "Roof")]),
+                           Trigger("roof off", "shut", [], [Action("disable_spawner", "Roof")])]
+    game.round.new_game()                       # (the spawn points as the map now starts them)
+    assert game.round.spawners() == [ground]
+    go_live(game)
+    play(game, 1.0)
+    assert all(e.body.span == 0 for e in game.round.enemies.values())
+    game.logic.open_door(0, True, 0)
+    assert game.round.spawners() == [roof, ground]
+    play(game, 1.0)
+    assert any(e.body.span == 2 for e in game.round.enemies.values())
+    game.logic.fire("shut")
+    assert game.round.spawners() == [ground]

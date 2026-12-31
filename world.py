@@ -6,7 +6,7 @@ import numpy as np
 from numba import njit
 
 from constants import STEP_HEIGHT
-from mapfile import BARRIER_SITES, SIDE_LAYERS, SIDES, SKY, grid_name, side_band
+from mapfile import BARRIER_SITES, CLIMB_SITE, SIDE_LAYERS, SIDES, SKY, grid_name, side_band
 from raykernel import plane_z
 from rails import RailMap
 
@@ -87,6 +87,11 @@ class World:
         self.barrier = np.zeros((h, w), np.int32)               # the team a ground floor barrier lets through, or 0
         self._add_barriers(level, tile_count)
         self.has_barriers = bool(self.barrier.any())
+        self.climb_on = np.zeros((floors, h, w), np.uint8)      # 1: enemies may climb up from that floor of the cell
+        for s in range(floors):
+            grid = level.grids.get(grid_name("site", s))
+            if grid:
+                self.climb_on[s] = np.array(grid, np.int64) == CLIMB_SITE
         self.enemies = False                                    # True in the for_enemies view
         self.player_block = np.zeros((floors, h, w), np.uint8)  # floors of cells players cannot enter (set_blocks)
         self.enemy_block = np.zeros((floors, h, w), np.uint8)   # the same for enemies
@@ -214,7 +219,7 @@ class World:
         for x, y in cells:
             if not (0 <= x < self.width and 0 <= y < self.height):
                 continue
-            for name in ("floor_plane", "ceil_plane", "span_on", "floor_tex", "ceil_tex", "wall_on"):
+            for name in ("floor_plane", "ceil_plane", "span_on", "floor_tex", "ceil_tex", "wall_on", "climb_on"):
                 getattr(self, name)[:, y, x] = getattr(fresh, name)[:, y, x]
             for name in ("solid", "wall_tex", "wall_sides", "blocked", "pane_block", "barrier", "light_occluder"):
                 getattr(self, name)[y, x] = getattr(fresh, name)[y, x]
@@ -399,6 +404,27 @@ class World:
     def ceil_of(self, s, x, y):
         cx, cy = math.floor(x), math.floor(y)
         return float(plane_z(self.ceil_plane, s, cx, cy, x - cx, y - cy))
+
+    def eye_span(self, x, y, eye_z, span):
+        """The floor to draw the view from for an eye at (x, y, eye_z) on floor `span`. That is `span` itself when
+        the cell has a room on it, but a camera drawn between two steps of the game is moved back toward where it
+        was while its floor is not, and just past an edge between two floors at the same height (a roof walked
+        onto from a room) the cell it is drawn in can lack it: then it is the floor whose room holds the eye, or
+        failing that the one nearest it. The renderers draw nothing at all from a floor the cell has no room on."""
+        cx, cy = math.floor(x), math.floor(y)
+        if not (0 <= cx < self.width and 0 <= cy < self.height):
+            return span
+        if 0 <= span < self.floors and self.span_on[span, cy, cx]:
+            return span
+        best, gap = span, math.inf
+        for s in range(self.floors):
+            if not self.span_on[s, cy, cx]:
+                continue
+            floor, ceiling = self.floor_of(s, x, y), self.ceil_of(s, x, y)
+            off = 0.0 if floor <= eye_z < ceiling else min(abs(eye_z - floor), abs(eye_z - ceiling))
+            if off < gap:
+                best, gap = s, off
+        return best
 
     def span_at(self, x, y, z, current=None, grounded=True):
         """The floor (span index) a player with feet at height z stands on at (x, y), or -1 if

@@ -275,10 +275,12 @@ class SpawnOrder:
     has been used, a new round starts at the lowest order again. So two order-0 spawners take the first two
     players in a random order, an order-1 spawner the third, and the fourth starts the round over. Joining,
     coming back after being knocked out and a map reload all take the next place. A map without spawners
-    puts everyone at its start."""
+    puts everyone at its start. Spawners turned off (mapfile.Spawner.enabled, or a trigger: `on` says which are on)
+    are left out, unless every one a player could use is off."""
 
-    def __init__(self, level, rng):
+    def __init__(self, level, rng, on=None):
         self.level, self.rng = level, rng
+        self.on = on or (lambda index: True)    # whether the spawner of that index is on
         self.used = {}                      # team -> indices of the spawners used in this round
 
     def restart(self):
@@ -289,6 +291,7 @@ class SpawnOrder:
         """The spawners a player of `team` may come in at: their team's and those for anyone, or all of them when
         there are none of those (and for a player on no team). Never the enemies' (ENEMY_SPAWN)."""
         players = [i for i, s in enumerate(self.level.spawners) if s.team != ENEMY_SPAWN]
+        players = [i for i in players if self.on(i)] or players     # (all off: as if all were on)
         if team:
             mine = [i for i in players if self.level.spawners[i].team in (0, team)]
             if mine:
@@ -387,7 +390,7 @@ class Game:
         self.items = Entities(level, world)
         self.rng = rng or random.Random()
         self.projectiles = Projectiles(self.rng)
-        self.spawns = SpawnOrder(level, self.rng)       # where players come in
+        self.spawns = SpawnOrder(level, self.rng, self.spawner_on)       # where players come in
         self.players = {}           # player id -> PlayerState
         self.fx = []                # particle effects to play, (name, x, y, z, dx, dy, dz[, ox, oy, oz]), until take_fx()
         self.hurts = {}             # player id -> damage taken, until take_hurts()
@@ -406,6 +409,11 @@ class Game:
         self.logic = Logic(self)            # the map's triggers, counters, doors and targets (every mode)
         self.round = make_round(self)       # bomb defusal's or King of the Hill's rounds (None in the other modes)
 
+    def spawner_on(self, index):
+        """Whether the level's spawn point `index` is in use (see Logic.spawner_on)."""
+        logic = getattr(self, "logic", None)
+        return logic is None or logic.spawner_on(index)
+
     def load_level(self, level, world, character_tile=None, lobby=False):
         """Swap in a new map while the game runs. Everything in flight is dropped and every player is back at
         the new start with full health and only what a new player carries (their score and money stay): the old
@@ -417,7 +425,7 @@ class Game:
         self.items = Entities(level, world)
         self.projectiles.bullets, self.projectiles.bounces, self.clouds = [], [], []
         self.fx, self.flashes, self.tracers, self.sounds = [], [], [], []
-        self.spawns = SpawnOrder(level, self.rng)       # a new round of the new map's spawners
+        self.spawns = SpawnOrder(level, self.rng, self.spawner_on)       # a new round of the new map's spawners
         self.notes = {}
         for state in self.players.values():             # in place: sessions hold on to these PlayerStates
             state.team = NO_TEAM
