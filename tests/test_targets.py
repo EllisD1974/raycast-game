@@ -210,6 +210,18 @@ def test_target_conditions_and_actions():
     assert logic.counters["hits"] == 1.0 and logic.health["Wall"] == 35.0
 
 
+def test_a_trigger_acts_where_a_target_was_shot():
+    game = target_game([wall(health=0.0, rows=(3, 8))],
+                       [Trigger("spark", "shot:Wall", actions=[Action("effect", "Spark", at="@hit"),
+                                                               Action("effect", "Glow", at="Wall")])])
+    game.take_fx()
+    game.strike(Hit(WALL_X - 0.02, 3.5, 0.5, 20.0, 0, None, dx=1.0))
+    fx = {e[0]: e[1:4] for e in game.take_fx()}
+    assert fx["Spark"] == pytest.approx((WALL_X - 0.02, 3.5, 0.5))      # where it struck, not ...
+    assert fx["Glow"][:2] == pytest.approx((WALL_X + 0.5, 6.0))         # ... the middle of the target's cells
+    assert game.round.logic.shot_spot is None
+
+
 def test_a_new_game_restores_every_target():
     game = target_game([wall(health=20.0)])
     shoot(game)

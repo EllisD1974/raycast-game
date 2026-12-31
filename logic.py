@@ -18,7 +18,7 @@ the interact points used up, the targets removed and the ones (and the shootable
 """
 from dataclasses import dataclass, field
 
-from mapfile import MAX_MONEY, SHOT_ITEM, pickup_name, shot_name
+from mapfile import MAX_MONEY, SHOT_ITEM, SHOT_SPOT, pickup_name, shot_name
 from zombies import (ZombieRound, apply_doors, apply_removed, door_price, interact_needs, interact_sprites,
                      nearest_door, nearest_interact)
 
@@ -98,6 +98,7 @@ class Logic:
         self.items_removed = set()              # ... and of those a trigger took out of the map
         self.items_damaged = {}                 # ... and of one struck and not yet destroyed -> strikes that counted
         self.shot_item = None                   # the item whose strike set off the triggers running, or None
+        self.shot_spot = None                   # (x, y, z) the strike that set off the triggers running struck, or None
         self.depth = 0
         self.ran = 0                            # triggers run this step
         apply_doors(self.game.world, self.level, self.doors)
@@ -280,26 +281,32 @@ class Logic:
 
     # ------------------------------------------------------------------ targets
 
-    def strike(self, name, damage, pid=None, gun=""):
-        """A bullet or a swing of player `pid` struck target `name`, for `damage`: fires "shot:<name>" after taking
-        the damage off its health (so the triggers it sets off see what is left), and "destroyed:<name>" once the
-        health runs out. A destroyed target is struck no more (until repaired)."""
+    def strike(self, name, damage, pid=None, gun="", spot=None):
+        """A bullet or a swing of player `pid` struck target `name`, for `damage`, at `spot` ((x, y, z), or None):
+        fires "shot:<name>" after taking the damage off its health (so the triggers it sets off see what is left),
+        and "destroyed:<name>" once the health runs out, with the triggers knowing where it struck (shot_spot). A
+        destroyed target is struck no more (until repaired)."""
         target = self.level.target_named(name)
         if target is None or name in self.destroyed or name in self.removed or not target.hurt_by(gun):
             return
         if target.health > 0:
             self.health[name] = max(0.0, self.health.get(name, target.health) - max(0.0, damage))
         self.damaged[name] = self.damaged.get(name, 0) + 1
-        self.fire(f"shot:{name}", pid)
-        if target.health > 0 and self.health[name] <= 0 and name not in self.destroyed:
-            self.destroyed.add(name)
-            self.damaged.pop(name, None)
-            self.fire(f"destroyed:{name}", pid)
+        before, self.shot_spot = self.shot_spot, spot
+        try:
+            self.fire(f"shot:{name}", pid)
+            if target.health > 0 and self.health[name] <= 0 and name not in self.destroyed:
+                self.destroyed.add(name)
+                self.damaged.pop(name, None)
+                self.fire(f"destroyed:{name}", pid)
+        finally:
+            self.shot_spot = before
 
-    def strike_item(self, index, damage, pid=None, gun=""):
-        """A bullet or a swing of player `pid` struck shootable item `index` (of Entities.items), for `damage`: as
-        strike does for a target, that copy alone loses the health and is destroyed, firing "shot:<name>" and
-        "destroyed:<name>" (mapfile.shot_name), with the triggers knowing which copy it was (shot_item)."""
+    def strike_item(self, index, damage, pid=None, gun="", spot=None):
+        """A bullet or a swing of player `pid` struck shootable item `index` (of Entities.items), for `damage`, at
+        `spot`: as strike does for a target, that copy alone loses the health and is destroyed, firing
+        "shot:<name>" and "destroyed:<name>" (mapfile.shot_name), with the triggers knowing which copy it was
+        (shot_item) and where it struck (shot_spot)."""
         item = self.game.items.items[index]
         entity = item.entity
         if (index in self.items_destroyed or not item.present
@@ -309,6 +316,7 @@ class Logic:
             health = self.item_health.get(index, entity.target_health) - max(0.0, damage)
             self.item_health[index] = max(0.0, health)
         before, self.shot_item = self.shot_item, index
+        before_spot, self.shot_spot = self.shot_spot, spot
         self.items_damaged[index] = self.items_damaged.get(index, 0) + 1
         try:
             name = shot_name(entity)
@@ -319,6 +327,7 @@ class Logic:
                 self.fire(f"destroyed:{name}", pid)
         finally:
             self.shot_item = before
+            self.shot_spot = before_spot
 
     def damage(self, name, amount, pid=None):
         """A trigger takes `amount` off target `name`'s health (destroying it if that runs it out), without it
@@ -431,8 +440,11 @@ class Logic:
 
     def spot(self, action, pid):
         """Where an effect, light or explosion action plays: at its interact point, or the middle of its target's
-        cells (half way up its floor's room there), else at the player who set it off."""
+        cells (half way up its floor's room there), or where the strike that set it off struck, else at the player
+        who set it off."""
         world = self.game.world
+        if action.at == SHOT_SPOT:
+            return self.shot_spot
         if action.at == SHOT_ITEM:
             if self.shot_item is None:
                 return None

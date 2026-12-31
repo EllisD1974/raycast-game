@@ -12,7 +12,7 @@ from mapfile import (ACTION_KINDS, ACTION_LABELS, ACTION_WHO, ACTION_WHO_LABELS,
                      CONDITION_KINDS, CONDITION_LABELS, MAX_ACTIONS, MAX_CONDITIONS, MAX_COUNTERS, MAX_INTERACTS,
                      MAX_DAMAGE_STACK, MAX_DAMAGED_EFFECTS, MAX_NAME, MAX_TARGET_CELLS, MAX_TARGET_HEALTH,
                      MAX_TARGET_WEAPONS, MAX_TARGETS, MAX_TEXT, MAX_TRIGGERS, Action,
-                     Condition, Counter, Interact, SHOT_ITEM, Target, Trigger, area_rect, shot_name,
+                     Condition, Counter, Interact, SHOT_ITEM, SHOT_SPOT, Target, Trigger, area_rect, shot_name,
                      unique_thing_name)
 
 INTERACT_FILL, INTERACT_EDGE = (170, 90, 220), (240, 210, 255)     # an interact point on the map
@@ -72,6 +72,8 @@ def event_label(event):
 
 
 def at_text(at):
+    if at == SHOT_SPOT:
+        return " where it was shot"
     return "" if not at else " at the item shot" if at == SHOT_ITEM else f" at {at}"
 
 
@@ -831,13 +833,14 @@ class LogicEditor:
         if action.kind == "explode":
             fields += self.blast_action_fields(j, action, get, put)
         if action.kind in PLACED_ACTIONS:
-            places = ("", SHOT_ITEM) + tuple(i.name for i in self.level.interacts) + tuple(
+            places = ("", SHOT_ITEM, SHOT_SPOT) + tuple(i.name for i in self.level.interacts) + tuple(
                 t.name for t in self.level.targets)
             if action.at not in places:
                 places += (action.at,)
             targets = {t.name for t in self.level.targets}
             labels = {p: f"{p} (target)" if p in targets else p or "the player who set it off" for p in places}
             labels[SHOT_ITEM] = "the item shot (shootable items)"
+            labels[SHOT_SPOT] = "where it was shot (targets, shootable items)"
             fields.append(Field(f"a{j}_at", "At", "enum", get("at"), put("at"), choices=places, labels=labels))
         return fields
 

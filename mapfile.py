@@ -567,6 +567,7 @@ ACTION_LABELS = {"open_door": "Open a door", "close_door": "Close a door", "add_
                  "remove_item": "Remove the item shot", "enable_spawner": "Turn spawn points on",
                  "disable_spawner": "Turn spawn points off"}
 SHOT_ITEM = "@shot"                             # Action.at: the shootable item whose strike set the trigger off
+SHOT_SPOT = "@hit"                              # Action.at: where the bullet or swing that set the trigger off struck
 ACTION_WHO = ("player", "everyone")
 EXPLODE_HURTS = ("everyone", "enemies", "players", "nobody")       # who an explosion action hurts and throws
 EXPLODE_HURTS_LABELS = {"everyone": "Everyone in reach", "enemies": "Only enemies", "players": "Only players",
@@ -585,7 +586,8 @@ class Action:
     `who` gets it: the player who set the trigger off, or everyone; for "enable_spawner" and "disable_spawner",
     `name` is the spawn points' (Spawner.name: every one of that name); `at` is the interact point or target an effect,
     light or explosion plays at ("" for where the player is; SHOT_ITEM for the shootable item that set the trigger
-    off, see Entity.shootable). "remove_item" takes that item out of the map until a new game.
+    off, see Entity.shootable; SHOT_SPOT for the spot the bullet or swing that set it off struck, a target or a
+    shootable item). "remove_item" takes that item out of the map until a new game.
 
     An explosion ("explode") does `amount` damage at its center, fading to nothing at `radius` cells, and throws
     what it reaches at `knockback` cells a second at the center, as an exploding bullet does (walls shield); `hurts`
