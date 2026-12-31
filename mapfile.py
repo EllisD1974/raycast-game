@@ -553,7 +553,7 @@ class Condition:
 ACTION_KINDS = ("open_door", "close_door", "add_counter", "set_counter", "give_money", "give_score", "give_item",
                 "take_item", "message", "effect", "light", "spawn_enemies", "next_round", "event", "win",
                 "damage_target", "repair_target", "remove_target", "give_gun", "take_gun", "give_throwable",
-                "take_throwable", "give_ammo", "give_health", "explode", "remove_item", "enable_spawner",
+                "take_throwable", "give_ammo", "give_health", "explode", "remove_item", "remove_target_cell", "enable_spawner",
                 "disable_spawner")
 ACTION_LABELS = {"open_door": "Open a door", "close_door": "Close a door", "add_counter": "Add to a counter",
                  "set_counter": "Set a counter", "give_money": "Give money", "give_score": "Give score",
@@ -564,7 +564,8 @@ ACTION_LABELS = {"open_door": "Open a door", "close_door": "Close a door", "add_
                  "repair_target": "Repair a target", "remove_target": "Remove a target", "give_gun": "Give a gun",
                  "take_gun": "Take a gun", "give_throwable": "Give throwables", "take_throwable": "Take throwables",
                  "give_ammo": "Give ammo", "give_health": "Give health", "explode": "Make an explosion",
-                 "remove_item": "Remove the item shot", "enable_spawner": "Turn spawn points on",
+                 "remove_item": "Remove the item shot",
+                 "remove_target_cell": "Remove the target cell shot", "enable_spawner": "Turn spawn points on",
                  "disable_spawner": "Turn spawn points off"}
 SHOT_ITEM = "@shot"                             # Action.at: the shootable item whose strike set the trigger off
 SHOT_SPOT = "@hit"                              # Action.at: where the bullet or swing that set the trigger off struck
@@ -587,7 +588,8 @@ class Action:
     `name` is the spawn points' (Spawner.name: every one of that name); `at` is the interact point or target an effect,
     light or explosion plays at ("" for where the player is; SHOT_ITEM for the shootable item that set the trigger
     off, see Entity.shootable; SHOT_SPOT for the spot the bullet or swing that set it off struck, a target or a
-    shootable item). "remove_item" takes that item out of the map until a new game.
+    shootable item). "remove_item" takes that item out of the map until a new game, and "remove_target_cell" the cell
+    of the target that set it off that the shot struck (its walls erased there, as "remove_target" does all of them).
 
     An explosion ("explode") does `amount` damage at its center, fading to nothing at `radius` cells, and throws
     what it reaches at `knockback` cells a second at the center, as an exploding bullet does (walls shield); `hurts`
@@ -2537,14 +2539,16 @@ class Level:
         """The index of the first target with cell (x, y) on `floor` (None: on any floor), or None."""
         return next((i for i, t in enumerate(self.targets) if t.has(x, y, floor)), None)
 
-    def without_targets(self, names):
+    def without_targets(self, names, cells=()):
         """A copy of the level with the walls of the targets named in `names` erased (erase_wall) from their cells,
-        on their floor or every floor: what a game looks like once triggers have removed those targets."""
+        and of each (name, x, y) of `cells` from that one cell of that target, on their floor or every floor: what a
+        game looks like once triggers have removed those targets (and cells of targets)."""
         level = self.copy()
+        cells = set(cells)
         for target in level.targets:
-            if target.name not in names:
-                continue
             for x, y in target.cells:
+                if target.name not in names and (target.name, x, y) not in cells:
+                    continue
                 for floor in range(level.floor_count) if target.all_floors else (target.floor,):
                     level.erase_wall(x, y, floor)
         return level

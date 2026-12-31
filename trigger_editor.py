@@ -32,7 +32,8 @@ ACTION_NAMES = {"open_door": "door", "close_door": "door", "add_counter": "count
                 "message": None, "win": None, "next_round": None, "damage_target": "target",
                 "repair_target": "target", "remove_target": "target", "give_gun": "gun", "take_gun": "gun",
                 "give_throwable": "throwable", "take_throwable": "throwable", "give_ammo": "ammo",
-                "give_health": None, "explode": None, "remove_item": None, "enable_spawner": "spawner",
+                "give_health": None, "explode": None, "remove_item": None, "remove_target_cell": None,
+                "enable_spawner": "spawner",
                 "disable_spawner": "spawner"}
 AMOUNT_ACTIONS = ("add_counter", "set_counter", "give_money", "give_score", "give_item", "take_item",
                   "spawn_enemies", "damage_target", "repair_target", "give_throwable", "take_throwable", "give_ammo",
@@ -135,6 +136,8 @@ def action_text(a):
         return f"remove {a.name or '?'}"
     if a.kind == "remove_item":
         return "remove the item shot"
+    if a.kind == "remove_target_cell":
+        return "remove the target cell shot"
     if a.kind in ("enable_spawner", "disable_spawner"):
         return f"turn spawn points {a.name or '?'} {'on' if a.kind == 'enable_spawner' else 'off'}"
     if a.kind == "explode":

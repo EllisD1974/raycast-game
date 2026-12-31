@@ -36,9 +36,13 @@ class LogicView:
     removed: list = field(default_factory=list)     # whether each of the level's targets is taken out of the map
     damaged: dict = field(default_factory=dict)     # name of a target struck and not yet destroyed -> its strikes
     damaged_items: dict = field(default_factory=dict)   # ... and the index of such a shootable item -> its strikes
+    cells_removed: list = field(default_factory=list)   # (name, x, y) of each cell of a target taken out of the map
 
     def removed_names(self, level):
         return {t.name for t, gone in zip(level.targets, self.removed) if gone}
+
+    def removed_cells(self):
+        return {tuple(c) for c in self.cells_removed}
 
     def to_dict(self):
         return {"doors": "".join("1" if opened else "0" for opened in self.doors),
@@ -46,7 +50,8 @@ class LogicView:
                 "used": "".join("1" if gone else "0" for gone in self.used),
                 "removed": "".join("1" if gone else "0" for gone in self.removed),
                 "damaged": [[name, hits] for name, hits in sorted(self.damaged.items())],
-                "damaged_items": [[index, hits] for index, hits in sorted(self.damaged_items.items())]}
+                "damaged_items": [[index, hits] for index, hits in sorted(self.damaged_items.items())],
+                "cells_removed": [list(c) for c in sorted(self.cells_removed)]}
 
     @classmethod
     def from_dict(cls, data):
@@ -57,7 +62,8 @@ class LogicView:
                        [c == "1" for c in str(data.get("used", ""))],
                        [c == "1" for c in str(data.get("removed", ""))],
                        {str(name)[:40]: int(hits) for name, hits in data.get("damaged", [])[:256]},
-                       {int(index): int(hits) for index, hits in data.get("damaged_items", [])[:4096]})
+                       {int(index): int(hits) for index, hits in data.get("damaged_items", [])[:4096]},
+                       [(str(name)[:40], int(x), int(y)) for name, x, y in data.get("cells_removed", [])[:4096]])
         except (AttributeError, TypeError, ValueError):
             return cls()
 
@@ -89,6 +95,7 @@ class Logic:
         self.health = {t.name: t.health for t in self.level.targets}   # each target's health left
         self.destroyed = set()                  # names of the targets destroyed
         self.removed = set()                    # names of the targets whose walls a trigger took out of the map
+        self.cells_removed = set()              # (name, x, y) of each cell of a target a trigger took out of the map
         self.damaged = {}                       # name of a target struck and not yet destroyed -> strikes that counted
         for index in getattr(self, "items_removed", ()):        # (the items triggers removed are back)
             if index < len(self.game.items.items):
@@ -99,6 +106,7 @@ class Logic:
         self.items_damaged = {}                 # ... and of one struck and not yet destroyed -> strikes that counted
         self.shot_item = None                   # the item whose strike set off the triggers running, or None
         self.shot_spot = None                   # (x, y, z) the strike that set off the triggers running struck, or None
+        self.shot_cell = None                   # (name, x, y) of the target's cell it struck, or None
         self.depth = 0
         self.ran = 0                            # triggers run this step
         apply_doors(self.game.world, self.level, self.doors)
@@ -114,15 +122,16 @@ class Logic:
     def view(self):
         level = self.level
         return LogicView(list(self.doors), dict(self.counters), [k in self.used for k in range(len(level.interacts))],
-                         [t.name in self.removed for t in level.targets], dict(self.damaged), dict(self.items_damaged))
+                         [t.name in self.removed for t in level.targets], dict(self.damaged), dict(self.items_damaged),
+                         sorted(self.cells_removed))
 
     def sprites(self):
         """The renderer's sprites of the interact points (that have a picture and are not used up)."""
         return interact_sprites(self.level, self.game.world, self.view().used)
 
     def show_removed(self):
-        """Make the world show the targets the triggers removed gone, and the rest there."""
-        apply_removed(self.game.world, self.level, self.removed)
+        """Make the world show the targets (and the cells of targets) the triggers removed gone, and the rest there."""
+        apply_removed(self.game.world, self.level, self.removed, self.cells_removed)
 
     def say(self, text):
         """Tell everyone `text`: as the round's news where the round has some (zombies), else as a note to each."""
@@ -238,6 +247,10 @@ class Logic:
                 self.items_removed.add(self.shot_item)
                 self.items_damaged.pop(self.shot_item, None)
                 self.game.items.items[self.shot_item].present = False
+        elif kind == "remove_target_cell":
+            if self.shot_cell is not None and self.shot_cell not in self.cells_removed:
+                self.cells_removed.add(self.shot_cell)
+                self.show_removed()
         elif kind == "explode":
             spot = self.spot(action, pid)
             if spot is not None:
@@ -281,18 +294,23 @@ class Logic:
 
     # ------------------------------------------------------------------ targets
 
-    def strike(self, name, damage, pid=None, gun="", spot=None):
-        """A bullet or a swing of player `pid` struck target `name`, for `damage`, at `spot` ((x, y, z), or None):
-        fires "shot:<name>" after taking the damage off its health (so the triggers it sets off see what is left),
-        and "destroyed:<name>" once the health runs out, with the triggers knowing where it struck (shot_spot). A
-        destroyed target is struck no more (until repaired)."""
+    def strike(self, name, damage, pid=None, gun="", spot=None, cell=None):
+        """A bullet or a swing of player `pid` struck target `name`, for `damage`, at `spot` ((x, y, z), or None) in
+        its cell `cell` ((x, y), or None): fires "shot:<name>" after taking the damage off its health (so the
+        triggers it sets off see what is left), and "destroyed:<name>" once the health runs out, with the triggers
+        knowing where it struck (shot_spot, shot_cell). A destroyed target is struck no more (until repaired), nor
+        a cell of it a trigger removed."""
         target = self.level.target_named(name)
         if target is None or name in self.destroyed or name in self.removed or not target.hurt_by(gun):
+            return
+        shot_cell = None if cell is None else (name, *cell)
+        if shot_cell in self.cells_removed:
             return
         if target.health > 0:
             self.health[name] = max(0.0, self.health.get(name, target.health) - max(0.0, damage))
         self.damaged[name] = self.damaged.get(name, 0) + 1
-        before, self.shot_spot = self.shot_spot, spot
+        before = self.shot_spot, self.shot_cell
+        self.shot_spot, self.shot_cell = spot, shot_cell
         try:
             self.fire(f"shot:{name}", pid)
             if target.health > 0 and self.health[name] <= 0 and name not in self.destroyed:
@@ -300,7 +318,7 @@ class Logic:
                 self.damaged.pop(name, None)
                 self.fire(f"destroyed:{name}", pid)
         finally:
-            self.shot_spot = before
+            self.shot_spot, self.shot_cell = before
 
     def strike_item(self, index, damage, pid=None, gun="", spot=None):
         """A bullet or a swing of player `pid` struck shootable item `index` (of Entities.items), for `damage`, at
@@ -316,7 +334,8 @@ class Logic:
             health = self.item_health.get(index, entity.target_health) - max(0.0, damage)
             self.item_health[index] = max(0.0, health)
         before, self.shot_item = self.shot_item, index
-        before_spot, self.shot_spot = self.shot_spot, spot
+        before_spot = self.shot_spot, self.shot_cell
+        self.shot_spot, self.shot_cell = spot, None
         self.items_damaged[index] = self.items_damaged.get(index, 0) + 1
         try:
             name = shot_name(entity)
@@ -327,7 +346,7 @@ class Logic:
                 self.fire(f"destroyed:{name}", pid)
         finally:
             self.shot_item = before
-            self.shot_spot = before_spot
+            self.shot_spot, self.shot_cell = before_spot
 
     def damage(self, name, amount, pid=None):
         """A trigger takes `amount` off target `name`'s health (destroying it if that runs it out), without it

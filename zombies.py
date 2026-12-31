@@ -271,18 +271,19 @@ def apply_doors(world, level, opened):
             world.set_blocks(cells, players=not is_open, enemies=not is_open)
 
 
-def apply_removed(world, level, removed):
-    """Make `world` show the targets of `level` named in `removed` taken out of the map (their walls erased:
-    Level.without_targets) and the others' walls as the level has them. Only the cells of targets that changed are
-    rebuilt, and nothing when none did."""
-    removed = frozenset(removed)
-    shown = world.extras.get("removed", frozenset())
-    if removed == shown:
+def apply_removed(world, level, removed, cells=()):
+    """Make `world` show the targets of `level` named in `removed`, and the cells (name, x, y) of targets in `cells`,
+    taken out of the map (their walls erased: Level.without_targets) and the others' walls as the level has them.
+    Only the cells that changed are rebuilt, and nothing when none did."""
+    removed, cells = frozenset(removed), frozenset(cells)
+    shown, shown_cells = world.extras.get("removed", (frozenset(), frozenset()))
+    if removed == shown and cells == shown_cells:
         return
-    world.extras["removed"] = removed
+    world.extras["removed"] = removed, cells
     changed = shown ^ removed
-    cells = sorted({tuple(c) for t in level.targets if t.name in changed for c in t.cells})
-    world.rebuild_cells(level.without_targets(removed), cells)
+    rebuilt = {tuple(c) for t in level.targets if t.name in changed for c in t.cells}
+    rebuilt |= {(x, y) for _, x, y in shown_cells ^ cells}
+    world.rebuild_cells(level.without_targets(removed, cells), sorted(rebuilt))
 
 
 def door_gap(door, x, y):

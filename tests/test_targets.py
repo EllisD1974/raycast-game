@@ -14,12 +14,14 @@ import pygame
 import pytest
 
 from game import Game, Inputs, struck_cell
+from logic import LogicView
 from mapfile import (AmmoType, Action, Condition, Counter, Door, Gun, Level, Target, Trigger, level_text,
                      parse_level)
 from projectiles import Hit
 from test_session import FIRST_CHARACTER
 from test_zombies import DT, place, play, zombie_level
 from world import World
+from zombies import apply_removed
 
 WALL_X = 8                                      # the column of wall the targets are made of
 
@@ -354,6 +356,40 @@ def test_joiners_see_a_removed_target_gone():
     apply_removed(joiner, game.level, {t.name for t, gone in zip(game.level.targets, view.removed) if gone})
     assert joiner.point_open(WALL_X + 0.5, 5.5, 0.5) and not joiner.point_open(WALL_X + 0.5, 3.5, 0.5)
     assert LogicView.from_dict({k: v for k, v in view.to_dict().items() if k != "removed"}).removed == []
+
+
+def test_a_trigger_removes_the_cell_of_a_target_shot():
+    game = target_game([wall(health=0.0)], [counting("shot:Wall"),
+                                             Trigger("chip", "shot:Wall", actions=[Action("remove_target_cell")])],
+                       [counted()])
+    world, logic = game.world, game.round.logic
+    game.strike(Hit(WALL_X - 0.02, 5.5, 0.5, 20.0, 0, None, dx=1.0))
+    assert logic.cells_removed == {("Wall", WALL_X, 5)} and logic.shot_cell is None
+    assert world.point_open(WALL_X + 0.5, 5.5, 0.5) and not world.is_blocked(WALL_X, 5)
+    for y in (4, 6, 7):                                     # (the rest of the target stays)
+        assert not world.point_open(WALL_X + 0.5, y + 0.5, 0.5)
+    game.strike(Hit(WALL_X - 0.02, 6.5, 0.5, 20.0, 0, None, dx=1.0))
+    assert logic.cells_removed == {("Wall", WALL_X, 5), ("Wall", WALL_X, 6)} and logic.counters["hits"] == 2.0
+    logic.strike("Wall", 20.0, 0, spot=(WALL_X - 0.02, 5.5, 0.5), cell=(WALL_X, 5))    # (a removed cell: not struck)
+    assert logic.counters["hits"] == 2.0
+    logic.fire("shot:Wall")                                 # (not set off by a strike: no cell to remove)
+    assert len(logic.cells_removed) == 2
+    view = LogicView.from_dict(json.loads(json.dumps(game.logic.view().to_dict())))
+    assert view.removed_cells() == {("Wall", WALL_X, 5), ("Wall", WALL_X, 6)} and view.removed == [False]
+    joiner = World(game.level, 32)
+    apply_removed(joiner, game.level, view.removed_names(game.level), view.removed_cells())
+    assert joiner.point_open(WALL_X + 0.5, 6.5, 0.5) and not joiner.point_open(WALL_X + 0.5, 4.5, 0.5)
+    game.round.new_game()
+    assert logic.cells_removed == set() and not world.point_open(WALL_X + 0.5, 5.5, 0.5)
+
+
+def test_without_targets_erases_single_cells_of_targets():
+    level = Level.blank(8, 8)
+    for y in (3, 4):
+        level.set("walls", 3, y, 1)
+    level.targets = [Target("Wall", [[3, 3], [3, 4]])]
+    without = level.without_targets(set(), {("Wall", 3, 4), ("Other", 3, 3)})
+    assert without.get("walls", 3, 3) == 1 and without.get("walls", 3, 4) == 0
 
 
 def test_without_targets_erases_their_walls_on_their_floors():

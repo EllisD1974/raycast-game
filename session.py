@@ -795,7 +795,8 @@ class ClientSession:
         self.logic = LogicView.from_dict(message.get("logic", {})) if isinstance(message.get("logic"), dict) \
             else LogicView()
         apply_doors(self.world, self.level, self.logic.doors)               # (which doors the host says are open)
-        apply_removed(self.world, self.level, self.logic.removed_names(self.level))     # (and which targets are gone)
+        apply_removed(self.world, self.level, self.logic.removed_names(self.level),      # (and which targets are gone)
+                      self.logic.removed_cells())
         self.watched_state = watched_from(message.get("watched"), self.level, self.names)
         self.ready = True
 

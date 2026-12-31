@@ -809,7 +809,8 @@ class Game:
         if cell is not None:
             x, y, floor = cell
             for i in self.level.targets_struck(x, y, floor):
-                self.logic.strike(self.level.targets[i].name, hit.damage, hit.owner, hit.gun, (hit.x, hit.y, hit.z))
+                self.logic.strike(self.level.targets[i].name, hit.damage, hit.owner, hit.gun, (hit.x, hit.y, hit.z),
+                                  (x, y))
 
     def dealt_hit(self, owner, zone, killed):
         """Player `owner`'s shot struck someone, in `zone` ("" if none counts), and `killed` them: for their hit
