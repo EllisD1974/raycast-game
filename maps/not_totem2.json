@@ -20,7 +20,7 @@
     {"x": 23.5, "y": 63.5, "span": 0, "angle": 1.5707963267948966, "order": 0, "team": 3, "door": "", "name": "", "enabled": true},
     {"x": 55.5, "y": 3.5, "span": 0, "angle": 0.0, "order": 0, "team": 3, "door": "", "name": "", "enabled": true},
     {"x": 79.5, "y": 40.5, "span": 0, "angle": 1.5707963267948966, "order": 0, "team": 3, "door": "", "name": "stage2_spawner2", "enabled": false},
-    {"x": 76.5, "y": 11.5, "span": 0, "angle": 1.5707963267948966, "order": 0, "team": 0, "door": "", "name": "stage2_spawner1", "enabled": false},
+    {"x": 76.5, "y": 11.5, "span": 0, "angle": 1.5707963267948966, "order": 0, "team": 3, "door": "", "name": "stage2_spawner1", "enabled": false},
     {"x": 26.5, "y": 4.5, "span": 0, "angle": 0.0, "order": 0, "team": 3, "door": "", "name": "", "enabled": true},
     {"x": 3.5, "y": 40.5, "span": 0, "angle": 0.0, "order": 0, "team": 3, "door": "", "name": "", "enabled": true},
     {"x": 43.5, "y": 28.5, "span": 2, "angle": 4.71238898038469, "order": 0, "team": 3, "door": "", "name": "roof_zombie_enemy_spawn", "enabled": false}
